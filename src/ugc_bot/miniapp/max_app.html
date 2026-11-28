@@ -646,11 +646,16 @@
         return fallback || 'Ошибка запроса';
       }
 
+      function serializeApiBody(body, initData, platform, checked) {
+        var basePayload = { init_data: initData, platform: platform };
+        var payload = typeof body === 'object' ? (checked ? Object.assign({}, body, basePayload) : Object.assign(basePayload, body)) : basePayload;
+        return JSON.stringify(payload);
+      }
+
       function api(path, body, checkedAuth, options) {
         var initData = checkedAuth ? checkedAuth.initData : getInitData();
         if (!initData) return Promise.reject(new Error('No initData'));
-        var basePayload = { init_data: initData, platform: checkedAuth ? checkedAuth.platform : window.__miniapp_platform || 'telegram' };
-        var payload = typeof body === 'object' ? (checkedAuth ? Object.assign({}, body, basePayload) : Object.assign(basePayload, body)) : basePayload;
+        var platform = checkedAuth ? checkedAuth.platform : window.__miniapp_platform || 'telegram';
         var headers = { 'Content-Type': 'application/json' };
         if (path === '/financial/orders' && window.UMCSelection && window.UMCSelection.supportsAgreementRecovery) {
           headers['X-UMC-Agreement-Recovery'] = '1';
@@ -659,7 +664,7 @@
           method: 'POST',
           headers: headers,
           signal: options && options.signal,
-          body: JSON.stringify(payload)
+          body: serializeApiBody(body, initData, platform, !!checkedAuth)
         }).then(function(r) {
           if (!r.ok) {
             return r.json().then(function(j) {
@@ -3279,6 +3284,9 @@
         return Object.freeze({
           isCurrent: current,
           dispose: function () { invalid = true; initial = ''; },
+          bodySize: function (body) {
+            return new TextEncoder().encode(serializeApiBody(body, initial, platform, true)).byteLength;
+          },
           request: function (path, body, options) {
             if (!current()) return Promise.reject(changed());
             // Dispatch uses this exact checked value; body cannot override auth.

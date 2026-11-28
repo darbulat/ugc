@@ -6,7 +6,11 @@
   var token=document.getElementById('intake-image-token'),preview=document.getElementById('intake-image-preview'),remove=document.getElementById('intake-image-remove'),error=document.getElementById('intake-image-error');
   var generation=0,uploading=false,context=null,owner=null;
   var IMAGE_SIZE = 1080;
-  var MAX_IMAGE_BYTES = 5000000;
+  var UPLOAD_BODY_LIMIT = 1024 * 1024; // nginx client_max_body_size 1M
+  // Older templates can load this script during a rolling release.
+  // Reserve up to six JSON bytes per character of the server's 16,384-character init_data limit.
+  var LEGACY_ENVELOPE_BYTES = 100 * 1024;
+  var JPEG_QUALITIES = [0.86, 0.76, 0.66, 0.56, 0.46, 0.3, 0.15, 0];
   var copy = {
     ru: {
       large: 'Не удалось сжать фото. Выберите другое изображение.',
@@ -64,7 +68,18 @@
     return words().failed;
   }
 
-  async function preparePhoto(file) {
+  async function encodeJpeg(canvas, maxBytes) {
+    for (var quality of JPEG_QUALITIES) {
+      var jpeg = await new Promise(function (resolve) {
+        canvas.toBlob(resolve, 'image/jpeg', quality);
+      });
+      if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error('image_encoding_failed');
+      if (jpeg.size <= maxBytes) return jpeg;
+    }
+    throw new Error('image_too_large');
+  }
+
+  async function preparePhoto(file, maxBytes) {
     var image = new Image();
     var canvas = document.createElement('canvas');
     canvas.width = canvas.height = IMAGE_SIZE;
@@ -92,11 +107,7 @@
       URL.revokeObjectURL(source);
     }
 
-    var jpeg = await new Promise(function (resolve) {
-      canvas.toBlob(resolve, 'image/jpeg', 0.86);
-    });
-    if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error('image_encoding_failed');
-    if (jpeg.size > MAX_IMAGE_BYTES) throw new Error('image_too_large');
+    var jpeg = await encodeJpeg(canvas, maxBytes);
 
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
@@ -122,7 +133,14 @@
     error.textContent = words().busy;
 
     try {
-      var result = await preparePhoto(file);
+      var envelopeBytes = ctx.bodySize
+        ? ctx.bodySize({image_base64: ''})
+        : LEGACY_ENVELOPE_BYTES;
+      var available = UPLOAD_BODY_LIMIT - envelopeBytes;
+      // Base64 needs four characters for each group of up to three JPEG bytes.
+      var maxBytes = 3 * Math.floor(available / 4);
+      if (maxBytes <= 0) throw new Error('image_too_large');
+      var result = await preparePhoto(file, maxBytes);
       if (!active(currentGeneration, who, ctx)) return;
       preview.src = result;
       preview.hidden = false;
