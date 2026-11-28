@@ -1263,6 +1263,77 @@ def test_late_admin_capability_cannot_enable_entry_for_next_account(page):
     ).to_have_count(0)
 
 
+@pytest.mark.parametrize(
+    ("platform", "legacy_shell"),
+    [("telegram", False), ("max", False), ("telegram", True)],
+)
+def test_detailed_photo_fits_signed_request_limit(page, platform, legacy_shell):
+    max_body_bytes = 1024 * 1024
+    side = 1080
+    pixels = random.Random(358).randbytes(side * side * 3)
+    with (
+        io.BytesIO() as buffer,
+        Image.frombytes("RGB", (side, side), pixels) as photo,
+    ):
+        photo.paste("red", (0, 0, 16, side))
+        photo.paste("blue", (side - 16, 0, side, side))
+        photo.save(buffer, format="PNG")
+        original = buffer.getvalue()
+
+    # The mocked host supplies a long session string with escaping and UTF-8.
+    init_data = SIGNED + "&synthetic=" + ('é"\\' * 3000)
+    network = CustomerNetwork()
+    errors = open_app(page, network, platform, init_data=init_data)
+    if legacy_shell:
+        page.evaluate(
+            """() => {
+              const bridge = window.__umcAppBridge;
+              const create = bridge.createRequestContext;
+              bridge.createRequestContext = () => {
+                const {isCurrent, dispose, request} = create();
+                return {isCurrent, dispose, request};
+              };
+            }"""
+        )
+
+    def save_image(route):
+        if len(route.request.post_data_buffer) > max_body_bytes:
+            route.fulfill(status=413, body="Request Entity Too Large")
+        else:
+            route.fulfill(json={"image_token": ORDER})
+
+    page.route("**/orders/images", save_image)
+    page.locator("#btn-show-create-order").click()
+    with page.expect_request("**/orders/images") as upload:
+        page.locator("#intake-image").set_input_files(
+            {
+                "name": "detailed.png",
+                "mimeType": "image/png",
+                "buffer": original,
+            }
+        )
+
+    request = upload.value
+    assert len(request.post_data_buffer) <= max_body_bytes
+    body = request.post_data_json
+    assert body["init_data"] == init_data and body["platform"] == platform
+    expect(page.locator("#intake-image-token")).to_have_value(ORDER)
+    preview = page.locator("#intake-image-preview")
+    expect(preview).to_be_visible()
+    assert (
+        preview.get_attribute("src")
+        == "data:image/jpeg;base64," + body["image_base64"]
+    )
+    with Image.open(
+        io.BytesIO(base64.b64decode(body["image_base64"]))
+    ) as fitted:
+        assert fitted.format == "JPEG"
+        assert fitted.size == (1080, 1080)
+        assert fitted.getpixel((8, 540))[0] > 240
+        assert fitted.getpixel((1072, 540))[2] > 240
+    assert not errors
+
+
 @pytest.mark.parametrize("format_name", ["JPEG", "PNG"])
 def test_prepared_photo_preview_saved_receipt_and_reopened_order(
     page, format_name
