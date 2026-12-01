@@ -49,3 +49,21 @@ def test_dispatch_terms_form_requires_admin_and_csrf(worklist, monkeypatch):
     assert save.await_args.kwargs["geography"] == "Россия"
     assert save.await_args.kwargs["previous_geography"] == "Казань"
     assert save.await_args.kwargs["barter_only"] is True
+
+    invalid = client.post(
+        action, data={"csrf_token": token[1]}, follow_redirects=False
+    )
+    assert invalid.headers["location"].endswith(
+        "dispatch_terms_status=geography#order-dispatch-terms"
+    )
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(admin, "_get_admin_container", lambda: None)
+        failed = client.post(
+            action,
+            data={**payload, "csrf_token": token[1]},
+            follow_redirects=False,
+        )
+    assert failed.headers["location"].endswith(
+        "dispatch_terms_status=unavailable#order-dispatch-terms"
+    )
+    save.assert_awaited_once()
