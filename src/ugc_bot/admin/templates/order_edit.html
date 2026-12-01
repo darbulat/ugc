@@ -74,6 +74,9 @@
       <a href="#order-edit-brief">Бриф</a>
       <a href="#order-edit-terms">Условия</a>
       <a href="#order-edit-audience">Подбор креаторов</a>
+      {% if obj.financial_version is not none %}
+      <a href="#order-dispatch-terms">География и бартер</a>
+      {% endif %}
       <a href="#order-edit-files">Фото и менеджеры</a>
       <a href="#order-edit-actions">Действия</a>
     </nav>
@@ -151,6 +154,9 @@
 {% endif %}
       {% elif key == 'audience' %}
         <p class="form-hint mt-2 mb-0">Счётчик обновляется при изменении фильтров. Сохраните поля, чтобы применить их к заказу.</p>
+        {% if obj.financial_version is not none %}
+        <a href="#order-dispatch-terms">Изменить географию и бартер</a>
+        {% endif %}
       {% endif %}
     </section>
     {% endfor %}
@@ -254,6 +260,45 @@
       </div>
     </div>
   </form>
+  {% if obj.financial_version is not none %}
+  <section class="order-editor__panel" id="order-dispatch-terms" aria-labelledby="order-dispatch-terms-heading">
+    <h2 id="order-dispatch-terms-heading">География и бартер</h2>
+    {% set result = request.query_params.get('dispatch_terms_status') %}
+    {% set messages = {
+        'saved': 'Условия подбора сохранены.',
+        'geography': 'География не распознана. Укажите город, регион или страну.',
+        'stale': 'География уже изменилась. Проверьте текущее значение и повторите сохранение.',
+        'already_started': 'Перевести заказ на строгий бартер можно до запуска.',
+        'barter_description': 'Сначала заполните и сохраните описание бартера в брифе.',
+        'missing': 'Заказ не найден.',
+        'missing_intake': 'Исходная заявка заказа не найдена. Географию сохранить не удалось.',
+        'unavailable': 'Изменение условий подбора сейчас недоступно.'
+    } %}
+    {% if result in messages %}
+    <p class="alert {{ 'alert-success' if result == 'saved' else 'alert-danger' }}" role="status">{{ messages[result] }}</p>
+    {% endif %}
+    <form method="post" action="{{ request.url_for('save_order_dispatch_terms', order_id=obj.order_id).include_query_params(return_to=back_url) }}">
+      <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+      <input type="hidden" name="previous_geography" value="{{ obj.geography or '' }}">
+      <div class="order-editor__fields">
+        <div>
+          <label class="form-label" for="dispatch-terms-geography">Город, регион или страна</label>
+          <input class="form-control" id="dispatch-terms-geography" name="geography" value="{{ obj.geography or '' }}" maxlength="200" aria-describedby="dispatch-terms-geography-hint">
+          <small class="form-hint" id="dispatch-terms-geography-hint">Например, Россия. Пустое поле снимает ограничение по географии. Счётчик обновится после сохранения.</small>
+        </div>
+        {% if obj.price == 0 %}
+        <p>Только бартер · 0 ₽ автору</p>
+        {% elif obj.status in ('new', 'pending_moderation') %}
+        <label class="form-check">
+          <input class="form-check-input" type="checkbox" name="barter_only" value="yes">
+          <span class="form-check-label">Только бартер · 0 ₽ автору</span>
+        </label>
+        {% endif %}
+      </div>
+      <button type="submit" class="btn btn-primary mt-3">Сохранить условия подбора</button>
+    </form>
+  </section>
+  {% endif %}
   <section class="order-editor__panel order-editor__danger" id="order-edit-actions" aria-labelledby="order-edit-actions-heading">
     <div>
       <h2 id="order-edit-actions-heading">Действия с заказом</h2>
