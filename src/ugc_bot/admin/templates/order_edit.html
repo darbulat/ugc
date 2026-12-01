@@ -5,14 +5,17 @@
 <link rel="stylesheet" href="{{ admin_asset(request, 'order-editor.css') }}">
 {% endblock %}
 {% macro order_field(field) %}
+{% set locked = field.name in locked_order_fields|default([]) %}
+{% set errors = field.errors %}
+{% if locked %}{% set field = saved_order_form[field.name] %}{% endif %}
 {% set hint = order_hints.get(field.name) %}
 {% set limit = order_limits.get(field.name) %}
 {% set checkbox = field.type == 'BooleanField' %}
 {% set long_text = field.type == 'TextAreaField' %}
-{% set described_by = ([field.id ~ '-hint'] if hint else []) + ([field.id ~ '-count'] if limit else []) + ([field.id ~ '-error'] if field.errors else []) %}
+{% set described_by = ([field.id ~ '-hint'] if hint else []) + ([field.id ~ '-count'] if limit else []) + ([field.id ~ '-error'] if errors else []) + (['order-locked-terms'] if locked else []) %}
 <div class="order-editor__field{% if long_text or checkbox %} order-editor__field--wide{% endif %}">
   <div{% if checkbox %} class="form-check"{% endif %}>
-    {% if not checkbox %}{{ field.label(class_='form-label' ~ (' required-label' if field.flags.required else '')) }}{% endif %}
+    {% if not checkbox %}{{ field.label(class_='form-label' ~ (' required-label' if field.flags.required and not locked else '')) }}{% endif %}
     {% if field.name == 'status' %}
       <select class="form-select" name="status" id="status" required aria-describedby="{{ described_by|join(' ') }}">
         {% for value, label, selected, _ in field.iter_choices() if value in order_status_labels and (value != 'active' or obj.status == 'active') %}
@@ -20,7 +23,7 @@
         {% endfor %}
       </select>
     {% elif field.name == 'order_type' %}
-      <select class="form-select" name="order_type" id="order_type"{% if field.flags.required %} required{% endif %}>
+      <select class="form-select" name="order_type" id="order_type"{% if locked %} disabled{% elif field.flags.required %} required{% endif %}{% if described_by %} aria-describedby="{{ described_by|join(' ') }}"{% endif %}>
         {% set formats = {'ugc_only': 'UGC', 'ugc_plus_placement': 'UGC + размещение', 'stories': 'Сторис'} %}
         {% for value, label, selected, _ in field.iter_choices() %}
         <option value="{{ value }}"{% if selected %} selected{% endif %}>{{ formats.get(value, label) }}</option>
@@ -28,14 +31,15 @@
       </select>
     {% else %}
       {% set attributes = {'aria-describedby': described_by|join(' ')} if described_by else {} %}
-      {% if field.errors %}{% set _ = attributes.update({'aria-invalid': 'true'}) %}{% endif %}
+      {% if errors %}{% set _ = attributes.update({'aria-invalid': 'true'}) %}{% endif %}
+      {% if locked %}{% set _ = attributes.update({'disabled': true, 'required': false}) %}{% endif %}
       {{ field(**attributes) }}
     {% endif %}
     {% if checkbox %}{{ field.label(class_='form-check-label') }}{% endif %}
   </div>
   {% if hint %}<small id="{{ field.id }}-hint" class="form-hint">{{ hint }}</small>{% endif %}
   {% if limit %}<small id="{{ field.id }}-count" class="form-hint order-editor__count" data-field="{{ field.id }}" data-character-limit="{{ limit }}">До {{ limit }} символов</small>{% endif %}
-  {% if field.errors %}<div class="text-danger" id="{{ field.id }}-error">{{ field.errors|join(' ') }}</div>{% endif %}
+  {% if errors %}<div class="text-danger" id="{{ field.id }}-error">{{ errors|join(' ') }}</div>{% endif %}
 </div>
 {% endmacro %}
 {% block body %}
@@ -102,6 +106,7 @@
   </div>
   <form id="order-edit-form" action="{{ model_view._build_url_for('admin:edit', request, obj).include_query_params(return_to=back_url) }}" method="POST" enctype="multipart/form-data">
     {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    {% if locked_order_fields %}<p id="order-locked-terms" class="form-hint">Тип заказа, цена и количество блогеров зафиксированы при оформлении.</p>{% endif %}
     {% for field in form if field.widget.input_type == 'hidden' %}{{ field }}{% endfor %}
     <input type="hidden" name="original_status" value="{{ obj.status }}">
     <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">

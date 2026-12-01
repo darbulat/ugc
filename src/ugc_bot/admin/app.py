@@ -29,7 +29,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, object_session
-from starlette.datastructures import URL, QueryParams
+from starlette.datastructures import URL, FormData, QueryParams
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import Request
@@ -2393,18 +2393,21 @@ def _order_duplicate_insert_data(source: OrderModel) -> dict[str, Any]:
     return data
 
 
+_FINANCIAL_ORDER_IMMUTABLE_FIELDS = frozenset(
+    {"financial_version", "order_type", "price", "bloggers_needed"}
+)
+
+
+class _FinancialOrderTermsImmutableError(ValueError):
+    """Reject an edit to terms used to calculate and capture payment."""
+
+
 def _financial_order_admin_data(order, data):
     if order is None or getattr(order, "financial_version", None) is None:
         return data
     # Keep the terms used to calculate and capture payment immutable, while
     # allowing admins to correct the paid order brief and creator filters.
-    immutable_fields = {
-        "financial_version",
-        "order_type",
-        "price",
-        "bloggers_needed",
-    }
-    for name in immutable_fields.intersection(data):
+    for name in _FINANCIAL_ORDER_IMMUTABLE_FIELDS.intersection(data):
         value = data[name]
         current = getattr(order, name, object())
         if current == value or current in (None, "") and value in (None, ""):
@@ -2415,7 +2418,9 @@ def _financial_order_admin_data(order, data):
                     continue
             except (ArithmeticError, ValueError):
                 pass
-        raise ValueError("financial_order_intake_immutable")
+        raise _FinancialOrderTermsImmutableError(
+            "financial_order_intake_immutable"
+        )
     return data
 
 
@@ -3910,7 +3915,32 @@ async def _inject_order_managers(
         logger.exception("Failed to inject order managers")
 
 
-async def _prepare_order_edit_values(request, model, form, values) -> None:
+def _bind_order_edit_form(model, form_type, submitted, saved, locked_fields):
+    missing_locked_fields = locked_fields.intersection(saved).difference(
+        submitted
+    )
+    validation_data = submitted
+    if missing_locked_fields:
+        # Browsers omit disabled fields, but WTForms requires their raw input.
+        validation_data = FormData(
+            [
+                *submitted.multi_items(),
+                *((name, str(saved[name])) for name in missing_locked_fields),
+            ]
+        )
+    form = form_type(validation_data)
+    valid = form.validate()
+    for name, error in changed_text_errors(model, form.data).items():
+        form[name].errors = [*form[name].errors, error]
+        valid = False
+    return form, valid, missing_locked_fields
+
+
+async def _prepare_order_edit_values(
+    request, model, form, values, missing_locked_fields
+) -> None:
+    for name in missing_locked_fields:
+        values.pop(name, None)
     if form.get("save") == "Activate order":
         await _require_action_token(request)
         values["status"] = OrderStatus.ACTIVE
@@ -3932,6 +3962,9 @@ async def _inject_order_editor_context(context, request, model_view, model):
     reasons = await model_view.closure_reasons([model])
     order_actions = details.get(model.order_id, {})
     request.state.order_actions = order_actions
+    if model.financial_version is not None:
+        context["locked_order_fields"] = _FINANCIAL_ORDER_IMMUTABLE_FIELDS
+        context["saved_order_form"] = context["form"]
     context.update(
         order_actions=order_actions,
         saved_closure_reason=reasons.get(model.order_id),
@@ -4061,18 +4094,23 @@ class EnumAwareAdmin(Admin):
             )
 
         form_data_post = await self._handle_form_data(request, model)
-        form = Form(form_data_post)
-        context["form"] = form
         if isinstance(model_view, OrderAdmin):
             reason = form_data_post.get("closure_reason")
             context["closure_reason_value"] = (
                 reason if isinstance(reason, str) else ""
             )
-        valid = form.validate()
-        if isinstance(model_view, OrderAdmin):
-            for name, error in changed_text_errors(model, form.data).items():
-                form[name].errors = [*form[name].errors, error]
-                valid = False
+            form, valid, missing_locked_fields = _bind_order_edit_form(
+                model,
+                Form,
+                form_data_post,
+                form_data,
+                context.get("locked_order_fields", frozenset()),
+            )
+        else:
+            form = Form(form_data_post)
+            valid = form.validate()
+            missing_locked_fields = frozenset()
+        context["form"] = form
         if not valid:
             return await self.templates.TemplateResponse(
                 request, model_view.edit_template, context, status_code=400
@@ -4081,7 +4119,11 @@ class EnumAwareAdmin(Admin):
         form_data_dict = self._denormalize_wtform_data(form.data, model)
         if isinstance(model_view, OrderAdmin):
             await _prepare_order_edit_values(
-                request, model, form_data_post, form_data_dict
+                request,
+                model,
+                form_data_post,
+                form_data_dict,
+                missing_locked_fields,
             )
         try:
             if (
@@ -4093,20 +4135,26 @@ class EnumAwareAdmin(Admin):
                 obj = await model_view.update_model(
                     request, pk=request.path_params["pk"], data=form_data_dict
                 )
+        except _FinancialOrderTermsImmutableError:
+            context["error"] = (
+                "Тип заказа, цену и количество блогеров нельзя менять "
+                "после оформления заказа."
+            )
         except Exception as e:
             logger.exception(e)
             context["error"] = str(e)
-            return await self.templates.TemplateResponse(
-                request, model_view.edit_template, context, status_code=400
+        else:
+            url = self.get_save_redirect_url(
+                request=request,
+                form=form_data_post,
+                obj=obj,
+                model_view=model_view,
             )
+            return RedirectResponse(url=url, status_code=302)
 
-        url = self.get_save_redirect_url(
-            request=request,
-            form=form_data_post,
-            obj=obj,
-            model_view=model_view,
+        return await self.templates.TemplateResponse(
+            request, model_view.edit_template, context, status_code=400
         )
-        return RedirectResponse(url=url, status_code=302)
 
 
 def _add_health_route(app: FastAPI, engine, session_factory=None) -> None:

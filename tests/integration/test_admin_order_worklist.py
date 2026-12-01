@@ -1,5 +1,6 @@
 """Exercise order-list queries and actions through the authenticated admin."""
 
+import logging
 import re
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -1508,6 +1509,49 @@ def test_order_editor_rejects_new_overflow_and_preserves_legacy_text(worklist):
         order = session.get(OrderModel, oid)
         assert order.geography == legacy
         assert order.barter_description == "Билеты"
+
+
+def test_financial_order_editor_saves_brief_and_rejects_changed_terms(
+    worklist, caplog
+):
+    client, engine, ids = worklist
+    _login(client)
+    order_id = ids["Financial example"]
+    edit = f"/admin/order-model/edit/{order_id}"
+    data = {
+        "product_link": "https://example.com",
+        "offer_text": "Уточнённый бриф",
+        "status": "active",
+        "original_status": "active",
+        "save": "Save and continue editing",
+    }
+
+    saved = client.post(edit, data=data, follow_redirects=False)
+    assert saved.status_code == 302
+
+    logger_name = "ugc_bot.admin.app"
+    caplog.clear()
+    with caplog.at_level(logging.ERROR, logger=logger_name):
+        invalid = client.post(
+            edit,
+            data={**data, "price": "1300", "offer_text": "Запрещённая правка"},
+        )
+    assert invalid.status_code == 400
+    assert (
+        "Тип заказа, цену и количество блогеров нельзя менять" in invalid.text
+    )
+    assert 'value="1200.00"' in invalid.text
+    assert not any(
+        record.name == logger_name and record.exc_info
+        for record in caplog.records
+    )
+    with Session(engine) as session:
+        order = session.get(OrderModel, order_id)
+        assert order.offer_text == "Уточнённый бриф"
+        assert order.order_type == "ugc_only"
+        assert order.price == 1200
+        assert order.bloggers_needed == 4
+        assert order.financial_version == "v1"
 
 
 def test_order_editor_records_manual_closure_reason(worklist):

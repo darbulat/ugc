@@ -1069,6 +1069,85 @@ def test_order_worklist_search_hide_and_restore(
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_order_editor_can_save_brief_with_locked_terms(
+    admin_server, page, test_database
+):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from playwright.sync_api import expect
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from ugc_bot.domain.enums import (
+        MessengerType,
+        OrderStatus,
+        OrderType,
+        UserStatus,
+    )
+    from ugc_bot.infrastructure.db.models import OrderModel, UserModel
+
+    if not test_database:
+        pytest.skip("Requires the isolated local browser test database")
+    engine = create_engine(test_database)
+    now = datetime.now(timezone.utc)
+    user_id, order_id = uuid4(), uuid4()
+    try:
+        with Session(engine) as session, session.begin():
+            session.add(
+                UserModel(
+                    user_id=user_id,
+                    username="synthetic_order_editor",
+                    messenger_type=MessengerType.TELEGRAM,
+                    status=UserStatus.ACTIVE,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.add(
+                OrderModel(
+                    order_id=order_id,
+                    advertiser_id=user_id,
+                    status=OrderStatus.ACTIVE,
+                    order_type=OrderType.UGC_PLUS_PLACEMENT,
+                    offer_text="Тестовый бриф",
+                    product_link="https://example.com",
+                    price=1200,
+                    bloggers_needed=4,
+                    financial_version="v1",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+
+        _login(page, admin_server)
+        edit = f"{admin_server}/admin/order-model/edit/{order_id}"
+        page.goto(edit)
+        for name in ("order_type", "price", "bloggers_needed"):
+            expect(page.locator(f"#{name}")).to_be_disabled()
+        expect(page.locator("#order_type")).to_have_value(
+            OrderType.UGC_PLUS_PLACEMENT.value
+        )
+        expect(page.locator("#order-locked-terms")).to_be_visible()
+        page.locator("#offer_text").fill("Обновлённый тестовый бриф")
+        with page.expect_response(
+            lambda response: (
+                response.url.startswith(edit)
+                and response.request.method == "POST"
+            )
+        ) as submitted:
+            page.get_by_role("button", name="Сохранить изменения").click()
+        assert submitted.value.status == 302
+        page.goto(edit)
+        expect(page.locator("#offer_text")).to_have_value(
+            "Обновлённый тестовый бриф"
+        )
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_manual_order_closure_requires_and_displays_reason(
     admin_server: str, page, test_database
 ):
