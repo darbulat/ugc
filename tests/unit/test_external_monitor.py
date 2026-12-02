@@ -12,6 +12,11 @@ from unittest.mock import Mock
 
 import boto3
 import pytest
+from botocore.exceptions import (
+    ClientError,
+    ConnectTimeoutError,
+    ReadTimeoutError,
+)
 
 from scripts import external_monitor as monitor
 from scripts import monitor_snapshot as reporter
@@ -275,15 +280,24 @@ def test_s3_alert_waits_for_sustained_failure_and_survives_restart(tmp_path):
 def test_s3_error_streak_counts_distinct_queries_not_cached_reads(
     monkeypatch, tmp_path
 ):
-    execute = Mock(side_effect=RuntimeError("transport"))
+    execute = Mock(
+        return_value='{"error":"read_timeout","stage":"list_objects"}'
+    )
     monkeypatch.setattr(reporter, "command", execute)
+    journal = Mock()
+    monkeypatch.setattr(reporter, "syslog", journal)
     cache = tmp_path / "cache.json"
     assert reporter.backup_status(cache, 1000)["failures"] == 1
     assert reporter.backup_status(cache, 1030)["failures"] == 1
     assert execute.call_count == 1
+    journal.syslog.assert_called_once_with(
+        journal.LOG_WARNING,
+        "s3_check_failed stage=list_objects reason=read_timeout",
+    )
     assert reporter.backup_status(cache, 1060)["failures"] == 2
     assert reporter.backup_status(cache, 1120)["failures"] == 3
     assert execute.call_count == 3
+    assert journal.syslog.call_count == 3
 
 
 def test_docker_down_does_not_emit_cascading_database_failures():
@@ -576,11 +590,120 @@ def test_s3_cache_avoids_queries_and_preserves_last_good_on_error(
     )
     execute = Mock(side_effect=RuntimeError("AWS-secret-in-exception"))
     monkeypatch.setattr(reporter, "command", execute)
+    journal = Mock()
+    monkeypatch.setattr(reporter, "syslog", journal)
     assert reporter.backup_status(cache, 300)["ok"] is True
     execute.assert_not_called()
+    journal.syslog.assert_not_called()
     result = reporter.backup_status(cache, 1000)
     assert result["ok"] is False and result["logical"] == 100
     assert "secret" not in cache.read_text()
+    journal.syslog.assert_called_once_with(
+        journal.LOG_WARNING,
+        "s3_check_failed stage=docker_exec reason=unexpected_error",
+    )
+
+
+@pytest.mark.parametrize(
+    "response,error,reason",
+    [
+        (
+            None,
+            subprocess.TimeoutExpired("private command", 12),
+            "execution_timeout",
+        ),
+        (
+            None,
+            subprocess.CalledProcessError(1, "docker", stderr=b"private error"),
+            "container_execution_failed",
+        ),
+        (
+            '{"stage":"private endpoint","error":["private error"]}',
+            None,
+            "invalid_response",
+        ),
+    ],
+)
+def test_s3_probe_logs_only_allowlisted_details(
+    monkeypatch, tmp_path, response, error, reason
+):
+    execute = Mock(return_value=response, side_effect=error)
+    monkeypatch.setattr(reporter, "command", execute)
+    journal = Mock()
+    monkeypatch.setattr(reporter, "syslog", journal)
+    cache = tmp_path / "cache.json"
+    result = reporter.backup_status(cache, 1000)
+    assert result["ok"] is False
+    assert "error" not in result and "stage" not in result
+    journal.openlog.assert_called_once_with("umc-monitor-snapshot")
+    journal.syslog.assert_called_once_with(
+        journal.LOG_WARNING,
+        f"s3_check_failed stage=docker_exec reason={reason}",
+    )
+
+
+@pytest.mark.parametrize(
+    "stage,error,reason",
+    [
+        (
+            "list_objects",
+            ConnectTimeoutError(endpoint_url="https://hidden.example"),
+            "connect_timeout",
+        ),
+        (
+            "list_objects",
+            ReadTimeoutError(endpoint_url="https://hidden.example"),
+            "read_timeout",
+        ),
+        (
+            "head_object",
+            ClientError(
+                {"Error": {"Code": "AccessDenied", "Message": "private error"}},
+                "HeadObject",
+            ),
+            "access_denied",
+        ),
+        (
+            "list_objects",
+            ClientError(
+                {"ResponseMetadata": {"HTTPStatusCode": 503}}, "ListObjectsV2"
+            ),
+            "s3_server_error",
+        ),
+    ],
+)
+def test_s3_query_classifies_failed_operation(
+    monkeypatch, tmp_path, capsys, stage, error, reason
+):
+    client = Mock()
+    paginate = client.get_paginator.return_value.paginate
+    if stage == "head_object":
+        stamp = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime(
+            "%Y%m%d_%H%M%S"
+        )
+        paginate.return_value = [
+            {
+                "Contents": [
+                    {"Key": f"backups/ugc_backup_{stamp}.sql.gz", "Size": 1}
+                ]
+            }
+        ]
+        client.head_object.side_effect = error
+    else:
+        paginate.side_effect = error
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: client)
+    monkeypatch.setenv("UMC_MONITOR_BACKUP_ROOT", str(tmp_path))
+    for key in (
+        "S3_ENDPOINT_URL",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "S3_BUCKET",
+    ):
+        monkeypatch.setenv(key, "fake")
+    exec(reporter.S3_QUERY, {})
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {"error": reason, "stage": stage}
+    assert not captured.err
 
 
 def test_s3_query_does_not_confuse_recent_upload_with_new_backup(
