@@ -42,6 +42,14 @@ every poll. No dumps are downloaded and no S3/database credentials leave the
 production backup container. A failed S3 request is reported as unknown,
 separately from a confirmed missing/stale backup. Freshness limit: 26 hours.
 
+On the UMC production host, use `journalctl -t umc-monitor-snapshot` to see
+failed S3 attempts. Each attempt logs its stage and a fixed error category,
+such as `stage=list_objects reason=read_timeout` or
+`stage=head_object reason=access_denied`. An `execution_timeout` means the
+entire container probe exceeded its 12-second limit. Cached results produce
+no additional entries. The journal includes only the stage and category from
+each failure.
+
 ## Resource and isolation settings
 
 `config/monitoring/umc-external-monitor.service` specifies:
