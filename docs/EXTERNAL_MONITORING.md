@@ -29,10 +29,13 @@ existing admin container; no public readiness endpoint is introduced.
 
 The reporter checks logical and physical S3 backups every ten minutes. Failed
 queries are retried after one minute; only three distinct failed attempts
-make the S3 check unhealthy. Repeated reads of the same cached failure do not
-increase that attempt count or prematurely resolve an existing incident. It
-parses the creation timestamp from the filename, rather than trusting the
-upload date: migrating an old archive does not make it fresh. It compares
+make the S3 check unhealthy. Telegram sends an S3 check alert after 15 more
+minutes of failure. A successful check before that deadline clears the timer.
+Recovery is sent only after a delivered alert. The backup freshness alerts
+keep their existing timing. Repeated reads of the same cached failure do not
+increase the attempt count. The reporter parses the creation timestamp from
+the filename, rather than trusting the upload date: migrating an old archive
+does not make it fresh. It compares
 the remote size, SHA metadata and payload ETag with the local archive. Hashes
 are cached against inode/size/mtime, so each new archive is hashed once, not
 every poll. No dumps are downloaded and no S3/database credentials leave the

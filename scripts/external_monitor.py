@@ -25,6 +25,7 @@ from typing import Any
 
 MAX_BODY = 131072
 MAX_BACKUP_AGE = 26 * 3600
+S3_ALERT_DELAY = 15 * 60
 MAX_PEER_AGE = 90
 
 
@@ -33,6 +34,7 @@ class Observation:
     name: str
     ok: bool
     detail: str
+    notify_after: int = 0
 
 
 @dataclass(frozen=True)
@@ -143,6 +145,7 @@ def snapshot_observations(
                 "Проверка S3",
                 backup.get("ok") is True,
                 "Не удалось проверить копии в S3",
+                notify_after=S3_ALERT_DELAY,
             )
         )
     for kind, label in (
@@ -228,11 +231,20 @@ def evaluate(
             observation.name, {"bad": 0, "notified": False, "sent_at": 0}
         )
         entry["bad"] = 0 if observation.ok else min(entry["bad"] + 1, failures)
+        delay_elapsed = True
+        if observation.ok:
+            entry.pop("failed_since", None)
+        elif observation.notify_after and not entry["notified"]:
+            failed_since = entry.get("failed_since")
+            if not isinstance(failed_since, (int, float)) or failed_since > now:
+                failed_since = entry["failed_since"] = now
+            delay_elapsed = now - failed_since >= observation.notify_after
         if observation.ok and entry["notified"]:
             events.append(Event(observation.name, True, observation.detail))
         elif (
             not observation.ok
             and entry["bad"] >= failures
+            and delay_elapsed
             and (
                 not entry["notified"]
                 or now - entry["sent_at"] >= repeat_seconds
@@ -491,7 +503,10 @@ def main() -> None:
     if args.check:
         print(
             json.dumps(
-                [item.__dict__ for item in collect(config, credentials)],
+                [
+                    {"name": item.name, "ok": item.ok, "detail": item.detail}
+                    for item in collect(config, credentials)
+                ],
                 ensure_ascii=False,
             )
         )

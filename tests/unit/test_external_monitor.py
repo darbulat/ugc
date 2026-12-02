@@ -241,6 +241,37 @@ def test_one_cached_s3_failure_is_not_counted_as_multiple_attempts():
     assert results["Логическая копия"].ok
 
 
+def test_s3_alert_waits_for_sustained_failure_and_survives_restart(tmp_path):
+    state = {}
+
+    def evaluate_s3(now, ok):
+        data = healthy_snapshot(now)
+        data["backup"].update(ok=ok, failures=0 if ok else 3)
+        return monitor.evaluate(
+            state, monitor.snapshot_observations(data, now), now
+        )
+
+    assert evaluate_s3(1000, False) == []
+    assert evaluate_s3(1030, False) == []
+    assert evaluate_s3(1120, True) == []
+
+    assert evaluate_s3(1500, False) == []
+    assert evaluate_s3(1530, False) == []
+    path = tmp_path / "state.json"
+    monitor.atomic_json(path, state)
+    state = monitor.load_state(path)
+    assert evaluate_s3(2399, False) == []
+    events = evaluate_s3(2400, False)
+    assert [(event.name, event.recovered) for event in events] == [
+        ("Проверка S3", False)
+    ]
+    monitor.acknowledge(state, events, 2400)
+    recovery = evaluate_s3(2430, True)
+    assert [(event.name, event.recovered) for event in recovery] == [
+        ("Проверка S3", True)
+    ]
+
+
 def test_s3_error_streak_counts_distinct_queries_not_cached_reads(
     monkeypatch, tmp_path
 ):
