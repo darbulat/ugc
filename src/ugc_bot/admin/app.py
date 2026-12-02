@@ -78,6 +78,10 @@ from ugc_bot.admin.dashboard_service import (
 )
 from ugc_bot.admin.dashboard_snapshots import DashboardSnapshots
 from ugc_bot.admin.managers import register_managers
+from ugc_bot.admin.order_dispatch_terms import (
+    DispatchTermsError,
+    save_dispatch_terms,
+)
 from ugc_bot.admin.order_editor import (
     ORDER_EDITOR_HINTS,
     ORDER_EDITOR_LIMITS,
@@ -486,8 +490,8 @@ async def _validate_paid_order_geography_edit(
         )
     if exact_city is not None and (geography_raw or "").strip() != exact_city:
         raise ValueError(
-            "Нельзя изменить город оплаченного заказа с точным подбором. "
-            "Создайте новый заказ для другого города."
+            "Город заказа с точным подбором закреплён при оформлении. "
+            "Измените его в разделе «География и бартер»."
         )
     return exact_city
 
@@ -2020,6 +2024,7 @@ def _register_dashboard_api_routes(
         return order
 
     _register_order_audience_preview_route(app, require_admin)
+    _register_order_dispatch_terms_route(app, require_admin)
 
     @app.get("/admin/api/search", dependencies=[Depends(require_admin)])
     async def search_api(q: str = "") -> dict:
@@ -3716,6 +3721,43 @@ class DashboardLinkView(BaseView):
         return RedirectResponse(url="/admin/dashboard")
 
 
+def _register_order_dispatch_terms_route(app: FastAPI, require_admin) -> None:
+    @app.post(
+        "/admin/orders/{order_id}/dispatch-terms",
+        dependencies=[Depends(require_admin)],
+    )
+    async def save_order_dispatch_terms(request: Request, order_id: UUID):
+        await _require_action_token(request)
+        form = await request.form()
+        geography = form.get("geography")
+        previous = form.get("previous_geography")
+        container = _get_admin_container()
+        outcome = "saved"
+        try:
+            if container is None:
+                raise DispatchTermsError("unavailable")
+            if not isinstance(geography, str) or not isinstance(previous, str):
+                raise DispatchTermsError("geography")
+            await save_dispatch_terms(
+                container,
+                order_id,
+                geography=geography,
+                previous_geography=previous,
+                barter_only=form.get("barter_only") == "yes",
+                resolve_geometry=_resolve_order_location_geometry,
+            )
+        except DispatchTermsError as error:
+            outcome = str(error)
+        target = request.url_for(
+            "admin:edit", identity="order-model", pk=str(order_id)
+        ).include_query_params(
+            return_to=_order_return_url(request), dispatch_terms_status=outcome
+        )
+        return RedirectResponse(
+            f"{target}#order-dispatch-terms", status_code=303
+        )
+
+
 def _register_order_audience_preview_route(app: FastAPI, require_admin) -> None:
     @app.get(
         "/admin/api/orders/{order_id}/audience",
@@ -3749,7 +3791,9 @@ async def _preview_geography(order, intake, value, session) -> dict:
         and await intake.exact_city_for_order(order.order_id, session=session)
         is not None
     ):
-        raise HTTPException(422, "Город заказа с точным подбором закреплён.")
+        raise HTTPException(
+            422, "Измените закреплённый город в разделе «География и бартер»."
+        )
     return {
         "geography": geography,
         "location_geometry": await _resolve_order_location_geometry(geography),

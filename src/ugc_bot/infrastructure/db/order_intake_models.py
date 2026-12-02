@@ -74,6 +74,19 @@ ORDER_DISPATCH_CITY_OVERRIDES = sa.Table(
     ),
 )
 
+# Presence means the dispatcher uses orders.geography and location_geometry
+# instead of the exact city in the original intake.
+ORDER_DISPATCH_GEOGRAPHY_EDITS = sa.Table(
+    "order_dispatch_geography_edits",
+    metadata,
+    sa.Column(
+        "order_id",
+        UUID(as_uuid=True),
+        sa.ForeignKey("order_intake_receipts.order_id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
 ACCOMPANIMENT_LEADS = sa.Table(
     "accompaniment_leads",
     metadata,

@@ -35,6 +35,7 @@ from ugc_bot.infrastructure.db.order_intake_models import (
     INTAKE_RECEIPTS,
     LEAD_OUTBOX,
     ORDER_DISPATCH_CITY_OVERRIDES,
+    ORDER_DISPATCH_GEOGRAPHY_EDITS,
 )
 from ugc_bot.infrastructure.db.repositories.consultation_checkout import (
     consultation_notices,
@@ -91,9 +92,21 @@ class SqlAlchemyOrderIntakeRepository:
     async def _dispatch_targeting(self, order_id, session, *, for_update=False):
         statement = (
             select(
-                INTAKE_RECEIPTS.c.result, ORDER_DISPATCH_CITY_OVERRIDES.c.city
+                INTAKE_RECEIPTS.c.result,
+                ORDER_DISPATCH_CITY_OVERRIDES.c.city,
+                ORDER_DISPATCH_GEOGRAPHY_EDITS.c.order_id,
             )
-            .outerjoin(ORDER_DISPATCH_CITY_OVERRIDES)
+            .select_from(INTAKE_RECEIPTS)
+            .outerjoin(
+                ORDER_DISPATCH_CITY_OVERRIDES,
+                ORDER_DISPATCH_CITY_OVERRIDES.c.order_id
+                == INTAKE_RECEIPTS.c.order_id,
+            )
+            .outerjoin(
+                ORDER_DISPATCH_GEOGRAPHY_EDITS,
+                ORDER_DISPATCH_GEOGRAPHY_EDITS.c.order_id
+                == INTAKE_RECEIPTS.c.order_id,
+            )
             .where(INTAKE_RECEIPTS.c.order_id == order_id)
         )
         if for_update:
@@ -101,12 +114,33 @@ class SqlAlchemyOrderIntakeRepository:
         row = (await _session(session).execute(statement)).one_or_none()
         if row is None:
             return {}
-        result, city_override = row
+        result, city_override, geography_edited = row
         values = dict(result.get("targeting") or {})
-        if city_override is not None:
+        if geography_edited is not None:
+            values.pop("city", None)
+            values.pop("geography", None)
+        elif city_override is not None:
             values["city"] = city_override
             values.pop("geography", None)
         return values
+
+    async def use_order_geography(
+        self, order_id: UUID, *, session: object
+    ) -> bool:
+        db = _session(session)
+        receipt_id = await db.scalar(
+            select(INTAKE_RECEIPTS.c.order_id)
+            .where(INTAKE_RECEIPTS.c.order_id == order_id)
+            .with_for_update()
+        )
+        if receipt_id is None:
+            return False
+        await db.execute(
+            pg_insert(ORDER_DISPATCH_GEOGRAPHY_EDITS)
+            .values(order_id=order_id)
+            .on_conflict_do_nothing(index_elements=["order_id"])
+        )
+        return True
 
     async def target_platforms_for_order(
         self, order_id: UUID, *, session: object
