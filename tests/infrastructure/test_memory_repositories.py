@@ -175,11 +175,11 @@ async def test_offer_dispatch_repo_count_accepted_by_order() -> None:
 
 
 @pytest.mark.asyncio
-async def test_interaction_repo_list_blogger_ids_with_unfulfilled() -> None:
-    """Unfulfilled interaction blogger_ids (PENDING or ISSUE) returned."""
+async def test_interaction_repo_list_blogger_ids_with_disputes() -> None:
+    """Only bloggers with disputes are returned."""
     now = datetime.now(timezone.utc)
     blogger_pending = UUID("00000000-0000-0000-0000-000000000060")
-    blogger_ok = UUID("00000000-0000-0000-0000-000000000061")
+    blogger_issue = UUID("00000000-0000-0000-0000-000000000061")
     repo = InMemoryInteractionRepository()
     await repo.save(
         Interaction(
@@ -200,9 +200,9 @@ async def test_interaction_repo_list_blogger_ids_with_unfulfilled() -> None:
         Interaction(
             interaction_id=UUID("00000000-0000-0000-0000-000000000065"),
             order_id=UUID("00000000-0000-0000-0000-000000000066"),
-            blogger_id=blogger_ok,
+            blogger_id=blogger_issue,
             advertiser_id=UUID("00000000-0000-0000-0000-000000000067"),
-            status=InteractionStatus.OK,
+            status=InteractionStatus.ISSUE,
             from_advertiser=None,
             from_blogger=None,
             postpone_count=0,
@@ -211,9 +211,7 @@ async def test_interaction_repo_list_blogger_ids_with_unfulfilled() -> None:
             updated_at=now,
         )
     )
-    result = await repo.list_blogger_ids_with_unfulfilled_interaction()
-    assert blogger_pending in result
-    assert blogger_ok not in result
+    assert await repo.list_disputed_blogger_ids() == [blogger_issue]
 
 
 # ---------------------------------------------------------------------------

@@ -1465,17 +1465,16 @@ class InMemoryInteractionRepository(InteractionRepository):
             updated = replace(interaction, next_check_at=next_check_at)
             self.interactions[interaction_id] = updated
 
-    async def list_blogger_ids_with_unfulfilled_interaction(
+    async def list_disputed_blogger_ids(
         self, session: object | None = None
     ) -> list[UUID]:
-        """Blogger ids with at least one interaction PENDING or ISSUE."""
-
-        unfulfilled = {
+        """Return distinct blogger IDs with an open collaboration dispute."""
+        disputed = {
             i.blogger_id
             for i in self.interactions.values()
-            if i.status in (InteractionStatus.PENDING, InteractionStatus.ISSUE)
+            if i.status == InteractionStatus.ISSUE
         }
-        return list(unfulfilled)
+        return list(disputed)
 
 
 @dataclass
