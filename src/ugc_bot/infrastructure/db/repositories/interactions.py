@@ -852,26 +852,22 @@ class SqlAlchemyInteractionRepository(InteractionRepository):
                 .values(next_check_at=next_check_at)
             )
 
-    async def list_blogger_ids_with_unfulfilled_interaction(
+    async def list_disputed_blogger_ids(
         self, session: object | None = None
     ) -> list[UUID]:
-        """Blogger ids with at least one interaction PENDING or ISSUE."""
+        """Return distinct blogger IDs with an open collaboration dispute."""
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
             exec_result = await db_session.execute(
                 select(InteractionModel.blogger_id)
-                .where(
-                    InteractionModel.status.in_(
-                        [InteractionStatus.PENDING, InteractionStatus.ISSUE]
-                    )
-                )
+                .where(InteractionModel.status == InteractionStatus.ISSUE)
                 .distinct()
             )
             result = list(exec_result.scalars().all())
             if len(result) > 5000:
                 logger.warning(
-                    "Large unfulfilled interaction set: %d blogger IDs",
+                    "Large disputed interaction set: %d blogger IDs",
                     len(result),
                 )
             return result

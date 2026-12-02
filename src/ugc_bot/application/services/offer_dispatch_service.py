@@ -417,13 +417,13 @@ class OfferDispatchService:
             _,
             confirmed,
             sent,
-            unfulfilled,
+            disputed,
         ) = await self._get_initial_data_for_order(
             order.order_id, order, session=session
         )
         return len(
             await self._collect_eligible_users(
-                order, confirmed, sent, unfulfilled, session
+                order, confirmed, sent, disputed, session
             )
         )
 
@@ -444,11 +444,10 @@ class OfferDispatchService:
             or order.offer_reserve_until is not None
         ):
             raise OrderNotActiveError("Order is not active.")
-        ord, cids, aset, uful = await self._get_initial_data_for_order(
+        _, confirmed, sent, disputed = await self._get_initial_data_for_order(
             order_id, order, session
         )
-        assert ord is not None
-        return (ord, cids, aset, uful)
+        return (order, confirmed, sent, disputed)
 
     async def _get_initial_data_for_order(
         self,
@@ -493,14 +492,14 @@ class OfferDispatchService:
                 order_id, session=session
             )
         )
-        unfulfilled_ids = await self.interaction_repo.list_blogger_ids_with_unfulfilled_interaction(  # noqa: E501
+        disputed_ids = await self.interaction_repo.list_disputed_blogger_ids(
             session=session
         )
         return (
             order,
             confirmed_ids,
             frozenset(already_sent),
-            frozenset(unfulfilled_ids),
+            frozenset(disputed_ids),
         )
 
     async def _collect_eligible_users(
@@ -508,7 +507,7 @@ class OfferDispatchService:
         order: Order,
         confirmed_ids: list[UUID],
         already_sent_set: frozenset[UUID],
-        bloggers_with_unfulfilled: frozenset[UUID],
+        bloggers_with_disputes: frozenset[UUID],
         session: object | None,
     ) -> list[User]:
         """Batch-load and filter eligible users for an order.
@@ -527,7 +526,7 @@ class OfferDispatchService:
             for uid in confirmed_ids
             if uid != order.advertiser_id
             and uid not in already_sent_set
-            and uid not in bloggers_with_unfulfilled
+            and uid not in bloggers_with_disputes
         ]
         if not candidate_ids:
             return []
@@ -645,7 +644,7 @@ class OfferDispatchService:
             order,
             confirmed_ids,
             already_sent_set,
-            bloggers_with_unfulfilled,
+            bloggers_with_disputes,
         ) = await self._validate_and_get_initial_data(order_id, session)
         if not confirmed_ids:
             return []
@@ -653,7 +652,7 @@ class OfferDispatchService:
             order,
             confirmed_ids,
             already_sent_set,
-            bloggers_with_unfulfilled,
+            bloggers_with_disputes,
             session,
         )
 

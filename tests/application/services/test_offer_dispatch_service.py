@@ -996,10 +996,16 @@ async def test_record_skip() -> None:
 
 
 @pytest.mark.asyncio
-async def test_dispatch_excludes_bloggers_with_unfulfilled_interaction() -> (
-    None
-):
-    """Bloggers with PENDING or ISSUE interaction are excluded from dispatch."""
+@pytest.mark.parametrize(
+    "previous_status", [OrderStatus.ACTIVE, OrderStatus.CLOSED]
+)
+@pytest.mark.parametrize(
+    "interaction_status", [InteractionStatus.PENDING, InteractionStatus.ISSUE]
+)
+async def test_dispatch_eligibility_with_existing_interaction(
+    previous_status: OrderStatus, interaction_status: InteractionStatus
+) -> None:
+    """Pending collaboration leaves the creator eligible for new offers."""
     user_repo = InMemoryUserRepository()
     blogger_repo = InMemoryBloggerProfileRepository()
     order_repo = InMemoryOrderRepository()
@@ -1049,12 +1055,18 @@ async def test_dispatch_excludes_bloggers_with_unfulfilled_interaction() -> (
         )
     )
 
-    interaction_pending = Interaction(
-        interaction_id=UUID("00000000-0000-0000-0000-000000000710"),
+    previous_order = replace(
+        order,
         order_id=UUID("00000000-0000-0000-0000-000000000711"),
+        status=previous_status,
+    )
+    await order_repo.save(previous_order)
+    interaction = Interaction(
+        interaction_id=UUID("00000000-0000-0000-0000-000000000710"),
+        order_id=previous_order.order_id,
         blogger_id=blogger_with_pending.user_id,
         advertiser_id=order.advertiser_id,
-        status=InteractionStatus.PENDING,
+        status=interaction_status,
         from_advertiser=None,
         from_blogger=None,
         postpone_count=0,
@@ -1062,7 +1074,7 @@ async def test_dispatch_excludes_bloggers_with_unfulfilled_interaction() -> (
         created_at=datetime.now(timezone.utc),
         updated_at=datetime.now(timezone.utc),
     )
-    await interaction_repo.save(interaction_pending)
+    await interaction_repo.save(interaction)
 
     service = OfferDispatchService(
         user_repo=user_repo,
@@ -1072,9 +1084,17 @@ async def test_dispatch_excludes_bloggers_with_unfulfilled_interaction() -> (
         interaction_repo=interaction_repo,
     )
 
-    result = await service.dispatch(order.order_id)
-    assert result == []
-    assert blogger_with_pending.user_id not in [u.user_id for u in result]
+    expected = (
+        [blogger_with_pending.user_id]
+        if interaction_status == InteractionStatus.PENDING
+        else []
+    )
+    assert [
+        user.user_id for user in await service.dispatch(order.order_id)
+    ] == expected
+    assert await service.count_eligible_bloggers(order.order_id) == len(
+        expected
+    )
 
 
 @pytest.mark.asyncio
