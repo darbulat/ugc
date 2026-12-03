@@ -1337,6 +1337,35 @@ async def _render_order_detail_page(
     checkout = getattr(request.app.state, "browser_checkout", None)
     browser_payment = await checkout.view(order_id) if checkout else None
     review_bot = getattr(request.app.state, "checkout_review_bot", None)
+    publication_results = getattr(
+        request.app.state, "publication_results", None
+    )
+    publication_rows = []
+    if publication_results is not None:
+        async with publication_results.transactions.transaction() as session:
+            from ugc_bot.domain.publication_results import (
+                publication_author,
+                publication_deadline,
+                publication_title,
+            )
+
+            rows = await publication_results.repository.for_order(
+                order_id, session=session
+            )
+            publication_rows = [
+                dict(
+                    row,
+                    title=publication_title(
+                        row["creator_offer_card"], row["order_type"]
+                    ),
+                    author=publication_author(row),
+                    due_at=row["due_at"]
+                    or publication_deadline(
+                        row["contact_at"], row["result_days"]
+                    ),
+                )
+                for row in rows
+            ]
     return templates.TemplateResponse(
         request,
         "order_detail.html",
@@ -1345,6 +1374,11 @@ async def _render_order_detail_page(
             "status_labels": ORDER_STATUS_LABELS,
             "closure_reason_limit": ORDER_CLOSURE_REASON_LIMIT,
             "closure_result": closure_result,
+            "publication_rows": publication_rows,
+            "msk_tz": ZoneInfo("Europe/Moscow"),
+            "publication_result_message": request.session.pop(
+                "publication_result_message", None
+            ),
             "creator_transfer_result": request.session.pop(
                 "creator_transfer_result", None
             ),
@@ -4534,6 +4568,56 @@ def _configure_admin_query_planning(engine: Engine) -> None:
         connection.exec_driver_sql("SET LOCAL jit = off")
 
 
+def _register_publication_results(app, auth, config, transactions):
+    from ugc_bot.bot.telegram.publication_results import build_service
+
+    service = build_service(config, transactions)
+    if service is None:
+        return
+    app.state.publication_results = service
+
+    @app.post(
+        "/admin/orders/{order_id}/publication-results/{assignment_id}",
+        dependencies=[Depends(_make_require_admin(auth))],
+    )
+    async def save_publication_link(
+        request: Request, order_id: UUID, assignment_id: UUID
+    ):
+        await _require_action_token(request)
+        value = (await request.form()).get("url")
+        if not isinstance(value, str) or len(value) > 2048:
+            raise HTTPException(422, "Укажите ссылку на публикацию.")
+        try:
+            async with service.transactions.transaction() as session:
+                row = await service.repository.get(
+                    assignment_id, session=session
+                )
+                if row is None or row["order_id"] != order_id:
+                    raise HTTPException(404, "Назначение не найдено.")
+                await service.submit(
+                    assignment_id,
+                    value,
+                    session=session,
+                    admin=f"admin:{config.admin.admin_username}"[:100],
+                )
+        except ValueError as exc:
+            request.session["publication_result_message"] = (
+                "Укажите ссылку на публикацию, начиная с https://."
+                if exc.args == ("invalid_publication_url",)
+                else "Ссылку сохранить не удалось. Проверьте статус назначения."
+            )
+        else:
+            request.session["publication_result_message"] = (
+                "Ссылка сохранена. Заказчик увидит её на проверке."
+            )
+        return RedirectResponse(
+            request.url_for("admin_order_detail", order_id=order_id).replace(
+                fragment="publication-results"
+            ),
+            status_code=303,
+        )
+
+
 def create_admin_app() -> FastAPI:
     """Create a FastAPI app with SQLAdmin."""
 
@@ -4616,6 +4700,9 @@ def create_admin_app() -> FastAPI:
     )
     register_managers(app, auth, engine, templates, _require_action_token)
     register_order_review(app, auth, engine, templates, _require_action_token)
+    _register_publication_results(
+        app, auth, config, container.transaction_manager
+    )
     register_creator_invites(
         app,
         auth,

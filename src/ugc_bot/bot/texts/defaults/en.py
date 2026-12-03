@@ -117,7 +117,7 @@ EN: dict[str, str] = {
     "msg_fb_postpone_ok_adv": (
         "Got it, we'll get back to this later 👍\n"
         "ℹ️ Creator doesn't see your contacts. "
-        "You need to initiate contact."
+        "Message the creator to agree on the details."
     ),
     "msg_fb_ok_blog": (
         "Thanks for your feedback 👍 If you need help — we're here."
@@ -309,7 +309,7 @@ EN: dict[str, str] = {
         "⚠️ Reminder\n\n"
         "🧷 Do not change offer terms\n"
         "🔄 If terms change, the creator may decline\n"
-        "➡️ You always initiate contact"
+        "➡️ Message the creator to agree on the details"
     ),
     "msg_offer_response_blocked": "Blocked users cannot respond to offers.",
     "msg_offer_response_pause": "Paused users cannot respond to offers.",
@@ -630,12 +630,12 @@ EN: dict[str, str] = {
         "• Creators receive an offer with fixed terms\n"
         "• Only those ready to work on your terms respond\n"
         "• You will receive responses with links to creator profiles\n"
-        "• You initiate contact\n\n"
+        "• Message the creator to agree on the details\n\n"
         "⚠️ **Important**\n\n"
         "• We recommend paying the creator after receiving a watermarked preview\n"
         "• The platform does not participate in negotiations or payments\n"
         "• We cannot guarantee the creator will not change their decision\n"
-        "• The creator cannot see your contacts and cannot message first"
+        "• Once contacts are shared, discuss the terms directly"
     ),
     "msg_profile_empty_creator": "Profile not filled. «Create profile» or /creator",
     "msg_instagram_already_confirmed": "Your Instagram is already verified",
@@ -680,14 +680,13 @@ EN: dict[str, str] = {
         "This Instagram account has already responded to this order."
     ),
     "msg_blogger_selection_interest_saved": (
-        "Your interest is saved. Please wait for the client to contact you.\n\n"
+        "Your interest is saved. Use the available contact or check your Direct requests.\n\n"
         "Agree on the work and fee directly. Share a watermarked preview "
         "and send the final material after payment."
     ),
     "msg_blogger_after_response_what_next": (
         "⏳ What's next\n\n"
-        "💬 Wait for the advertiser to message — they have your Instagram link "
-        "and will reach out first\n"
+        "💬 Use the available contact or check your Direct requests.\n"
         "📩 Check Direct requests\n"
         "👀 Use watermarked previews for demos\n"
         "💸 Get payment after approving the preview\n"
@@ -695,7 +694,7 @@ EN: dict[str, str] = {
         "❗ Refusing after responding may lead to account limits\n"
         "🤝 The platform is not involved in negotiations or payment."
     ),
-    "msg_offer_accepted": "Response accepted! Wait for the advertiser to contact you.",
+    "msg_offer_accepted": "Response accepted! Use the available contact or check your Direct requests.",
     "msg_offer_order_filled": (
         "The current creator shortlist is closed. We've added you to the waitlist — "
         "if we need a replacement or the advertiser expands the shortlist, "
@@ -848,7 +847,7 @@ EN: dict[str, str] = {
         "⏳ How it works\n"
         "● You respond to the offer\n"
         "● You receive a product link\n"
-        "● The advertiser gets your profile and contacts you first\n"
+        "● Once contacts are shared, discuss the terms directly\n"
         "● The platform is not involved in negotiations or payment"
     ),
     "offer_format_label_ugc_placement": "UGC + placement",

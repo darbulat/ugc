@@ -224,6 +224,7 @@ def command_from_state(data, incoming):
         position_count=count,
         consultation_requested=data.get("consultation_requested", False),
         order_type=OrderType(data["order_type"]),
+        result_days=data.get("result_days"),
         barter_description=data.get("barter_description"),
         targeting=OrderTargeting(
             geography=data.get("geography"),

@@ -132,6 +132,8 @@ class CreatorOfferCardFlow:
     rate_limiter: ResponseRateLimiter | None = None
     start_price_entry: Callable[[UUID], Awaitable[None]] | None = None
 
+    publication_card: Callable[..., Awaitable[OfferCard | None]] | None = None
+
     async def _answer(
         self,
         incoming: IncomingCallback,
@@ -486,6 +488,16 @@ class CreatorOfferCardFlow:
         terminal: bool,
     ) -> None:
         assert incoming.message_id is not None
+        if self.publication_card and card.saved_offer:
+            try:
+                card = (
+                    await self.publication_card(
+                        order, user, self.locale, incoming.message_id
+                    )
+                    or card
+                )
+            except Exception:
+                logger.warning("Publication details unavailable on saved offer")
         try:
             await cast(OfferCardTransport, self.messenger).edit_offer_card(
                 incoming.chat_id, incoming.message_id, card

@@ -42,6 +42,7 @@
   <script src="/miniapp/umc-checkout-review.js" defer></script>
   <script src="/miniapp/umc-messenger-linking.js" defer></script>
   <script src="/miniapp/umc-summary.js" defer></script>
+  <script src="/miniapp/umc-publication-results.js" defer></script>
   <script src="/miniapp/umc-campaigns.js" defer></script>
   <script src="/miniapp/umc-campaign-workbench.js" defer></script>
   <script src="/miniapp/umc-analytics.js" defer></script>
@@ -221,6 +222,7 @@
     <h1>Личный кабинет рекламодателя</h1>
     <p class="hint">Создайте заказ или посмотрите список заказов.</p>
     <button type="button" class="btn" id="btn-show-create-order" data-umc-primary="10">Создать заказ</button>
+    <button type="button" class="btn btn-secondary" id="btn-publication-review" hidden>На проверке</button>
     <button type="button" class="btn btn-secondary" id="btn-show-orders-list">Мои заказы</button>
     <button type="button" class="btn btn-secondary" id="btn-adv-update-profile">Обновить профиль</button>
     <button type="button" class="btn btn-secondary" id="btn-change-role-from-adv">Сменить роль</button>
@@ -311,6 +313,7 @@
   </div>
 
   <div id="screen-blogger-dashboard" class="screen" data-umc-section="peach">
+    <button type="button" class="btn btn-secondary" id="btn-publication-work" hidden>Мои работы</button>
     <h1>Личный кабинет креатора</h1>
     <p class="hint">Управление профилем и заказами.</p>
     <div id="blogger-instagram-warning" class="instagram-unconfirmed-warning" style="display: none;">
@@ -375,6 +378,7 @@
 
   <div id="screen-manager-order-detail" class="screen" data-umc-section="lilac">
     <h1 id="mgr-order-detail-title">Заказ</h1>
+    <button type="button" class="btn btn-secondary" id="btn-manager-publications" hidden>Публикации по заказу</button>
     <button type="button" class="btn" id="btn-mgr-creators-in-offer" data-umc-primary="10">В заказе</button>
     <button type="button" class="btn btn-secondary" id="btn-mgr-creators-reserve">В резерве</button>
     <button type="button" class="btn btn-secondary" id="btn-mgr-creators-expensive">Дороже</button>
@@ -571,6 +575,15 @@
       <label for="intake-brief" data-intake-copy="brief"></label>
       <textarea id="intake-brief" required maxlength="4000" aria-describedby="intake-brief-hint"></textarea>
       <p id="intake-brief-hint" class="hint umc-field-hint" data-intake-copy="briefHint"></p>
+      <div id="intake-result-deadline" hidden>
+        <label for="intake-result-days">Срок сдачи ссылки со дня передачи контактов *</label>
+        <select id="intake-result-days" disabled>
+          <option value="">Выберите срок</option>
+          <option value="3">До 3 дней</option>
+          <option value="7">До 7 дней</option>
+          <option value="14">До 14 дней</option>
+        </select>
+      </div>
       <label for="intake-image" data-intake-copy="image"></label>
       <p class="hint" id="intake-image-hint" data-intake-copy="imageHint">Выберите фото из галереи. Оно автоматически впишется в квадрат без обрезки.</p>
       <input id="intake-image" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.heic,.heif" aria-describedby="intake-image-hint">
@@ -645,6 +658,12 @@
     <button id="btn-selection-back" type="button" class="btn btn-secondary" data-umc-back data-intake-copy="back"></button>
   </section>
   </main>
+  <div class="screen" id="screen-publication-results" data-umc-section="peach">
+    <h1 id="publication-results-title">Результаты работ</h1>
+    <p id="publication-results-status" role="status"></p>
+    <div id="publication-results-list"></div>
+    <button type="button" class="btn btn-secondary" id="btn-publication-results-back" data-umc-back>Назад</button>
+  </div>
   <script src="/miniapp/umc-creator-form.js"></script>
   <script>
     (function() {

@@ -98,6 +98,8 @@ async def handle_creator_offer_card(
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
     max_messenger_client: MessengerClient | None = None,
+    publication_results_service=None,
+    config: AppConfig | None = None,
 ) -> None:
     messenger, adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
@@ -115,6 +117,25 @@ async def handle_creator_offer_card(
         offer_response_rate_limiter,
         start_price_entry=partial(_begin_price_entry, state),
     )
+    if publication_results_service and config:
+        from ugc_bot.bot.telegram.publication_results import current_offer_card
+
+        async def publication_card(order, user, locale, mid):
+            if (
+                order.advertiser_id
+                == config.order.publication_results_client_id
+            ):
+                return await current_offer_card(
+                    publication_results_service,
+                    config.webhook.webhook_base_url,
+                    order,
+                    user,
+                    locale,
+                    mid,
+                )
+            return None
+
+        flow.publication_card = publication_card
     direct = await flow.handle(incoming)
     if direct:
         response, creator = direct

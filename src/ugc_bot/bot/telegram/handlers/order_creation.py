@@ -2,6 +2,7 @@
 
 import logging
 from typing import Any
+from uuid import UUID
 
 from aiogram import Router
 from aiogram.filters import Command, StateFilter
@@ -1286,6 +1287,7 @@ async def handle_content_usage(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    order_intake_service: Any = None,
 ) -> None:
     """Store content usage and ask deadlines."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -1317,10 +1319,18 @@ async def handle_content_usage(
 
     content_usage_offer = CONTENT_USAGE_TO_OFFER.get(text, text)
     await state_store.update_data(content_usage=content_usage_offer)
+    await _prepare_publication_deadline(
+        config, state_store, order_intake_service
+    )
     deadlines_texts = await bot_texts_service.get_many(
         ["deadlines_3", "deadlines_7", "deadlines_14"], locale
     )
-    msg_deadline = await bot_texts_service.get("msg_order_deadline", locale)
+    msg_deadline = (
+        "За какой срок блогер должен сдать ссылку? "
+        "Отсчёт со дня передачи контактов."
+        if _publication_deadline_enabled(config, await state_store.get_data())
+        else await bot_texts_service.get("msg_order_deadline", locale)
+    )
     await messenger_client.send_text(
         chat_id=incoming.chat_id,
         text=msg_deadline,
@@ -1374,6 +1384,7 @@ async def handle_content_usage_callback(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    order_intake_service: Any = None,
 ) -> None:
     """Store content usage from inline and ask deadlines."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -1409,16 +1420,61 @@ async def handle_content_usage_callback(
         incoming, messenger_client, selected_label=display_label
     )
     await state_store.update_data(content_usage=content_usage_offer)
+    await _prepare_publication_deadline(
+        config, state_store, order_intake_service
+    )
     deadlines_texts = await bot_texts_service.get_many(
         ["deadlines_3", "deadlines_7", "deadlines_14"], locale
     )
-    msg_deadline = await bot_texts_service.get("msg_order_deadline", locale)
+    msg_deadline = (
+        "За какой срок блогер должен сдать ссылку? "
+        "Отсчёт со дня передачи контактов."
+        if _publication_deadline_enabled(config, await state_store.get_data())
+        else await bot_texts_service.get("msg_order_deadline", locale)
+    )
     await messenger_client.send_text(
         chat_id=incoming.chat_id,
         text=msg_deadline,
         keyboard=flow_inline_keyboard(rows=deadlines_keyboard(deadlines_texts)),
     )
     await state_store.set_state(OrderCreationStates.deadlines.state)
+
+
+async def _prepare_publication_deadline(config, state_store, intake):
+    data = await state_store.get_data()
+    eligible = False
+    if intake is not None and _publication_deadline_enabled(
+        config, data, check_available=False
+    ):
+        eligible = await intake.publication_pilot_available(
+            UUID(str(data["user_id"]))
+        )
+    await state_store.update_data(
+        publication_pilot_available=eligible, result_days=None
+    )
+
+
+def _publication_deadline_enabled(config, data, *, check_available=True):
+    from ugc_bot.domain.publication_results import uses_publication_results
+
+    pilot = getattr(
+        getattr(config, "order", None), "publication_results_client_id", None
+    )
+    return (
+        data.get("canonical_intake")
+        and (not check_available or data.get("publication_pilot_available"))
+        and uses_publication_results(
+            str(pilot) if pilot else None,
+            data.get("user_id"),
+            data.get("order_type"),
+        )
+    )
+
+
+def _deadline_values(config, data, days, preview_text):
+    if _publication_deadline_enabled(config, data):
+        return {"result_days": days, "deadlines": None}
+    return {"deadlines": preview_text}
 
 
 _DEADLINES_SUFFIX_TO_LABEL = {
@@ -1488,7 +1544,11 @@ async def handle_deadlines_callback(
     await _remove_inline_keyboard_from_callback(
         incoming, messenger_client, selected_label=label
     )
-    await state_store.update_data(deadlines=deadlines_offer)
+    await state_store.update_data(
+        **_deadline_values(
+            config, await state_store.get_data(), int(suffix), deadlines_offer
+        )
+    )
     msg_geo = await bot_texts_service.get("msg_order_geo", locale)
     await messenger_client.send_text(
         chat_id=incoming.chat_id,
@@ -1533,7 +1593,16 @@ async def handle_deadlines(
         return
 
     deadlines_offer = DEADLINES_TO_OFFER.get(text, text)
-    await state_store.update_data(deadlines=deadlines_offer)
+    days = next(
+        int(days)
+        for days, label in _DEADLINES_SUFFIX_TO_LABEL.items()
+        if label == text
+    )
+    await state_store.update_data(
+        **_deadline_values(
+            config, await state_store.get_data(), days, deadlines_offer
+        )
+    )
     msg_geo = await bot_texts_service.get("msg_order_geo", locale)
     await messenger_client.send_text(
         chat_id=incoming.chat_id,

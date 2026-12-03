@@ -33,6 +33,14 @@ class OrderIntakeRepository(Protocol):
         self, client_id: UUID, *, session: object
     ) -> IntakeClient | None: ...
 
+    async def has_publication_pilot_order(
+        self, client_id: UUID, *, session: object
+    ) -> bool: ...
+
+    async def set_result_days(
+        self, order_id: UUID, client_id: UUID, days: int, *, session: object
+    ) -> None: ...
+
     async def lock_operation(
         self, client_id: UUID, operation_key: str, *, session: object
     ) -> None: ...

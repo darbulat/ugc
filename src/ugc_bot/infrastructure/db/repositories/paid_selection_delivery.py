@@ -66,7 +66,10 @@ from ugc_bot.infrastructure.db.selection_delivery_models import (
 
 
 class SqlAlchemyPaidSelectionDeliveryRepository:
-    def __init__(self, *, hold_instagram_reviews: bool = False):
+    def __init__(
+        self, *, hold_instagram_reviews: bool = False, publication_client=None
+    ):
+        self.publication_client = publication_client
         self.hold_instagram_reviews = hold_instagram_reviews
 
     async def contact_offer(self, job_id, *, session):
@@ -296,6 +299,23 @@ class SqlAlchemyPaidSelectionDeliveryRepository:
         public_card = order.get("creator_offer_card") or {}
         if public_card.get("title"):
             creator_contact["public_order_title"] = public_card["title"]
+        elif self.publication_client == interest["client_id"]:
+            from ugc_bot.domain.publication_results import publication_title
+            from ugc_bot.infrastructure.db.publication_result_models import (
+                PILOT_ORDERS,
+            )
+
+            order_id = interest["order_id"]
+            pilot = await db.scalar(
+                select(PILOT_ORDERS.c.order_id).where(
+                    PILOT_ORDERS.c.order_id == order_id,
+                    PILOT_ORDERS.c.client_id == self.publication_client,
+                )
+            )
+            if pilot:
+                creator_contact["public_order_title"] = publication_title(
+                    public_card, order["order_type"]
+                )
         manual = await invitations_available(db) and bool(
             await db.scalar(
                 select(

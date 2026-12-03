@@ -79,6 +79,7 @@ class OrderIntakeRequest(SignedMiniAppRequest):
     funnel_id: UUID | None = None
     image_token: UUID | None = None
     consultation_requested: StrictBool = False
+    result_days: Literal[3, 7, 14] | None = None
 
     @model_validator(mode="after")
     def unique_positions(self) -> Self:

@@ -1018,7 +1018,7 @@ def test_saved_offer_omits_unusable_links_and_has_contact_fallback(
         ),
         "ru",
     )
-    assert "Заказчик напишет первым" in saved.text
+    assert "Проверьте запросы в Direct" in saved.text
     assert not any(button.url for row in saved.keyboard.rows for button in row)
     brief = render_full_offer_brief(
         replace(order, product_link=private_link, brief_link=""), "ru"

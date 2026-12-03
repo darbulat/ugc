@@ -654,6 +654,9 @@ class OrderConfig(BaseSettings):
     customer_workflows_enabled: bool = Field(
         default=False, alias="CUSTOMER_WORKFLOWS_ENABLED"
     )
+    publication_results_client_id: UUID | None = Field(
+        default=None, alias="PUBLICATION_RESULTS_CLIENT_ID"
+    )
     order_review_alerts_start_at: AwareDatetime | None = Field(
         default=None, alias="ORDER_REVIEW_ALERTS_START_AT"
     )

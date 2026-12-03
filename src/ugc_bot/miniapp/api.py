@@ -129,6 +129,9 @@ from ugc_bot.miniapp.principal import (
     SignedMiniAppRequest,
     with_recent_init_data,
 )
+from ugc_bot.miniapp.publication_results_api import (
+    create_publication_results_router,
+)
 from ugc_bot.miniapp.replacement_api import create_replacement_router
 from ugc_bot.miniapp.selection_api import create_selection_router
 from ugc_bot.miniapp.selection_maturity_api import (
@@ -172,6 +175,10 @@ class MeResponse(BaseModel):
     currency_symbol: str | None = None
     locale: str = "ru"
     is_manager: bool = False
+    publication_results_pilot: bool = False
+    publication_results_enrollment: bool = False
+    publication_results_enabled: bool = False
+    publication_results_creator: bool = False
 
 
 # Content usage options for order form (same as bot order_creation_states).
@@ -666,6 +673,9 @@ router.include_router(create_subscription_router(resolve_financial_principal))
 router.include_router(create_checkout_router(_checkout_actor))
 router.include_router(browser_payment_router)
 router.include_router(create_order_intake_router(resolve_financial_principal))
+router.include_router(
+    create_publication_results_router(resolve_financial_principal)
+)
 router.include_router(create_order_image_router(resolve_financial_principal))
 router.include_router(business_order_prompt_router)
 router.include_router(create_order_support_router(resolve_financial_principal))
@@ -873,6 +883,9 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
             is_manager = await manager_service.is_manager(user_id)
     if not is_manager and dispatcher.get("manager_applications") is not None:
         is_manager = await dispatcher["manager_applications"].approved(user_id)
+    publication = await _publication_capabilities(
+        request, body.platform, user_id, blogger is not None
+    )
     return MeResponse(
         user_id=str(user_id),
         external_id=user.telegram_id or user.max_id or "",
@@ -886,7 +899,35 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
         currency_symbol=currency_symbol,
         locale=user_locale,
         is_manager=is_manager,
+        **publication,
     )
+
+
+async def _publication_capabilities(request, platform, user_id, is_blogger):
+    config = request.app.state.config
+    dispatcher = request.app.state.dispatcher
+    service = dispatcher.get("publication_results_service")
+    if service is None or platform != "telegram":
+        return {}
+    client_id = getattr(config.order, "publication_results_client_id", None)
+    intake = dispatcher.get("order_intake_service")
+    enrollment = bool(
+        user_id == client_id
+        and intake
+        and await intake.publication_pilot_available(user_id)
+    )
+    creator = False
+    if is_blogger:
+        async with service.transactions.transaction() as session:
+            creator = await service.repository.creator_has_results(
+                user_id, client_id, session=session
+            )
+    return {
+        "publication_results_enabled": True,
+        "publication_results_creator": creator,
+        "publication_results_pilot": user_id == client_id,
+        "publication_results_enrollment": enrollment,
+    }
 
 
 @router.post("/config", response_model=ConfigResponse)
