@@ -655,3 +655,461 @@ async def test_two_orders_and_two_creators_keep_distinct_links_and_notices():
     await deliver_batch(first.service(), bot, first.client.user_id, BASE)
     assert bot.send_message.await_count == 3
     assert not second.row["decision"] and not third.row["decision"]
+
+
+def test_miniapp_result_routes_share_one_assignment():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ugc_bot.miniapp.publication_results_api import (
+        create_publication_results_router,
+    )
+
+    repo = Results()
+    repo.list = AsyncMock(return_value=[repo.row])
+    app = FastAPI()
+    resolve = AsyncMock(return_value=repo.creator)
+    app.include_router(create_publication_results_router(resolve))
+    app.state.dispatcher = {"publication_results_service": repo.service()}
+    client = TestClient(app)
+
+    def post(path, **body):
+        return client.post(
+            "/publication-results/" + path,
+            json={"init_data": "fixture", **body},
+        )
+
+    submit = f"{repo.assignment}/submit"
+    review = f"{repo.assignment}/review"
+    response = post("list")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()[0]["role"] == "creator"
+    identity = {"assignment_id": str(repo.assignment)}
+    assert post("list", **identity).json()[0]["status"] == "waiting"
+    assert post("list", assignment_id=str(uuid4())).status_code == 404
+    assert post(submit, url="invalid").status_code == 422
+    assert post(submit, url=LINK).json()["status"] == "review"
+    assert post(submit, url=LINK + "2").status_code == 409
+    assert post(review, decision="accepted").status_code == 403
+    resolve.return_value = repo.client
+    assert post(submit, url=LINK).status_code == 403
+    assert post(review, decision="problem").status_code == 409
+    assert (
+        post(review, decision="problem", reason="Другой ролик").json()["reason"]
+        == "Другой ролик"
+    )
+    assert post("list", **identity).json()[0]["status"] == "problem"
+    assert post(review, decision="accepted").status_code == 409
+    resolve.return_value = None
+    assert post("list").status_code == 401
+    assert post("list", platform="max").status_code == 404
+    app.state.dispatcher.clear()
+    assert post("list").status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_miniapp_entries_follow_assignment_and_single_order_enrollment():
+    from ugc_bot.miniapp.api import _publication_capabilities
+
+    repo = Results()
+    intake = SimpleNamespace(
+        publication_pilot_available=AsyncMock(return_value=True)
+    )
+    repo.creator_has_results = AsyncMock(return_value=True)
+    state = SimpleNamespace(
+        config=SimpleNamespace(
+            order=SimpleNamespace(
+                publication_results_client_id=repo.client.user_id
+            )
+        ),
+        dispatcher={
+            "publication_results_service": repo.service(),
+            "order_intake_service": intake,
+        },
+    )
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    customer = await _publication_capabilities(
+        request, "telegram", repo.client.user_id, False
+    )
+    assert (
+        customer["publication_results_pilot"]
+        and customer["publication_results_enrollment"]
+    )
+    repo.creator_has_results.assert_not_awaited()
+    intake.publication_pilot_available.return_value = False
+    enrolled = await _publication_capabilities(
+        request, "telegram", repo.client.user_id, False
+    )
+    assert (
+        enrolled["publication_results_pilot"]
+        and not enrolled["publication_results_enrollment"]
+    )
+    creator = await _publication_capabilities(
+        request, "telegram", repo.creator.user_id, True
+    )
+    assert (
+        creator["publication_results_creator"]
+        and not creator["publication_results_pilot"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "destination,contact",
+    [(None, "Написать менеджеру"), (("Менеджер", None), None)],
+)
+async def test_uneditable_offer_falls_back_once_with_brief_and_contact(
+    destination, contact
+):
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import EditMessageCaption
+
+    repo = Results()
+    service, bot = repo.service(), telegram()
+    order = SimpleNamespace(
+        order_id=repo.row["order_id"],
+        order_type=OrderType.UGC_PLUS_PLACEMENT,
+        price=100,
+        currency="RUB",
+        brief_link="https://example.test/brief",
+        creator_offer_card={
+            "title": "Съёмка",
+            "brief": "Снимите завтрак",
+            "communication_role": "manager",
+            "manager_contact": "@project_manager",
+        },
+    )
+    repo.offer_for = AsyncMock(return_value=order)
+    repo.offer_message = AsyncMock(return_value="51")
+    repo.invite_destination = AsyncMock(return_value=destination)
+    bot.edit_message_caption = AsyncMock(
+        side_effect=TelegramBadRequest(
+            method=EditMessageCaption(), message="message to edit not found"
+        )
+    )
+    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    assert not repo.row["intro_is_offer"]
+    sent = bot.send_message.await_args.kwargs
+    assert "Снимите завтрак" in sent["text"]
+    buttons = [r[0] for r in sent["reply_markup"].inline_keyboard]
+    assert buttons[0].url == order.brief_link
+    assert buttons[-1].text == "Сдать ссылку"
+    if contact:
+        assert buttons[1].text == contact
+    else:
+        assert len(buttons) == 2 and "кто вас пригласил" in sent["text"]
+    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_telegram_reply_without_keyboard_uses_recorded_message():
+    from ugc_bot.bot.telegram.publication_results import (
+        _publication_reply,
+        submit_reply,
+    )
+
+    repo = Results()
+    repo.reply_assignment = AsyncMock(return_value=repo.assignment)
+    repo.row.update(intro_chat=22, intro_message_id=7)
+    sender = SimpleNamespace(id=22)
+    bot = SimpleNamespace(id=99)
+    message = SimpleNamespace(
+        from_user=sender,
+        chat=SimpleNamespace(id=22),
+        answer=AsyncMock(),
+        reply_to_message=SimpleNamespace(
+            from_user=SimpleNamespace(id=99, is_bot=True),
+            reply_markup=None,
+            message_id=7,
+        ),
+        text="Это наш ролик",
+    )
+    roles = SimpleNamespace(
+        get_user=AsyncMock(
+            return_value=SimpleNamespace(user_id=repo.creator.user_id)
+        )
+    )
+    service = repo.service()
+    match = await _publication_reply(message, bot, service)
+    assert match == {"publication_assignment": str(repo.assignment)}
+    await submit_reply(message, bot, roles, service, **match)
+    assert "https://" in message.answer.await_args.args[0]
+    message.text = LINK
+    await submit_reply(message, bot, roles, service, **match)
+    assert repo.row["url"] == LINK
+    message.text = LINK + "2"
+    await submit_reply(message, bot, roles, service, **match)
+    assert "уже сохранена" in message.answer.await_args.args[0]
+    assert not await _publication_reply(
+        message, SimpleNamespace(id=100), service
+    )
+    roles.get_user.return_value = None
+    await submit_reply(message, bot, roles, service, **match)
+    assert message.answer.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_author_overdue_without_initial_message_and_without_telegram():
+    repo = Results()
+    service, bot = repo.service(), telegram()
+    repo.at = repo.row["due_at"] + timedelta(seconds=1)
+    repo.recipient = AsyncMock(return_value=None)
+    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    assert (
+        repo.row["intro_attempted_at"]
+        == repo.row["reminder_attempted_at"]
+        == repo.at
+    )
+    bot.send_message.assert_not_awaited()
+    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    assert repo.recipient.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_assignment_and_invalid_review_preserve_state():
+    repo = Results()
+    service = repo.service()
+    with pytest.raises(ValueError, match="not_found"):
+        await service.submit(
+            uuid4(), LINK, principal=repo.creator, session=repo
+        )
+    with pytest.raises(PermissionError):
+        await service.submit(repo.assignment, LINK, session=repo)
+    with pytest.raises(ValueError, match="unavailable"):
+        await service.review(
+            repo.assignment, repo.client, "accepted", session=repo
+        )
+    with pytest.raises(PermissionError):
+        await service.review(
+            repo.assignment,
+            repo.client,
+            "accepted",
+            message=(11, 88),
+            session=repo,
+        )
+    await service.submit(
+        repo.assignment, LINK, principal=repo.creator, session=repo
+    )
+    first = await service.review(
+        repo.assignment, repo.client, "accepted", session=repo
+    )
+    assert (
+        await service.review(
+            repo.assignment, repo.client, "accepted", session=repo
+        )
+        == first
+    )
+    with pytest.raises(PermissionError):
+        await service.list(
+            AuthenticatedMessengerPrincipal(uuid4(), "telegram", "33"),
+            session=repo,
+        )
+    with pytest.raises(ValueError, match="not_found"):
+        repo.get = AsyncMock(side_effect=[repo.row, None])
+        await service.submit(
+            repo.assignment, LINK, principal=repo.creator, session=repo
+        )
+
+
+@pytest.mark.asyncio
+async def test_delivery_loop_recovers_after_a_failed_batch(monkeypatch):
+    import asyncio
+
+    from ugc_bot.bot.telegram import publication_results as delivery
+
+    repo = Results()
+    config = SimpleNamespace(
+        order=SimpleNamespace(
+            publication_results_client_id=repo.client.user_id
+        ),
+        webhook=SimpleNamespace(webhook_base_url=BASE),
+    )
+    batches = AsyncMock(
+        side_effect=[RuntimeError("test database unavailable"), None]
+    )
+    delays = AsyncMock(side_effect=[None, asyncio.CancelledError()])
+    monkeypatch.setattr(delivery, "deliver_batch", batches)
+    monkeypatch.setattr(delivery.asyncio, "sleep", delays)
+    with pytest.raises(asyncio.CancelledError):
+        await delivery.run_enabled(
+            config, SimpleNamespace(transaction_manager=repo), telegram()
+        )
+    assert batches.await_count == 2
+    assert all(
+        call.args[2:] == (repo.client.user_id, BASE)
+        for call in batches.await_args_list
+    )
+    config.order.publication_results_client_id = None
+    await delivery.run_enabled(
+        config, SimpleNamespace(transaction_manager=repo), telegram()
+    )
+    assert batches.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_old_telegram_review_button_reports_unavailable():
+    from aiogram.types import Chat, Message, User
+
+    from ugc_bot.bot.telegram.publication_results import (
+        ACCEPT_PREFIX,
+        accept_result,
+    )
+
+    repo = Results()
+    callback = SimpleNamespace(
+        message=None,
+        from_user=User(id=11, is_bot=False, first_name="Client"),
+        data=ACCEPT_PREFIX + repo.assignment.hex,
+        answer=AsyncMock(),
+    )
+    roles = SimpleNamespace(
+        get_user=AsyncMock(
+            return_value=SimpleNamespace(user_id=repo.client.user_id)
+        )
+    )
+    await accept_result(callback, roles, repo.service())
+    assert callback.answer.await_args.args == ("Результат недоступен.",)
+    callback.message = Message(
+        message_id=7, date=repo.at, chat=Chat(id=88, type="private")
+    )
+    await accept_result(callback, roles, repo.service())
+    assert "личный чат" in callback.answer.await_args.args[0]
+    callback.message = Message(
+        message_id=7, date=repo.at, chat=Chat(id=11, type="private")
+    )
+    await accept_result(callback, roles, repo.service())
+    assert "недоступен" in callback.answer.await_args.args[0]
+    assert repo.row["decision"] is None
+
+
+def test_admin_sees_named_results_before_order_closure(monkeypatch):
+    from tests.admin.test_dashboard import _build_admin_client
+
+    repo = Results()
+    accepted = dict(
+        repo.row,
+        creator_name="Анна",
+        creator_instagram="anna.food",
+        decision="accepted",
+        url=LINK,
+    )
+    waiting = dict(
+        repo.row,
+        assignment_id=uuid4(),
+        creator_name="Маша",
+        creator_instagram="masha.city",
+        due_at=None,
+    )
+    repo.for_order = AsyncMock(return_value=[accepted, waiting])
+    oid = repo.row["order_id"]
+    client = _build_admin_client(
+        monkeypatch,
+        dashboard_payload={},
+        creators=[],
+        advertisers=[],
+        orders=[],
+        order_card={"order_id": str(oid), "status_label": "active"},
+    )
+    client.app.state.publication_results = repo.service()
+    response = client.get(f"/admin/orders/{oid}")
+    assert response.status_code == 200
+    contents = response.text.split('id="publication-results"')[1].split(
+        "</section>"
+    )[0]
+    for label in (
+        "Съёмка",
+        "Анна · Instagram @anna.food",
+        "Работа принята",
+        "Маша · Instagram @masha.city",
+        "Ждём ссылку",
+        "Передать заказчику",
+    ):
+        assert label in contents
+    assert str(waiting["assignment_id"]) in contents
+    assert str(accepted["assignment_id"]) not in contents
+
+
+@pytest.mark.asyncio
+async def test_deadline_step_records_days_once_for_pilot_client():
+    from ugc_bot.application.services.order_intake_service import (
+        OrderIntakeService,
+    )
+    from ugc_bot.bot.telegram.handlers.order_creation import (
+        _prepare_publication_deadline,
+    )
+
+    repo = Results()
+    repo.has_publication_pilot_order = AsyncMock(return_value=False)
+    repo.set_result_days = AsyncMock()
+    client = repo.client.user_id
+    intake = OrderIntakeService(
+        repo, None, None, repo, None, None, publication_results_client_id=client
+    )
+    config = SimpleNamespace(
+        order=SimpleNamespace(publication_results_client_id=client)
+    )
+    store = AsyncMock()
+    store.get_data.return_value = {
+        "canonical_intake": True,
+        "user_id": str(client),
+        "order_type": OrderType.STORIES,
+    }
+    await _prepare_publication_deadline(config, store, intake)
+    store.update_data.assert_awaited_once_with(
+        publication_pilot_available=True, result_days=None
+    )
+    order_id = uuid4()
+    await intake._save_result_deadline(
+        SimpleNamespace(order_id=order_id, client_id=client, result_days=14),
+        repo,
+    )
+    repo.set_result_days.assert_awaited_once_with(
+        order_id, client, 14, session=repo
+    )
+    repo.has_publication_pilot_order.return_value = True
+    assert not await intake.publication_pilot_available(client)
+    assert not await intake.publication_pilot_available(uuid4())
+
+
+@pytest.mark.asyncio
+async def test_miniapp_manager_list_is_scoped_to_the_selected_order():
+    repo = Results()
+    repo.manager_rows = AsyncMock(return_value=[repo.row])
+    view = await repo.service().list(
+        repo.creator, session=repo, manager_order_id=repo.row["order_id"]
+    )
+    repo.manager_rows.assert_awaited_once_with(
+        repo.creator.user_id, repo.row["order_id"], session=repo
+    )
+    assert (
+        view[0]["role"] == "manager"
+        and view[0]["assignment_id"] == repo.assignment
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "provider_message,retry",
+    [("message is not modified", False), ("temporarily unavailable", True)],
+)
+async def test_customer_decision_edits_existing_card(provider_message, retry):
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import EditMessageText
+
+    repo = Results()
+    bot = telegram()
+    repo.row.update(
+        url=LINK,
+        decision="accepted",
+        creator_synced_state="accepted",
+        review_chat=11,
+        review_message_id=7,
+    )
+    bot.edit_message_text.side_effect = TelegramBadRequest(
+        method=EditMessageText(text="result"), message=provider_message
+    )
+    await deliver_batch(repo.service(), bot, repo.client.user_id, BASE)
+    assert (repo.row["customer_synced_at"] is None) == retry
+    bot.send_message.assert_not_awaited()
+    assert bot.edit_message_text.await_args.kwargs["message_id"] == 7
