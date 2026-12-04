@@ -34,7 +34,7 @@ def create_publication_results_router(resolve_principal):  # noqa: C901
         service = request.app.state.dispatcher.get(
             "publication_results_service"
         )
-        if service is None or body.platform != "telegram":
+        if service is None:
             raise HTTPException(404, "publication_results_unavailable")
         principal = await resolve_principal(
             request, body.init_data, platform=body.platform

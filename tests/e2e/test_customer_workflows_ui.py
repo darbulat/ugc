@@ -1015,6 +1015,7 @@ def test_variable_quote_stories_and_saved_totals(page, count):
     fill(page, manager=True)
     page.locator("#intake-count-preset").select_option(str(count))
     page.locator("#intake-order-type").select_option("stories")
+    page.locator("#intake-result-days").select_option("3")
     page.locator("#intake-platform-telegram").check()
     page.locator("#btn-intake-create").click()
     expect(page.locator("#intake-total")).to_have_attribute(

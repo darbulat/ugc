@@ -132,7 +132,7 @@ async def test_creator_link_and_inline_accept_update_existing_messages():
     service, bot = repo.service(), telegram()
 
     async def send():
-        await deliver_batch(service, bot, repo.client.user_id, BASE)
+        await deliver_batch(service, bot, BASE)
 
     await send()
     assert bot.send_message.await_count == 1
@@ -170,10 +170,10 @@ async def test_creator_link_and_inline_accept_update_existing_messages():
 async def test_overdue_reminder_and_unconfirmed_delivery_keep_saved_link():
     repo = Results()
     service, bot = repo.service(), telegram()
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     repo.at = repo.row["due_at"] + timedelta(seconds=1)
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
+    await deliver_batch(service, bot, BASE)
     assert bot.send_message.await_count == 2
     assert "Срок сдачи" in bot.send_message.await_args.kwargs["text"]
     await service.submit(
@@ -184,8 +184,8 @@ async def test_overdue_reminder_and_unconfirmed_delivery_keep_saved_link():
         reply=(22, 2),
     )
     bot.send_message.side_effect = TimeoutError()
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
+    await deliver_batch(service, bot, BASE)
     view = (
         await service.list(
             repo.client, session=repo, assignment_id=repo.assignment
@@ -257,71 +257,24 @@ def test_rejects_non_publication_urls(url):
         publication_url(url)
 
 
-def test_pilot_targets_placement_and_the_selected_client():
-    client = uuid4()
-    assert uses_publication_results(
-        client, client, OrderType.UGC_PLUS_PLACEMENT
-    )
-    assert not uses_publication_results(client, client, OrderType.UGC_ONLY)
-    assert not uses_publication_results(
-        client, uuid4(), OrderType.UGC_PLUS_PLACEMENT
-    )
-
-
-@pytest.mark.asyncio
-async def test_intake_requires_days_only_for_first_telegram_placement():
-    from ugc_bot.application.services.order_intake_service import (
-        OrderIntakeService,
-    )
+@pytest.mark.parametrize(
+    "kind,enabled",
+    [
+        (OrderType.STORIES, True),
+        (OrderType.UGC_PLUS_PLACEMENT, True),
+        (OrderType.UGC_ONLY, False),
+    ],
+)
+def test_deadline_step_uses_order_format(kind, enabled):
     from ugc_bot.bot.telegram.handlers.order_creation import _deadline_values
 
-    client_id = uuid4()
-    repo = AsyncMock()
-    service = OrderIntakeService(
-        repo,
-        None,
-        None,
-        None,
-        None,
-        None,
-        publication_results_client_id=client_id,
+    assert uses_publication_results(kind) == enabled
+    data = {"canonical_intake": True, "order_type": kind}
+    assert _deadline_values(data, 7, "preview") == (
+        {"result_days": 7, "deadlines": None}
+        if enabled
+        else {"deadlines": "preview"}
     )
-    command = SimpleNamespace(
-        client_id=client_id,
-        order_type=OrderType.UGC_PLUS_PLACEMENT,
-        result_days=None,
-    )
-    telegram_actor = AuthenticatedMessengerPrincipal(
-        client_id, "telegram", "11"
-    )
-    max_actor = AuthenticatedMessengerPrincipal(client_id, "max", "12")
-    repo.has_publication_pilot_order.return_value = False
-    with pytest.raises(ValueError, match="invalid_result_days"):
-        await service._validate_result_deadline(command, telegram_actor, None)
-    await service._validate_result_deadline(command, max_actor, None)
-    config = SimpleNamespace(
-        order=SimpleNamespace(publication_results_client_id=client_id)
-    )
-    data = dict(
-        canonical_intake=True,
-        user_id=str(client_id),
-        order_type=command.order_type,
-    )
-    assert _deadline_values(config, data, 7, "preview") == {
-        "deadlines": "preview"
-    }
-    data["publication_pilot_available"] = True
-    assert _deadline_values(config, data, 7, "preview") == {
-        "result_days": 7,
-        "deadlines": None,
-    }
-    command.result_days = 7
-    await service._validate_result_deadline(command, telegram_actor, None)
-    repo.has_publication_pilot_order.return_value = True
-    with pytest.raises(ValueError, match="publication_results_unavailable"):
-        await service._validate_result_deadline(command, telegram_actor, None)
-    command.result_days = None
-    await service._validate_result_deadline(command, telegram_actor, None)
 
 
 @pytest.mark.asyncio
@@ -329,12 +282,12 @@ async def test_publication_review_survives_existing_selection_closure():
     repo = Results()
     repo.row["order_status"] = OrderStatus.CLOSED
     service, bot = repo.service(), telegram()
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     assert repo.row["intro_message_id"] == 1
     await service.submit(
         repo.assignment, LINK, session=repo, principal=repo.creator
     )
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     result = await service.review(
         repo.assignment, repo.client, "accepted", session=repo
     )
@@ -354,7 +307,7 @@ async def test_real_telegram_reply_and_accept_callback():
 
     repo = Results()
     service, mock_bot = repo.service(), telegram()
-    await deliver_batch(service, mock_bot, repo.client.user_id, BASE)
+    await deliver_batch(service, mock_bot, BASE)
     bot_actor = User(id=99, is_bot=True, first_name="UMC")
     blogger_actor = User(id=22, is_bot=False, first_name="Author")
     business_actor = User(id=11, is_bot=False, first_name="Business")
@@ -383,7 +336,7 @@ async def test_real_telegram_reply_and_accept_callback():
         )
     )
     await submit_reply(reply, SimpleNamespace(id=99), roles, service)
-    await deliver_batch(service, mock_bot, repo.client.user_id, BASE)
+    await deliver_batch(service, mock_bot, BASE)
     outgoing = AsyncMock()
     callback = CallbackQuery(
         id="one",
@@ -427,10 +380,10 @@ async def test_offer_edit_retries_and_keeps_brief_and_contact():
     bot.edit_message_caption = AsyncMock(
         side_effect=[TimeoutError(), None, None]
     )
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     assert repo.row["creator_synced_state"] is None
     repo.at += timedelta(minutes=2)
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     original = bot.edit_message_caption.await_args.kwargs
     labels = [r[0].text for r in original["reply_markup"].inline_keyboard]
     assert labels == [
@@ -466,7 +419,7 @@ async def test_offer_edit_retries_and_keeps_brief_and_contact():
         reply=(22, 51),
         session=repo,
     )
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     original = bot.edit_message_caption.await_args.kwargs
     assert "Ссылка на проверке" in original["caption"]
     assert [
@@ -631,9 +584,9 @@ async def test_two_orders_and_two_creators_keep_distinct_links_and_notices():
             await service.submit(
                 repo.assignment, url, principal=repo.creator, session=repo
             )
-            await deliver_batch(service, bot, repo.client.user_id, BASE)
+            await deliver_batch(service, bot, BASE)
         repo.at += timedelta(days=30)
-        await deliver_batch(service, bot, repo.client.user_id, BASE)
+        await deliver_batch(service, bot, BASE)
     assert bot.send_message.await_count == 3
     for call, repo in zip(
         bot.send_message.await_args_list, (first, second, third), strict=True
@@ -652,7 +605,7 @@ async def test_two_orders_and_two_creators_keep_distinct_links_and_notices():
     await first.service().review(
         first.assignment, first.client, "accepted", session=first
     )
-    await deliver_batch(first.service(), bot, first.client.user_id, BASE)
+    await deliver_batch(first.service(), bot, BASE)
     assert bot.send_message.await_count == 3
     assert not second.row["decision"] and not third.row["decision"]
 
@@ -702,54 +655,33 @@ def test_miniapp_result_routes_share_one_assignment():
     assert post(review, decision="accepted").status_code == 409
     resolve.return_value = None
     assert post("list").status_code == 401
-    assert post("list", platform="max").status_code == 404
+    assert post("list", platform="max").status_code == 401
     app.state.dispatcher.clear()
     assert post("list").status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_miniapp_entries_follow_assignment_and_single_order_enrollment():
+async def test_miniapp_entries_follow_assignment_and_customer_role():
     from ugc_bot.miniapp.api import _publication_capabilities
 
     repo = Results()
-    intake = SimpleNamespace(
-        publication_pilot_available=AsyncMock(return_value=True)
-    )
     repo.creator_has_results = AsyncMock(return_value=True)
     state = SimpleNamespace(
-        config=SimpleNamespace(
-            order=SimpleNamespace(
-                publication_results_client_id=repo.client.user_id
-            )
-        ),
-        dispatcher={
-            "publication_results_service": repo.service(),
-            "order_intake_service": intake,
-        },
+        dispatcher={"publication_results_service": repo.service()}
     )
     request = SimpleNamespace(app=SimpleNamespace(state=state))
-    customer = await _publication_capabilities(
-        request, "telegram", repo.client.user_id, False
-    )
-    assert (
-        customer["publication_results_pilot"]
-        and customer["publication_results_enrollment"]
-    )
+    for customer_id in (repo.client.user_id, uuid4()):
+        customer = await _publication_capabilities(
+            request, customer_id, False, True
+        )
+        assert customer["publication_results_customer"]
     repo.creator_has_results.assert_not_awaited()
-    intake.publication_pilot_available.return_value = False
-    enrolled = await _publication_capabilities(
-        request, "telegram", repo.client.user_id, False
-    )
-    assert (
-        enrolled["publication_results_pilot"]
-        and not enrolled["publication_results_enrollment"]
-    )
     creator = await _publication_capabilities(
-        request, "telegram", repo.creator.user_id, True
+        request, repo.creator.user_id, True, False
     )
     assert (
         creator["publication_results_creator"]
-        and not creator["publication_results_pilot"]
+        and not creator["publication_results_customer"]
     )
 
 
@@ -787,7 +719,7 @@ async def test_uneditable_offer_falls_back_once_with_brief_and_contact(
             method=EditMessageCaption(), message="message to edit not found"
         )
     )
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     assert not repo.row["intro_is_offer"]
     sent = bot.send_message.await_args.kwargs
     assert "Снимите завтрак" in sent["text"]
@@ -798,7 +730,7 @@ async def test_uneditable_offer_falls_back_once_with_brief_and_contact(
         assert buttons[1].text == contact
     else:
         assert len(buttons) == 2 and "кто вас пригласил" in sent["text"]
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     bot.send_message.assert_awaited_once()
 
 
@@ -855,14 +787,14 @@ async def test_author_overdue_without_initial_message_and_without_telegram():
     service, bot = repo.service(), telegram()
     repo.at = repo.row["due_at"] + timedelta(seconds=1)
     repo.recipient = AsyncMock(return_value=None)
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     assert (
         repo.row["intro_attempted_at"]
         == repo.row["reminder_attempted_at"]
         == repo.at
     )
     bot.send_message.assert_not_awaited()
-    await deliver_batch(service, bot, repo.client.user_id, BASE)
+    await deliver_batch(service, bot, BASE)
     assert repo.recipient.await_count == 1
 
 
@@ -920,9 +852,8 @@ async def test_delivery_loop_recovers_after_a_failed_batch(monkeypatch):
 
     repo = Results()
     config = SimpleNamespace(
-        order=SimpleNamespace(
-            publication_results_client_id=repo.client.user_id
-        ),
+        financial=SimpleNamespace(core_enabled=True),
+        db=SimpleNamespace(database_url="postgresql://localhost/test"),
         webhook=SimpleNamespace(webhook_base_url=BASE),
     )
     batches = AsyncMock(
@@ -936,11 +867,8 @@ async def test_delivery_loop_recovers_after_a_failed_batch(monkeypatch):
             config, SimpleNamespace(transaction_manager=repo), telegram()
         )
     assert batches.await_count == 2
-    assert all(
-        call.args[2:] == (repo.client.user_id, BASE)
-        for call in batches.await_args_list
-    )
-    config.order.publication_results_client_id = None
+    assert all(call.args[2:] == (BASE,) for call in batches.await_args_list)
+    config.financial.core_enabled = False
     await delivery.run_enabled(
         config, SimpleNamespace(transaction_manager=repo), telegram()
     )
@@ -1031,45 +959,30 @@ def test_admin_sees_named_results_before_order_closure(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_deadline_step_records_days_once_for_pilot_client():
-    from ugc_bot.application.services.order_intake_service import (
-        OrderIntakeService,
-    )
-    from ugc_bot.bot.telegram.handlers.order_creation import (
-        _prepare_publication_deadline,
+@pytest.mark.parametrize("days", [3, 7, 14])
+async def test_max_deadline_buttons_save_days_for_publication(days):
+    from ugc_bot.bot.max.handlers.order_creation import (
+        CALLBACK_ORDER_DEADLINES_PREFIX,
+        handle_deadlines_callback,
     )
 
-    repo = Results()
-    repo.has_publication_pilot_order = AsyncMock(return_value=False)
-    repo.set_result_days = AsyncMock()
-    client = repo.client.user_id
-    intake = OrderIntakeService(
-        repo, None, None, repo, None, None, publication_results_client_id=client
+    state = AsyncMock()
+    state.get_data.return_value = {"order_type": "stories"}
+    incoming = SimpleNamespace(
+        data=CALLBACK_ORDER_DEADLINES_PREFIX + str(days),
+        callback_id="select",
+        chat_id="22",
     )
-    config = SimpleNamespace(
-        order=SimpleNamespace(publication_results_client_id=client)
+    await handle_deadlines_callback(
+        incoming,
+        {
+            "order_intake_service": object(),
+            "state_store": state,
+            "messenger_client": AsyncMock(),
+            "bot_texts_service": AsyncMock(),
+        },
     )
-    store = AsyncMock()
-    store.get_data.return_value = {
-        "canonical_intake": True,
-        "user_id": str(client),
-        "order_type": OrderType.STORIES,
-    }
-    await _prepare_publication_deadline(config, store, intake)
-    store.update_data.assert_awaited_once_with(
-        publication_pilot_available=True, result_days=None
-    )
-    order_id = uuid4()
-    await intake._save_result_deadline(
-        SimpleNamespace(order_id=order_id, client_id=client, result_days=14),
-        repo,
-    )
-    repo.set_result_days.assert_awaited_once_with(
-        order_id, client, 14, session=repo
-    )
-    repo.has_publication_pilot_order.return_value = True
-    assert not await intake.publication_pilot_available(client)
-    assert not await intake.publication_pilot_available(uuid4())
+    state.update_data.assert_awaited_once_with(result_days=days, deadlines=None)
 
 
 @pytest.mark.asyncio
@@ -1109,7 +1022,7 @@ async def test_customer_decision_edits_existing_card(provider_message, retry):
     bot.edit_message_text.side_effect = TelegramBadRequest(
         method=EditMessageText(text="result"), message=provider_message
     )
-    await deliver_batch(repo.service(), bot, repo.client.user_id, BASE)
+    await deliver_batch(repo.service(), bot, BASE)
     assert (repo.row["customer_synced_at"] is None) == retry
     bot.send_message.assert_not_awaited()
     assert bot.edit_message_text.await_args.kwargs["message_id"] == 7

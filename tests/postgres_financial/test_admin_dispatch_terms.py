@@ -36,6 +36,7 @@ async def test_country_and_barter_correction_keeps_payment_and_original_intake(
     requested = replace(
         command(env),
         barter_description="Шампунь",
+        result_days=7,
         order_type=OrderType.UGC_PLUS_PLACEMENT,
         targeting=OrderTargeting(city="Казань", platforms=("youtube",)),
     )

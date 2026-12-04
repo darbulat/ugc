@@ -131,14 +131,14 @@
   function showResultDeadline() {
     var field = id('intake-result-days');
     if (!field) return;
-    var active = Boolean((window._me || {}).publication_results_enrollment)
+    var active = Boolean((window._me || {}).publication_results_enabled)
       && ['ugc_plus_placement', 'stories'].includes(id('intake-order-type').value);
     field.disabled = !active;
     field.required = active;
     id('intake-result-deadline').hidden = !active;
   }
   intakeForm.addEventListener('change', function(event) {
-    if (event.target.id === 'intake-order-type') showResultDeadline();
+    if (event.target === intakeForm || event.target.id === 'intake-order-type') showResultDeadline();
   });
   function localize() {
     showResultDeadline();
@@ -327,7 +327,14 @@
       return result;
     });
   }
-  function busy(value, screen) { state.busy=value; screen.setAttribute('aria-busy',String(value)); screen.querySelectorAll('button,input,textarea,select').forEach(function(el) { el.disabled=value; }); syncCount(); sync(); }
+  function busy(value, screen) {
+    state.busy=value;
+    screen.setAttribute('aria-busy',String(value));
+    screen.querySelectorAll('button,input,textarea,select').forEach(function(el) { el.disabled=value; });
+    if (!value && screen === intake) showResultDeadline();
+    syncCount();
+    sync();
+  }
   function failure(error, target) { var c=words(); text(target,error.status===401?c.session:error.status===403?c.forbidden:error.status===404?c.missing:error.status===409?c.conflict:c.error); }
   function pendingView() { id('form-umc-intake').hidden=true; id('intake-result').hidden=true; id('intake-uncertain').hidden=false; sync(); }
   function renderResult(result,entry) {
@@ -483,7 +490,7 @@
     if(id('intake-image-token').value) payload.image_token=id('intake-image-token').value;
     payload.order_type=id('intake-order-type').value;var filters=targeting();if(filters)payload.targeting=filters;
     var resultDays=id('intake-result-days');
-    if (resultDays && !resultDays.disabled) payload.result_days=Number(resultDays.value);
+    if (resultDays && resultDays.required) payload.result_days=Number(resultDays.value);
     if(window.UMCIntakeProgress&&window.UMCIntakeProgress.funnel())payload.funnel_id=window.UMCIntakeProgress.funnel();
     var ctx=binding(),owner,progress=window.UMCIntakeProgress;
     if(!ctx.isCurrent()){text('intake-error',words().session);return;}

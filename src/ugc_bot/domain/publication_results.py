@@ -1,4 +1,4 @@
-"""Publication deadlines and result links for the customer pilot."""
+"""Publication deadlines and result links for creator assignments."""
 
 from datetime import datetime, time, timedelta
 from urllib.parse import urlsplit
@@ -36,12 +36,8 @@ def publication_author(row):
     return f"{name} · Instagram @{handle}"
 
 
-def uses_publication_results(pilot_client_id, client_id, order_type) -> bool:
-    return (
-        pilot_client_id is not None
-        and pilot_client_id == client_id
-        and order_type in (OrderType.UGC_PLUS_PLACEMENT, OrderType.STORIES)
-    )
+def uses_publication_results(order_type) -> bool:
+    return order_type in (OrderType.UGC_PLUS_PLACEMENT, OrderType.STORIES)
 
 
 def validate_result_days(days: int | None) -> None:

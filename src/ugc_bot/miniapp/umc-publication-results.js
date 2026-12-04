@@ -194,7 +194,7 @@
   document.addEventListener('umc:screen-change', function () {
     var me = window._me || {};
     creatorEntry.hidden = !me.publication_results_creator;
-    customerEntry.hidden = !me.publication_results_pilot;
+    customerEntry.hidden = !me.publication_results_customer;
     if (me.publication_results_enabled && /^[a-f0-9-]{32,36}$/i.test(deepLink || '') && !deepLinkOpened) {
       deepLinkOpened = true;
       open(null, deepLink, deepAction);

@@ -49,12 +49,8 @@ ACCEPT_PREFIX = "pr:accept:"
 def build_service(config, transactions):
     if (
         transactions is None
-        or getattr(
-            getattr(config, "order", None),
-            "publication_results_client_id",
-            None,
-        )
-        is None
+        or not config.financial.core_enabled
+        or not config.db.database_url.startswith("postgresql")
     ):
         return None
     from ugc_bot.infrastructure.clock import SystemClock
@@ -459,12 +455,12 @@ async def _deliver_card(service, bot, identity, base, action):
             )
 
 
-async def deliver_batch(service, bot, client_id, base):
+async def deliver_batch(service, bot, base):
     if not base.startswith("https://"):
         return
     async with service.transactions.transaction() as session:
         rows = await service.repository.pending(
-            client_id, service.clock.now(), session=session
+            service.clock.now(), session=session
         )
     for row in rows:
         identity = row["assignment_id"]
@@ -494,7 +490,6 @@ async def run_enabled(config, container, bot):
             await deliver_batch(
                 service,
                 bot,
-                config.order.publication_results_client_id,
                 config.webhook.webhook_base_url,
             )
         except Exception as error:

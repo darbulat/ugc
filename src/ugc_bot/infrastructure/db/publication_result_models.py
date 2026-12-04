@@ -17,7 +17,6 @@ PILOT_ORDERS = sa.Table(
         "client_id",
         sa.Uuid,
         sa.ForeignKey("users.user_id", ondelete="CASCADE"),
-        unique=True,
         nullable=False,
     ),
     sa.Column("result_days", sa.Integer, nullable=False),

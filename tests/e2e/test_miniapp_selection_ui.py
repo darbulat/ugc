@@ -114,6 +114,7 @@ class SelectionNetwork(MiniAppNetwork):
                     "currency_code": "RUB",
                     "currency_symbol": "₽",
                     "has_advertiser_profile": self.registered,
+                    "publication_results_enabled": True,
                     "advertiser_profile": {
                         "agreement_confirmed": self.advertiser_agreed
                     }

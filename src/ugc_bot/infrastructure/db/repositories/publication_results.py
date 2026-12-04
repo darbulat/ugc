@@ -227,10 +227,9 @@ class PublicationResultsRepository:
         )
         return rows.mappings().one_or_none()
 
-    async def creator_has_results(self, creator_id, client_id, *, session):
+    async def creator_has_results(self, creator_id, *, session):
         statement = _context().where(
             assignment.creator_id == creator_id,
-            order.advertiser_id == client_id,
         )
         return bool(await _session(session).scalar(select(statement.exists())))
 
@@ -289,11 +288,10 @@ class PublicationResultsRepository:
             else None
         )
 
-    async def pending(self, client_id, now, *, session, limit=30):
+    async def pending(self, now, *, session, limit=30):
         rows = await _session(session).execute(
             _context()
             .where(
-                order.advertiser_id == client_id,
                 or_(
                     and_(
                         RESULTS.c.url.is_(None),

@@ -869,9 +869,6 @@ def build_bot_services(
             consultation_public_base_url=config.webhook.webhook_base_url,
             consultation_payment_ready=consultation_sales_ready(config),
             combined_checkout_ready=combined_sales_ready(config),
-            publication_results_client_id=getattr(
-                config.order, "publication_results_client_id", None
-            ),
         )
         if repos.get("order_intake_repo") is not None
         else None,

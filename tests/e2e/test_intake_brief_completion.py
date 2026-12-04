@@ -35,6 +35,8 @@ def test_missing_fields_show_russian_errors_before_creation(
         else:
             page.locator("#btn-intake-create").click()
 
+    form.locator("#intake-count-preset").select_option("custom")
+    form.locator("#intake-count").fill("30")
     for name, message in (
         ("policy", "Выберите условия заказа."),
         ("product", "Укажите ссылку на товар или сайт проекта."),
@@ -42,7 +44,6 @@ def test_missing_fields_show_russian_errors_before_creation(
         ("count", "Укажите количество авторов."),
         ("honorarium", "Укажите гонорар одному автору."),
         ("due", "Укажите срок подбора авторов."),
-        ("contact", "Укажите контакт для связи по заказу."),
     ):
         field = form.locator(f"#intake-{name}")
         value = field.input_value()
@@ -69,6 +70,7 @@ def test_missing_fields_show_russian_errors_before_creation(
     submit()
     expect(page.locator("#intake-result")).to_be_visible()
     assert len(network.creates) == 1
+    assert "result_days" not in network.creates[0]
     assert not errors
 
 
@@ -81,7 +83,7 @@ def test_full_brief_restores_and_submits_without_losing_filters(page, platform):
     expect(page.locator("#form-umc-intake")).to_contain_text(
         "Поля со звёздочкой обязательны"
     )
-    for field in ("product", "brief", "due", "contact", "honorarium"):
+    for field in ("product", "brief", "due", "honorarium"):
         expect(page.locator(f"#intake-{field}")).to_have_attribute(
             "aria-describedby", f"intake-{field}-hint"
         )
@@ -89,14 +91,18 @@ def test_full_brief_restores_and_submits_without_losing_filters(page, platform):
     page.locator("#btn-intake-create").click()
     assert not network.creates
     fill(page)
-    for name, value in dict(
-        city="Москва",
-        content_usage="Вертикальное видео",
-        brief_link="https://example.com/brief",
-    ).items():
-        page.locator("#intake-" + name).fill(value)
+    page.route(
+        "**/financial/orders/city",
+        lambda route: route.fulfill(json={"city": "Москва"}),
+    )
+    page.locator("#intake-city").fill("Москва")
+    page.locator("#intake-min_followers").fill("1000")
     page.locator("#intake-platform-youtube").check()
     page.locator("#intake-order-type").select_option("ugc_plus_placement")
+    deadline = page.locator("#intake-result-days")
+    expect(deadline).to_be_visible()
+    assert deadline.evaluate("el => el.required && el.validity.valueMissing")
+    deadline.select_option("7")
     page.reload()
     page.locator("#btn-show-create-order").click()
     expect(page.locator("#intake-city")).to_have_value("Москва")
@@ -104,11 +110,18 @@ def test_full_brief_restores_and_submits_without_losing_filters(page, platform):
     expect(page.locator("#intake-order-type")).to_have_value(
         "ugc_plus_placement"
     )
+    expect(deadline).to_be_enabled()
+    expect(page.locator("#intake-city")).to_be_enabled()
+    expect(deadline).to_have_value("7")
+    expect(page.locator("#intake-city")).to_have_js_property(
+        "validationMessage", ""
+    )
     page.locator("#btn-intake-create").click()
     expect(page.locator("#intake-result")).to_be_visible()
     payload = network.creates[0]
     assert payload["targeting"]["city"] == "Москва"
     assert payload["targeting"]["platforms"] == ["youtube"]
-    assert payload["targeting"]["brief_link"] == "https://example.com/brief"
+    assert payload["targeting"]["min_followers"] == 1000
+    assert payload["result_days"] == 7
     assert payload["order_type"] == "ugc_plus_placement"
     assert not errors

@@ -1,5 +1,6 @@
 """S01 persists the order, quote, lead and notification intent atomically."""
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -510,3 +511,35 @@ async def test_funnel_separates_actual_orders_from_client_events(
         await intake_service.funnel_report(env["user"].user_id)
     with pytest.raises(ValueError, match="stage"):
         await intake_service.record_funnel(env["user"].user_id, funnel, "paid")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("days", [(3, 14), (7, 3)])
+async def test_publication_deadlines_follow_new_orders_for_each_customer(
+    intake_env, days
+):
+    from ugc_bot.domain.enums import OrderType
+    from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
+
+    env = intake_env
+    intake = service(env)
+    without_publication = await intake.create(command(env))
+    for kind in (OrderType.UGC_PLUS_PLACEMENT, OrderType.STORIES):
+        with pytest.raises(ValueError, match="invalid_result_days"):
+            await intake.create(command(env, order_type=kind))
+    with pytest.raises(ValueError, match="publication_results_unavailable"):
+        await intake.create(command(env, result_days=3))
+    first = command(
+        env, order_type=OrderType.UGC_PLUS_PLACEMENT, result_days=days[0]
+    )
+    second = command(env, order_type=OrderType.STORIES, result_days=days[1])
+    a, b = await asyncio.gather(intake.create(first), intake.create(second))
+    assert await intake.create(first) == a
+    with env["pg"].connect() as db:
+        records = db.execute(
+            select(PILOT_ORDERS.c.order_id, PILOT_ORDERS.c.result_days).where(
+                PILOT_ORDERS.c.client_id == env["user"].user_id
+            )
+        ).all()
+    assert dict(records) == {a.order_id: days[0], b.order_id: days[1]}
+    assert without_publication.order_id not in dict(records)

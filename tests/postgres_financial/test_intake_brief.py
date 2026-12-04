@@ -135,7 +135,10 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
         brief_link="https://example.com/detailed-brief",
     )
     requested = replace(
-        command(env), targeting=target, order_type=OrderType.UGC_PLUS_PLACEMENT
+        command(env),
+        targeting=target,
+        result_days=7,
+        order_type=OrderType.UGC_PLUS_PLACEMENT,
     )
     intake = service(env)
     if use_override:
