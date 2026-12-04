@@ -195,6 +195,40 @@
     </section>
     {% endif %}
 
+    {% if publication_rows %}
+    <section class="card order-detail__section" id="publication-results" aria-labelledby="publication-results-heading">
+      <h2 id="publication-results-heading">Результаты публикаций · {{ publication_rows[0].title }}</h2>
+      {% if publication_result_message %}<p role="status">{{ publication_result_message }}</p>{% endif %}
+      {% for row in publication_rows %}
+      <div>
+        <p><strong>{{ row.author }}</strong>
+          {% if row.decision == 'accepted' %} — Работа принята
+          {% elif row.decision == 'problem' %} — Есть проблема
+          {% elif row.url %} — На проверке
+          {% else %} — Ждём ссылку
+          {% endif %}
+        </p>
+        {% if row.due_at %}<p>Ссылка до {{ row.due_at.astimezone(msk_tz).strftime('%d.%m.%Y') }} включительно</p>{% endif %}
+        {% if row.url %}
+          <a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">Открыть публикацию</a>
+          {% if row.source == 'admin' %}<span>Ссылку внёс администратор</span>{% elif row.source == 'manager' %}<span>Ссылку внёс менеджер</span>{% endif %}
+          {% if row.reason %}<p>{{ row.reason }}</p>{% endif %}
+          {% if row.review_attempted_at and not row.review_message_id %}
+          <p>Доставка сообщения Telegram не подтверждена</p>
+          {% endif %}
+        {% elif row.order_status in ('active', 'closed') %}
+          <form method="post" action="/admin/orders/{{ order.order_id }}/publication-results/{{ row.assignment_id }}">
+            <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+            <label for="publication-url-{{ row.assignment_id }}">Ссылка на публикацию</label>
+            <input id="publication-url-{{ row.assignment_id }}" type="url" name="url" maxlength="2048" required>
+            <button type="submit" class="admin-button">Передать заказчику</button>
+          </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+
     {% if order.can_edit_closure_reason or order.closure_reason or closure_result or order.get('can_close') or order.get('closure_hint') %}
     <section class="card order-detail__section" id="order-closure" aria-labelledby="order-closure-heading">
       <h2 id="order-closure-heading">Закрытие заказа</h2>

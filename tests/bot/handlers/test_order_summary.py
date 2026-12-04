@@ -441,3 +441,22 @@ async def test_staff_contact_requires_confirming_from_the_current_card(screen):
     )
     assert invitations.acknowledge_staff_contact.await_count == 1
     screen.telegram.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pilot_keeps_legacy_card_without_sending_summary(screen):
+    summaries = screen.service.summaries
+    client = screen.data["client_id"]
+    summaries.user = AsyncMock(
+        return_value=NS(user_id=client, status="active", telegram_id="123")
+    )
+    summaries.card = AsyncMock(return_value=(None, {"message_id": None}))
+    job = dict(
+        kind="summary",
+        recipient_id=client,
+        order_id=screen.order,
+        publication_pilot=True,
+    )
+    assert await runtime._prepare(screen.service, job) is None
+    assert summaries.card.await_args.kwargs["lock"]
+    summaries.claim_message.assert_not_awaited()

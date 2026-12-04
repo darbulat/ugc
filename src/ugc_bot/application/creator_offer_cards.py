@@ -54,6 +54,7 @@ class OfferCard:
     text: str
     keyboard: Keyboard | None
     callback_feedback: str | None = None
+    saved_offer: bool = False
 
 
 def telegram_contact_url(handle: str | None) -> str | None:
@@ -362,43 +363,50 @@ def _action(order: Order, label: str, code: str) -> Button:
     )
 
 
-def render_saved_offer(order: Order, locale: str) -> OfferCard:
+def render_saved_offer(
+    order: Order, locale: str, *, participating: bool = False
+) -> OfferCard:
     ru = _ru(locale)
     card = order.creator_offer_card or {}
     contact = telegram_contact_url(offer_contact(card))
     title = "Отклик отправлен" if ru else "Response submitted"
-    next_step = (
-        "ТЗ и правила работы доступны ниже."
-        if ru
-        else "The brief and working rules are below."
-    )
+    if participating:
+        title = "Вы участвуете" if ru else "Participation confirmed"
+    role = card.get("communication_role")
+    label = {
+        "manager": ("Написать менеджеру", "Message manager"),
+        "client": ("Написать заказчику", "Message client"),
+    }.get(role or "", ("Написать по заказу", "Message about the order"))[not ru]
+    next_step = _work_rules(order, ru)
     rows = [
         [
             _action(
-                order, "Открыть полное ТЗ" if ru else "Open full brief", "full"
+                order,
+                "Открыть ТЗ и правила" if ru else "Open brief and rules",
+                "full",
             )
         ]
     ]
     if contact:
-        rows.append(
-            [
-                Button(
-                    "Написать по заказу" if ru else "Message about the order",
-                    url=contact,
-                )
-            ]
+        next_step += "\n" + (
+            "Спишитесь сегодня, чтобы согласовать съёмку."
+            if ru
+            else "Get in touch today to plan the shoot."
         )
+        rows.append([Button(label, url=contact)])
     else:
         next_step += (
-            " Заказчик напишет первым."
+            " Проверьте запросы в Direct."
             if ru
-            else " The client will reach out first."
+            else " Check your Direct message requests."
         )
     body = (
         f"<b>{title}</b>\n\n{escape(card['title'])}\n"
         f"{_reward_lines(order, card, ru)}\n\n{next_step}"
     )
-    return OfferCard(body, Keyboard(KeyboardKind.INLINE, rows), title)
+    return OfferCard(
+        body, Keyboard(KeyboardKind.INLINE, rows), title, saved_offer=True
+    )
 
 
 def _work_rules(order: Order, ru: bool) -> str:
@@ -459,11 +467,11 @@ def client_contact_links(
     ru = _ru(locale)
     write = telegram_contact_url(handle)
     links = (
-        [("Написать креатору" if ru else "Message creator", write)]
+        [("Написать в Telegram" if ru else "Message on Telegram", write)]
         if write
         else []
     )
-    links.append(("Открыть профиль" if ru else "Open profile", profile))
+    links.append(("Открыть Instagram" if ru else "Open Instagram", profile))
     return tuple(links)
 
 

@@ -72,6 +72,7 @@
     'intake-count': 'Укажите количество авторов.',
     'intake-honorarium': 'Укажите гонорар одному автору.',
     'intake-due': 'Укажите срок подбора авторов.',
+    'intake-result-days': 'Выберите срок сдачи результата.',
   };
   var state = { busy:false, policies:[], pending:null, pendingEntry:null, completedEntry:null, result:null, order:null, intakeBack:'screen-advertiser-dashboard', selectionBack:'screen-advertiser-dashboard', opened:false };
   var context=null,owner=null,requestedIntake=null;
@@ -127,7 +128,20 @@
       : money(value,currency);
   }
   function date(value) { var d=new Date(value); return value && !isNaN(d.getTime()) ? d.toISOString().replace('T',' ').slice(0,16)+' UTC' : words().unknown; }
+  function showResultDeadline() {
+    var field = id('intake-result-days');
+    if (!field) return;
+    var active = Boolean((window._me || {}).publication_results_enrollment)
+      && ['ugc_plus_placement', 'stories'].includes(id('intake-order-type').value);
+    field.disabled = !active;
+    field.required = active;
+    id('intake-result-deadline').hidden = !active;
+  }
+  intakeForm.addEventListener('change', function(event) {
+    if (event.target.id === 'intake-order-type') showResultDeadline();
+  });
   function localize() {
+    showResultDeadline();
     document.querySelectorAll('[data-intake-copy]').forEach(function(el) {
       var field = el.htmlFor && id(el.htmlFor), key=el.dataset.intakeCopy, label=words()[key]||'';
       if(key==='accountContact'&&words()===copy.ru&&window.__miniapp_platform==='telegram')label='Свяжемся с вами в этом Telegram';
@@ -224,6 +238,8 @@
     box.appendChild(platforms);
     var formatLabel=node('label'),formatTitle=node('span'),format=document.createElement('select');formatTitle.dataset.targetCopy='13';format.id='intake-order-type';['ugc_only','ugc_plus_placement','stories'].forEach(function(value,index){var option=node('option');option.value=value;if(value==='stories')option.textContent=({ru:'Сторис',en:'Stories',kk:'Сторис',be:'Сторыс',uz:'Stories'})[(window._me||{}).locale]||'Stories';else option.dataset.targetCopy=String(14+index);format.appendChild(option);});formatLabel.append(formatTitle,format);box.appendChild(formatLabel);id('intake-contact-hint').insertAdjacentElement('afterend',box);targetLocalize();}
   targetControls();
+  var resultDeadline = id('intake-result-deadline');
+  if (resultDeadline) id('intake-order-type').closest('label').after(resultDeadline);
   document.addEventListener('umc:intake-policy-ready',syncCount);
   var consultationCopy = {
     ru:{consultation:'Консультация по UGC-кампании', consultationDescription:'До 60 минут со специалистом UMC. Разберём ТЗ для блогеров, составим план запуска кампании и наметим путь от просмотра контента до заявки. Определим, какие показатели отслеживать после запуска.', consultationPay:'Оплатить консультацию', consultationPaid:'Консультация оплачена', orderPaid:'Заказ оплачен', consultationPaymentNote:'Подбор и консультация оплачиваются отдельными платежами.'},
@@ -351,7 +367,7 @@
     }).then(function(result){
       if(!ctx.isCurrent()||!result)return;
       document.dispatchEvent(new CustomEvent('umc:checkout-order',{detail:{order_id:null,target:null}}));
-      state.result=null;state.completedEntry=null; id('form-umc-intake').reset();syncCount(); id('intake-result').hidden=true;
+      state.result=null;state.completedEntry=null; id('form-umc-intake').reset();syncCount();showResultDeadline(); id('intake-result').hidden=true;
       text('intake-order-id',''); id('intake-quote').replaceChildren(); text('intake-lead-state',''); delete id('intake-lead-state').dataset.state;
       var details=id('intake-components'); if(details) details.remove();
       busy(false,intake);loadPolicies();
@@ -466,6 +482,8 @@
     if(state.consultationMinor&&id('intake-consultation').checked) payload.consultation_requested=true;
     if(id('intake-image-token').value) payload.image_token=id('intake-image-token').value;
     payload.order_type=id('intake-order-type').value;var filters=targeting();if(filters)payload.targeting=filters;
+    var resultDays=id('intake-result-days');
+    if (resultDays && !resultDays.disabled) payload.result_days=Number(resultDays.value);
     if(window.UMCIntakeProgress&&window.UMCIntakeProgress.funnel())payload.funnel_id=window.UMCIntakeProgress.funnel();
     var ctx=binding(),owner,progress=window.UMCIntakeProgress;
     if(!ctx.isCurrent()){text('intake-error',words().session);return;}

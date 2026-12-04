@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from ugc_bot.domain.enums import OrderType
 from ugc_bot.domain.financial import utc
 from ugc_bot.domain.order_targeting import OrderTargeting
+from ugc_bot.domain.publication_results import validate_result_days
 
 CONSULTATION_MINOR = 500_000
 
@@ -34,8 +35,10 @@ class OrderIntakeCommand:
     funnel_id: UUID | None = None
     image_token: UUID | None = None
     consultation_requested: bool = False
+    result_days: int | None = None
 
     def __post_init__(self) -> None:
+        validate_result_days(self.result_days)
         if self.image_token is not None and (
             not isinstance(self.image_token, UUID) or not self.image_token.int
         ):
@@ -149,6 +152,8 @@ class OrderIntakeCommand:
             payload["position_count"] = self.position_count
             if self.image_token is not None:
                 payload["image_token"] = str(self.image_token)
+        if self.result_days is not None:
+            payload["result_days"] = self.result_days
         if self.consultation_requested:
             payload["consultation_requested"] = True
         if self.funnel_id is not None:

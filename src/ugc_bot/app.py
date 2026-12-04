@@ -166,6 +166,18 @@ def build_dispatcher(
         dispatcher["manager_applications"] = ManagerApplications(
             transactions, None
         )
+    from ugc_bot.bot.telegram.publication_results import (
+        build_service as build_publication_results,
+    )
+    from ugc_bot.bot.telegram.publication_results import (
+        router as publication_results_router,
+    )
+
+    publication_results = build_publication_results(config, transactions)
+    if publication_results is not None:
+        dispatcher["publication_results_service"] = publication_results
+        if include_routers:
+            dispatcher.include_router(publication_results_router)
     register_checkout_lifecycle(dispatcher, config)
     if include_routers:
         dispatcher.include_router(

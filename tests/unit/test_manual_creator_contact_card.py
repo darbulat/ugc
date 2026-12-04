@@ -41,8 +41,8 @@ def test_manual_contact_card_has_actual_position_and_regular_contact_buttons(
     assert [
         (row[0].text, row[0].url) for row in markup.inline_keyboard[:2]
     ] == [
-        ("Написать креатору", "https://t.me/dimitrovmurat"),
-        ("Открыть профиль", "https://instagram.com/murat.investor"),
+        ("Написать в Telegram", "https://t.me/dimitrovmurat"),
+        ("Открыть Instagram", "https://instagram.com/murat.investor"),
     ]
     assert markup.inline_keyboard[0][0].style == "primary"
     assert markup.inline_keyboard[-1][0].callback_data

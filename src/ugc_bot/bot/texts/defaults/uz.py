@@ -107,7 +107,7 @@ UZ: dict[str, str] = {
     "msg_fb_postpone_ok_adv": (
         "Tushunarli, keyinroq qaytamiz 👍\n"
         "ℹ️ Kreator sizning kontaktlaringizni ko'rmaydi. "
-        "Muloqotni siz boshlashingiz kerak."
+        "Tafsilotlarni kelishish uchun muallifga yozing."
     ),
     "msg_fb_ok_blog": (
         "Fikr-mulohaza uchun rahmat 👍 Yordam kerak bo'lsa — biz shu yerdamiz."
@@ -316,7 +316,7 @@ UZ: dict[str, str] = {
         "⚠️ Eslatma\n\n"
         "🧷 Offer shartlarini o'zgartirish tavsiya etilmaydi\n"
         "🔄 Shartlar o'zgarsa, kreator hamkorlikdan bosh tortishi mumkin\n"
-        "➡️ Muloqot doimo sizdan boshlanadi"
+        "➡️ Tafsilotlarni kelishish uchun muallifga yozing"
     ),
     "msg_offer_response_blocked": "Bloklangan foydalanuvchilar offerga javob bera olmaydi.",
     "msg_offer_response_pause": "Pauza rejimidagi foydalanuvchilar offerga javob bera olmaydi.",
@@ -666,12 +666,12 @@ UZ: dict[str, str] = {
         "• Kreatorlar belgilangan shartlar bilan offer oladi\n"
         "• Faqat sizning shartlaringizda ishlashga tayyor bo'lganlar javob beradi\n"
         "• Siz kreator profillari havolalari bilan javoblar olasiz\n"
-        "• Muloqotni siz boshlaysiz\n\n"
+        "• Tafsilotlarni kelishish uchun muallifga yozing\n\n"
         "⚠️ **Muhim**\n\n"
         "• Kreatorga suv belgili ko'rinishni olgach to'lashni tavsiya qilamiz\n"
         "• Platforma muzokaralarda va to'lovlarda ishtirok etmaydi\n"
         "• Kreatorning qarorini o'zgartirishini kafolatlay olmaymiz\n"
-        "• Kreator sizning kontaktlaringizni ko'rmaydi va birinchi yoza olmaydi"
+        "• Kontaktlar berilgach, shartlarni bevosita kelishing"
     ),
     # Messages: Instagram
     "msg_profile_empty_creator": (
@@ -722,14 +722,13 @@ UZ: dict[str, str] = {
         "Bu Instagram hisobi ushbu buyurtmaga allaqachon javob bergan."
     ),
     "msg_blogger_selection_interest_saved": (
-        "Javobingiz saqlandi. Buyurtmachining xabarini kuting.\n\n"
+        "Javobingiz saqlandi. Ko‘rsatilgan kontaktga yozing yoki Direct so‘rovlarini tekshiring.\n\n"
         "Ish shartlari va haqini bevosita kelishing. Suv belgisi bor "
         "namunani ko'rsating; yakuniy materialni to'lovdan keyin yuboring."
     ),
     "msg_blogger_after_response_what_next": (
         "⏳ Keyingi qadam\n\n"
-        "💬 Buyurtmachidan xabar kuting — u Instagram havolangizni oldi "
-        "va birinchi o'zi yozadi\n"
+        "💬 Ko‘rsatilgan kontaktga yozing yoki Direct so‘rovlarini tekshiring.\n"
         "📩 Direct so'rovlarini tekshiring\n"
         "👀 Namoyish uchun suv belgisi bor previewdan foydalaning\n"
         "💸 Previewni tasdiqlashdan keyin to'lovni oling\n"
@@ -738,7 +737,7 @@ UZ: dict[str, str] = {
         " akkaunt chekloviga olib kelishi mumkin\n"
         "🤝 Platforma muzokaralar va to'lovda ishtirok etmaydi."
     ),
-    "msg_offer_accepted": "Javob qabul qilindi! Reklamachining xabarini kuting.",
+    "msg_offer_accepted": "Javob qabul qilindi! Ko‘rsatilgan kontaktga yozing yoki Direct so‘rovlarini tekshiring.",
     "msg_offer_order_filled": (
         "Joriy kreatorlar ro'yxati yopilgan. Sizni kutish ro'yxatiga qo'shdik — "
         "kreatorni almashtirish kerak bo'lsa yoki buyurtmachi ro'yxatni kengaytirsa, "
@@ -911,7 +910,7 @@ UZ: dict[str, str] = {
         "⏳ Qanday ishlaydi\n"
         "● Siz offerga javob berasiz\n"
         "● Mahsulot havolasini olasiz\n"
-        "● Buyurtmachi profilingizni oladi va birinchi o'zi yozadi\n"
+        "● Kontaktlar berilgach, shartlarni bevosita kelishing\n"
         "● Platforma muzokaralar va to'lovda ishtirok etmaydi"
     ),
     "offer_format_label_ugc_placement": "UGC + joylashtirish",

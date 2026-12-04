@@ -137,6 +137,9 @@ async def _prepare(service, job):
             )
         except PermissionError:
             return None
+        # The stored card also drives the existing selection closure checks.
+        if job["kind"] == "summary" and job.get("publication_pilot"):
+            return None
         data = await service.read(
             job["order_id"], user.user_id, session=session
         )

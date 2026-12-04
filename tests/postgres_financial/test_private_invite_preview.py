@@ -143,10 +143,11 @@ async def test_explicit_customer_contact_for_external_or_blocked_creator(
     assert "Позиция №1 " not in message["text"]
     assert (
         message["reply_markup"].inline_keyboard[0][0].text
-        == "Написать креатору"
+        == "Написать в Telegram"
     )
     assert (
-        message["reply_markup"].inline_keyboard[1][0].text == "Открыть профиль"
+        message["reply_markup"].inline_keyboard[1][0].text
+        == "Открыть Instagram"
     )
     assert message["link_preview_options"].is_disabled
     assert message["entities"][0].type == "bold"
