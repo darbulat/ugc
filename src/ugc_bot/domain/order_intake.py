@@ -11,7 +11,10 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from ugc_bot.domain.enums import OrderType
 from ugc_bot.domain.financial import utc
 from ugc_bot.domain.order_targeting import OrderTargeting
-from ugc_bot.domain.publication_results import validate_result_days
+from ugc_bot.domain.publication_results import (
+    uses_publication_results,
+    validate_result_days,
+)
 
 CONSULTATION_MINOR = 500_000
 
@@ -94,6 +97,13 @@ class OrderIntakeCommand:
             "barter_description",
             (self.barter_description or "").strip() or None,
         )
+
+    def validate_publication_deadline(self) -> None:
+        if uses_publication_results(self.order_type):
+            if self.result_days is None:
+                raise ValueError("invalid_result_days")
+        elif self.result_days is not None:
+            raise ValueError("publication_results_unavailable")
 
     def _positions(self) -> frozenset[int]:
         if type(self.consultation_requested) is not bool:

@@ -49,11 +49,6 @@ def build_paid_selection_delivery(
     return PaidSelectionDelivery(
         SqlAlchemyPaidSelectionDeliveryRepository(
             hold_instagram_reviews=instagram_offer_check is not None,
-            publication_client=getattr(
-                getattr(config, "order", None),
-                "publication_results_client_id",
-                None,
-            ),
         ),
         transactions,
         RoutedNoticeReceipts(transports),

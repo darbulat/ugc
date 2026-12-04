@@ -195,7 +195,25 @@ CONTACT_COPY = {
 
 
 def upgrade() -> None:
-    PILOT_ORDERS.create(op.get_bind())
+    # Freeze the original one-client pilot schema at this revision.
+    op.create_table(
+        "publication_pilot_orders",
+        sa.Column(
+            "order_id",
+            sa.Uuid,
+            sa.ForeignKey("orders.order_id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column(
+            "client_id",
+            sa.Uuid,
+            sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+            nullable=False,
+            unique=True,
+        ),
+        sa.Column("result_days", sa.Integer, nullable=False),
+        sa.CheckConstraint("result_days IN (3, 7, 14)"),
+    )
     RESULTS.create(op.get_bind())
     texts = sa.table(
         "bot_texts", sa.column("key"), sa.column("locale"), sa.column("value")

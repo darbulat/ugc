@@ -102,7 +102,7 @@ def _customer_tasks(config, container, bot) -> list[asyncio.Task]:
             )
         )
     order_config = getattr(config, "order", None)
-    if getattr(order_config, "publication_results_client_id", None) is not None:
+    if getattr(getattr(config, "financial", None), "core_enabled", False):
         from ugc_bot.bot.telegram.publication_results import run_enabled
 
         tasks.append(

@@ -90,7 +90,12 @@ async def paid_order(
 ):
     oid = (
         await service(env).create(
-            command(env, position_count=size, order_type=order_type)
+            command(
+                env,
+                position_count=size,
+                order_type=order_type,
+                result_days=7 if order_type != OrderType.UGC_ONLY else None,
+            )
         )
     ).order_id
     container = env["container"]
@@ -587,9 +592,7 @@ async def test_withdrawn_draft_and_unfilled_paid_positions(intake_env):
 @pytest.mark.asyncio
 async def test_publication_review_for_delivered_positions(intake_env):
     from ugc_bot.bot.telegram.publication_results import build_service
-    from ugc_bot.infrastructure.db.repositories.order_intake import (
-        SqlAlchemyOrderIntakeRepository,
-    )
+    from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
 
     env = intake_env
     summary, oid, interests, customer, bot = await paid_order(
@@ -599,38 +602,31 @@ async def test_publication_review_for_delivered_positions(intake_env):
         order_type=OrderType.UGC_PLUS_PLACEMENT,
     )
     config = env["config"]
-    config.order.publication_results_client_id = customer.user_id
     publication = build_service(config, summary.transactions)
     publication.clock = env["clock"]
     repo = publication.repository
     assignments = {interest.assignment_id for interest in interests}
-    intake = SqlAlchemyOrderIntakeRepository()
     async with summary.transactions.transaction() as session:
-        assert not await intake.has_publication_pilot_order(
-            customer.user_id, session=session
+        assert (
+            await session.scalar(
+                select(PILOT_ORDERS.c.result_days).where(
+                    PILOT_ORDERS.c.order_id == oid
+                )
+            )
+            == 7
         )
-        await intake.set_result_days(oid, customer.user_id, 7, session=session)
-        assert await intake.has_publication_pilot_order(
-            customer.user_id, session=session
-        )
-        assert not await repo.pending(
-            customer.user_id, env["clock"].now(), session=session
-        )
+        assert not await repo.pending(env["clock"].now(), session=session)
 
     await env["container"].build_paid_selection_delivery(bot).run_once()
     assert bot.send_message.await_count == 2
 
     async with summary.transactions.transaction() as session:
-        pending = await repo.pending(
-            customer.user_id, env["clock"].now(), session=session
-        )
+        pending = await repo.pending(env["clock"].now(), session=session)
         assert {r["assignment_id"] for r in pending} == assignments
         row = pending[0]
         author = row["creator_id"]
         aid = row["assignment_id"]
-        assert await repo.creator_has_results(
-            author, customer.user_id, session=session
-        )
+        assert await repo.creator_has_results(author, session=session)
         assert (await repo.creator_row(oid, author, session=session))[
             "assignment_id"
         ] == aid

@@ -76,7 +76,6 @@ class OrderIntakeService:
     consultation_public_base_url: str = ""
     consultation_payment_ready: bool = False
     combined_checkout_ready: bool = False
-    publication_results_client_id: UUID | None = None
 
     @property
     def consultation_available(self) -> bool:
@@ -219,7 +218,7 @@ class OrderIntakeService:
                     raise ValueError("idempotency_payload_conflict")
                 return previous.result
             self._require_new_order_allowed(client)
-            await self._validate_result_deadline(command, principal, session)
+            command.validate_publication_deadline()
             if (
                 command.consultation_requested
                 and not self.consultation_available
@@ -361,34 +360,6 @@ class OrderIntakeService:
             == f"https://bot.usemycontent.ru/financial-policy/{PUBLIC_POLICY_VERSION}.html"
             and effective <= now
         )
-
-    async def publication_pilot_available(self, client_id: UUID) -> bool:
-        if self.publication_results_client_id != client_id:
-            return False
-        async with self.transactions.transaction() as session:
-            return not await self.repository.has_publication_pilot_order(
-                client_id, session=session
-            )
-
-    async def _validate_result_deadline(self, command, principal, session):
-        from ugc_bot.domain.publication_results import uses_publication_results
-
-        pilot = (
-            principal is not None
-            and principal.platform == "telegram"
-            and uses_publication_results(
-                self.publication_results_client_id,
-                command.client_id,
-                command.order_type,
-            )
-            and not await self.repository.has_publication_pilot_order(
-                command.client_id, session=session
-            )
-        )
-        if pilot and command.result_days is None:
-            raise ValueError("invalid_result_days")
-        if not pilot and command.result_days is not None:
-            raise ValueError("publication_results_unavailable")
 
     async def _save_result_deadline(self, command, session):
         if command.result_days is not None:

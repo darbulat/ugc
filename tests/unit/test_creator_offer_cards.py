@@ -1238,11 +1238,9 @@ def test_english_reserve_card_does_not_promise_contact_delivery(order):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "pilot,availability", [(True, True), (True, False), (False, True)]
-)
+@pytest.mark.parametrize("availability", [True, False])
 async def test_reopening_offer_keeps_navigation_with_or_without_publication(
-    order, offer_session, monkeypatch, pilot, availability
+    order, offer_session, monkeypatch, availability
 ):
     from ugc_bot.bot.telegram import publication_results
     from ugc_bot.bot.telegram.handlers.offer_responses import (
@@ -1260,11 +1258,6 @@ async def test_reopening_offer_keeps_navigation_with_or_without_publication(
         lookup.side_effect = TimeoutError()
     monkeypatch.setattr(publication_results, "current_offer_card", lookup)
     config = SimpleNamespace(
-        order=SimpleNamespace(
-            publication_results_client_id=order.advertiser_id
-            if pilot
-            else uuid4()
-        ),
         webhook=SimpleNamespace(webhook_base_url="https://example.test"),
     )
     await handle_creator_offer_card(
@@ -1285,5 +1278,5 @@ async def test_reopening_offer_keeps_navigation_with_or_without_publication(
     )
     card = flow.messenger.edit_offer_card.await_args.args[2]
     assert card.saved_offer and card.keyboard.rows
-    assert ("Сдать ссылку" in card.text) == (pilot and availability)
-    assert lookup.await_count == int(pilot)
+    assert ("Сдать ссылку" in card.text) == availability
+    lookup.assert_awaited_once()

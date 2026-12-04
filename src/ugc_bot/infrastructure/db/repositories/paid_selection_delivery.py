@@ -13,6 +13,10 @@ from ugc_bot.application.paid_selection_delivery_ports import (
     SelectionDeliverySource,
 )
 from ugc_bot.domain.enums import OrderStatus
+from ugc_bot.domain.publication_results import (
+    publication_title,
+    uses_publication_results,
+)
 from ugc_bot.infrastructure.db.base import Base
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
 from ugc_bot.infrastructure.db.identity_history_schema import (
@@ -66,10 +70,7 @@ from ugc_bot.infrastructure.db.selection_delivery_models import (
 
 
 class SqlAlchemyPaidSelectionDeliveryRepository:
-    def __init__(
-        self, *, hold_instagram_reviews: bool = False, publication_client=None
-    ):
-        self.publication_client = publication_client
+    def __init__(self, *, hold_instagram_reviews: bool = False):
         self.hold_instagram_reviews = hold_instagram_reviews
 
     async def contact_offer(self, job_id, *, session):
@@ -299,8 +300,7 @@ class SqlAlchemyPaidSelectionDeliveryRepository:
         public_card = order.get("creator_offer_card") or {}
         if public_card.get("title"):
             creator_contact["public_order_title"] = public_card["title"]
-        elif self.publication_client == interest["client_id"]:
-            from ugc_bot.domain.publication_results import publication_title
+        elif uses_publication_results(order["order_type"]):
             from ugc_bot.infrastructure.db.publication_result_models import (
                 PILOT_ORDERS,
             )
@@ -309,7 +309,7 @@ class SqlAlchemyPaidSelectionDeliveryRepository:
             pilot = await db.scalar(
                 select(PILOT_ORDERS.c.order_id).where(
                     PILOT_ORDERS.c.order_id == order_id,
-                    PILOT_ORDERS.c.client_id == self.publication_client,
+                    PILOT_ORDERS.c.client_id == interest["client_id"],
                 )
             )
             if pilot:

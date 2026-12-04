@@ -121,19 +121,14 @@ async def handle_creator_offer_card(
         from ugc_bot.bot.telegram.publication_results import current_offer_card
 
         async def publication_card(order, user, locale, mid):
-            if (
-                order.advertiser_id
-                == config.order.publication_results_client_id
-            ):
-                return await current_offer_card(
-                    publication_results_service,
-                    config.webhook.webhook_base_url,
-                    order,
-                    user,
-                    locale,
-                    mid,
-                )
-            return None
+            return await current_offer_card(
+                publication_results_service,
+                config.webhook.webhook_base_url,
+                order,
+                user,
+                locale,
+                mid,
+            )
 
         flow.publication_card = publication_card
     direct = await flow.handle(incoming)

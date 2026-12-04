@@ -175,8 +175,7 @@ class MeResponse(BaseModel):
     currency_symbol: str | None = None
     locale: str = "ru"
     is_manager: bool = False
-    publication_results_pilot: bool = False
-    publication_results_enrollment: bool = False
+    publication_results_customer: bool = False
     publication_results_enabled: bool = False
     publication_results_creator: bool = False
 
@@ -884,7 +883,7 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
     if not is_manager and dispatcher.get("manager_applications") is not None:
         is_manager = await dispatcher["manager_applications"].approved(user_id)
     publication = await _publication_capabilities(
-        request, body.platform, user_id, blogger is not None
+        request, user_id, blogger is not None, advertiser is not None
     )
     return MeResponse(
         user_id=str(user_id),
@@ -903,30 +902,22 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
     )
 
 
-async def _publication_capabilities(request, platform, user_id, is_blogger):
-    config = request.app.state.config
-    dispatcher = request.app.state.dispatcher
-    service = dispatcher.get("publication_results_service")
-    if service is None or platform != "telegram":
+async def _publication_capabilities(
+    request, user_id, is_blogger, is_advertiser
+):
+    service = request.app.state.dispatcher.get("publication_results_service")
+    if service is None:
         return {}
-    client_id = getattr(config.order, "publication_results_client_id", None)
-    intake = dispatcher.get("order_intake_service")
-    enrollment = bool(
-        user_id == client_id
-        and intake
-        and await intake.publication_pilot_available(user_id)
-    )
     creator = False
     if is_blogger:
         async with service.transactions.transaction() as session:
             creator = await service.repository.creator_has_results(
-                user_id, client_id, session=session
+                user_id, session=session
             )
     return {
         "publication_results_enabled": True,
         "publication_results_creator": creator,
-        "publication_results_pilot": user_id == client_id,
-        "publication_results_enrollment": enrollment,
+        "publication_results_customer": is_advertiser,
     }
 
 

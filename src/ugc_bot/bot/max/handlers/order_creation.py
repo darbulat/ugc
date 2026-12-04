@@ -87,6 +87,7 @@ from ugc_bot.bot.telegram.validators import (
 )
 from ugc_bot.bot.texts.defaults.customer import customer_text
 from ugc_bot.domain.enums import OrderType
+from ugc_bot.domain.publication_results import uses_publication_results
 
 router = MaxRouter()
 logger = logging.getLogger(__name__)
@@ -113,6 +114,14 @@ def _parse_bloggers_callback_data(data: str) -> int | None:
         return int(data[len(CALLBACK_ORDER_BLOGGERS_PREFIX) :])
     except ValueError:
         return None
+
+
+async def _uses_publication_deadline(deps, state_store):
+    if deps.get("order_intake_service") is None:
+        return False
+    return uses_publication_results(
+        (await state_store.get_data()).get("order_type")
+    )
 
 
 def _deadlines_label_from_callback(data: str) -> str | None:
@@ -840,7 +849,12 @@ async def handle_content_usage_callback(
     deadlines_texts = await bot_texts_service.get_many(
         ["deadlines_3", "deadlines_7", "deadlines_14"], locale
     )
-    msg_deadline = await bot_texts_service.get("msg_order_deadline", locale)
+    msg_deadline = (
+        "За какой срок блогер должен сдать ссылку? "
+        "Отсчёт со дня передачи контактов."
+        if await _uses_publication_deadline(deps, state_store)
+        else await bot_texts_service.get("msg_order_deadline", locale)
+    )
     await messenger_client.send_text(
         chat_id=incoming.chat_id,
         text=msg_deadline,
@@ -886,7 +900,12 @@ async def handle_content_usage_text(
     deadlines_texts = await bot_texts_service.get_many(
         ["deadlines_3", "deadlines_7", "deadlines_14"], locale
     )
-    msg_deadline = await bot_texts_service.get("msg_order_deadline", locale)
+    msg_deadline = (
+        "За какой срок блогер должен сдать ссылку? "
+        "Отсчёт со дня передачи контактов."
+        if await _uses_publication_deadline(deps, state_store)
+        else await bot_texts_service.get("msg_order_deadline", locale)
+    )
     await messenger_client.send_text(
         chat_id=incoming.chat_id,
         text=msg_deadline,
@@ -916,7 +935,13 @@ async def handle_deadlines_callback(
         return
 
     await messenger_client.answer_callback(callback_id=incoming.callback_id)
-    await state_store.update_data(deadlines=deadlines_offer)
+    if await _uses_publication_deadline(deps, state_store):
+        days = int(
+            (incoming.data or "").removeprefix(CALLBACK_ORDER_DEADLINES_PREFIX)
+        )
+        await state_store.update_data(result_days=days, deadlines=None)
+    else:
+        await state_store.update_data(deadlines=deadlines_offer)
 
     msg_geo = await bot_texts_service.get("msg_order_geo", locale)
     await messenger_client.send_text(
@@ -955,7 +980,11 @@ async def handle_deadlines_text(
         return
 
     deadlines_offer = DEADLINES_TO_OFFER.get(text, text)
-    await state_store.update_data(deadlines=deadlines_offer)
+    if await _uses_publication_deadline(deps, state_store):
+        days = {DEADLINES_3: 3, DEADLINES_7: 7, DEADLINES_14: 14}[text]
+        await state_store.update_data(result_days=days, deadlines=None)
+    else:
+        await state_store.update_data(deadlines=deadlines_offer)
 
     msg_geo = await bot_texts_service.get("msg_order_geo", locale)
     await messenger_client.send_text(

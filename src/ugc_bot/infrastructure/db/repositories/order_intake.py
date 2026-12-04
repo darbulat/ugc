@@ -90,16 +90,6 @@ def result_from_payload(
 
 
 class SqlAlchemyOrderIntakeRepository:
-    async def has_publication_pilot_order(
-        self, client_id: UUID, *, session: object
-    ) -> bool:
-        found = await _session(session).scalar(
-            select(PILOT_ORDERS.c.order_id).where(
-                PILOT_ORDERS.c.client_id == client_id
-            )
-        )
-        return found is not None
-
     async def set_result_days(
         self, order_id: UUID, client_id: UUID, days: int, *, session: object
     ) -> None:
