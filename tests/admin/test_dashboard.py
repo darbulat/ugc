@@ -1908,7 +1908,8 @@ def test_admin_order_detail_404_when_not_found(monkeypatch) -> None:
     assert response.status_code == 404
 
 
-def test_admin_user_card_html(monkeypatch) -> None:
+@pytest.mark.parametrize("with_history", [False, True])
+def test_admin_user_card_html(monkeypatch, with_history) -> None:
     """User card page renders with mocked user data."""
     from uuid import uuid4
 
@@ -1959,6 +1960,29 @@ def test_admin_user_card_html(monkeypatch) -> None:
         AsyncMock(return_value={}),
     )
 
+    if with_history:
+
+        async def consent_history(subject_id, *, website=False):
+            return [
+                {
+                    "kind": "website_lead" if website else "registration",
+                    "channel": "website" if website else "telegram",
+                    "form": "business_brief" if website else None,
+                    "version": "ru-consent-5",
+                    "recorded_at": datetime(2026, 12, 4, tzinfo=timezone.utc),
+                    "withdrawn_at": None,
+                }
+            ]
+
+        record_withdrawal = AsyncMock()
+        monkeypatch.setattr(
+            AdminDashboardService,
+            "legal_evidence",
+            lambda _: SimpleNamespace(
+                history=consent_history, withdraw_registration=record_withdrawal
+            ),
+        )
+
     app = create_admin_app()
     client = TestClient(app)
 
@@ -1966,6 +1990,26 @@ def test_admin_user_card_html(monkeypatch) -> None:
     assert response.status_code == 200
     assert "Карточка пользователя" in response.text
     assert "@john" in response.text
+    assert "Согласия и документы" in response.text
+    if with_history:
+        assert "ru-consent-5" in response.text
+        lead = client.get("/admin/consents", params={"lead": str(uuid4())})
+        assert lead.status_code == 200 and "business_brief" in lead.text
+        missing = client.get("/admin/consents", params={"lead": "invalid"})
+        assert missing.status_code == 200
+        assert "Подтверждение по этому номеру не найдено" in missing.text
+        path = f"/admin/users/{user_id}/registration-consent/withdraw"
+        assert client.post(path).status_code == 403
+        record_withdrawal.assert_not_called()
+        token = re.search(r'name="csrf_token" value="([^"]+)"', response.text)[
+            1
+        ]
+        withdrawal = client.post(
+            path, data={"csrf_token": token}, follow_redirects=False
+        )
+        assert withdrawal.status_code == 303
+        assert withdrawal.headers["location"].endswith("#legal-evidence")
+        record_withdrawal.assert_awaited_once_with(user_id)
 
 
 def test_admin_user_card_redirect_when_not_authenticated(
@@ -1992,6 +2036,13 @@ def test_admin_user_card_redirect_when_not_authenticated(
     )
     assert response.status_code in (302, 307)
     assert "/admin/login" in response.headers.get("location", "")
+    history = client.get("/admin/consents", follow_redirects=False)
+    withdrawal = client.post(
+        f"/admin/users/{uuid4()}/registration-consent/withdraw",
+        follow_redirects=False,
+    )
+    assert "/admin/login" in history.headers["location"]
+    assert "/admin/login" in withdrawal.headers["location"]
 
 
 def test_admin_user_card_404_when_not_found(monkeypatch) -> None:

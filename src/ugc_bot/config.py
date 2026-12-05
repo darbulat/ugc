@@ -588,6 +588,14 @@ class DocsConfig(BaseSettings):
 
     model_config = _ENV
 
+    explicit_consent: bool = Field(default=False, alias="DOCS_EXPLICIT_CONSENT")
+    explicit_consent_from: AwareDatetime | None = Field(
+        default=None, alias="DOCS_EXPLICIT_CONSENT_FROM"
+    )
+    web_consent_key: SecretStr = Field(
+        default=SecretStr(""), alias="LEGAL_WEB_CONSENT_KEY"
+    )
+
     docs_offer_url: str = Field(default="", alias="DOCS_OFFER_URL")
     docs_privacy_url: str = Field(default="", alias="DOCS_PRIVACY_URL")
     docs_consent_url: str = Field(default="", alias="DOCS_CONSENT_URL")

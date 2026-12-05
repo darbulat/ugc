@@ -52,6 +52,7 @@ from ugc_bot.metrics.collector import (
     record_telegram_webhook_received,
 )
 from ugc_bot.miniapp.api import router as miniapp_api_router
+from ugc_bot.miniapp.website_legal_api import router as website_legal_router
 from ugc_bot.readiness import readiness_response
 from ugc_bot.startup_logging import log_startup_info
 
@@ -206,6 +207,8 @@ async def _lifespan(app: FastAPI):
 app = FastAPI(title="Telegram Webhook", lifespan=_lifespan)
 
 app.include_router(miniapp_api_router, prefix="/miniapp")
+
+app.include_router(website_legal_router, prefix="/miniapp")
 
 _miniapp_dir = Path(__file__).resolve().parent / "miniapp"
 if _miniapp_dir.is_dir():

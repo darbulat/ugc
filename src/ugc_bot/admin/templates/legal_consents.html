@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Согласия по заявкам{% endblock %}
+{% block content %}
+  <main>
+    <h1>Согласия по заявкам с сайта</h1>
+    <form method="get">
+      <label for="lead-number">Номер заявки</label>
+      <input id="lead-number" name="lead" value="{{ lead }}" maxlength="36" required>
+      <button type="submit">Найти согласие</button>
+    </form>
+    {% if lead and not legal_evidence %}<p>Подтверждение по этому номеру не найдено.</p>{% endif %}
+    {% include "legal_evidence_rows.html" %}
+  </main>
+{% endblock %}

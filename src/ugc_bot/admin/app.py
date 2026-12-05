@@ -1418,6 +1418,7 @@ async def _render_user_card_page(
     user_card = await dashboard_service.get_user_card(user_id, pages)
     if user_card is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
+    evidence = await dashboard_service.legal_evidence().history(user_id)
     order_url = _customer_order_url(request)
     directory_url = safe_admin_return_to(request.query_params.get("return_to"))
     if not directory_url or URL(directory_url).path not in {
@@ -1437,6 +1438,8 @@ async def _render_user_card_page(
         "user_card.html",
         {
             "user": user_card,
+            "legal_evidence": evidence,
+            "legal_action_token": _admin_action_token(request),
             "user_status_labels": _USER_STATUS_LABELS,
             "order_url": order_url,
             "directory_url": directory_url,
@@ -1737,6 +1740,41 @@ def _register_browser_checkout_action(app: FastAPI, auth: AdminAuth) -> None:
         )
 
 
+def _register_legal_admin_routes(app, auth, dashboard_service, templates):
+    @app.get("/admin/consents", response_class=HTMLResponse)
+    async def admin_web_consents(request: Request, lead: str = ""):
+        if not await auth.authenticate(request):
+            return admin_login_redirect(request)
+        history = []
+        if lead:
+            try:
+                lead_id = UUID(lead.strip())
+            except ValueError:
+                lead_id = None
+            if lead_id is not None:
+                history = await dashboard_service.legal_evidence().history(
+                    lead_id, website=True
+                )
+        return templates.TemplateResponse(
+            request,
+            "legal_consents.html",
+            {"lead": lead, "legal_evidence": history},
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @app.post("/admin/users/{user_id}/registration-consent/withdraw")
+    async def admin_record_consent_withdrawal(request: Request, user_id: UUID):
+        if not await auth.authenticate(request):
+            return admin_login_redirect(request)
+        await _require_action_token(request)
+        await dashboard_service.legal_evidence().withdraw_registration(user_id)
+        return RedirectResponse(
+            str(request.url_for("admin_user_card", user_id=user_id))
+            + "#legal-evidence",
+            status_code=303,
+        )
+
+
 def _register_dashboard_html_routes(
     app: FastAPI,
     auth: AdminAuth,
@@ -1746,6 +1784,7 @@ def _register_dashboard_html_routes(
     list_cache_ttl: int,
 ) -> None:
     """Register dashboard/referrers/list/detail/search HTML routes."""
+    _register_legal_admin_routes(app, auth, dashboard_service, templates)
 
     @app.get("/admin/dashboard", response_class=HTMLResponse)
     async def admin_dashboard(

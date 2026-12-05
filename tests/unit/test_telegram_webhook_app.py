@@ -2,6 +2,7 @@
 
 import time
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from tests.e2e.miniapp_helpers import generate_init_data
 from tests.unit.test_miniapp_auth import _make_valid_init_data
 from ugc_bot.application.errors import (
     AdvertiserRegistrationError,
@@ -32,6 +34,7 @@ from ugc_bot.domain.enums import (
     UserStatus,
     WorkFormat,
 )
+from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
 from ugc_bot.telegram_webhook_app import (
     _http_metrics_middleware,
     _set_webhook_with_retry,
@@ -478,6 +481,33 @@ def test_miniapp_api_register_advertiser_registration_error_400(
     assert "detail" in response.json()
 
 
+def _enable_miniapp_registration_consent(client, init_data, user_id):
+    app.state.config.docs.explicit_consent = True
+    evidence = SimpleNamespace(
+        has=AsyncMock(return_value=False),
+        legacy_confirmed=AsyncMock(return_value=False),
+        has_registration_record=AsyncMock(return_value=False),
+        record=AsyncMock(),
+    )
+    app.state.dispatcher["legal_evidence"] = evidence
+
+    async def record(*_):
+        evidence.has.return_value = True
+
+    evidence.record.side_effect = record
+    path = "/miniapp/api/legal/registration"
+    base = {"init_data": init_data}
+    old = client.post(path, json=base | {"version": "old"})
+    assert old.status_code == 409
+    evidence.record.assert_not_awaited()
+    accepted = client.post(path, json=base | {"version": REGISTRATION_VERSION})
+    assert accepted.status_code == 200
+    evidence.record.assert_awaited_once_with(
+        user_id, "registration", REGISTRATION_VERSION, "miniapp"
+    )
+
+
+@pytest.mark.parametrize("explicit_consent", [False, True])
 @pytest.mark.parametrize(
     "site, expected",
     [
@@ -489,9 +519,10 @@ def test_miniapp_api_register_advertiser_success(
     client: TestClient,
     site: str,
     expected: str,
+    explicit_consent: bool,
 ) -> None:
     """Register advertiser with valid data returns 200 and needs_agreement."""
-    init_data = _make_valid_init_data("test_token", 99999)
+    init_data = generate_init_data("test_token", 99999, "advuser")
     user_id = uuid4()
     user = User(
         user_id=user_id,
@@ -515,9 +546,12 @@ def test_miniapp_api_register_advertiser_success(
     mock_urs.get_user = AsyncMock(return_value=user)
     mock_adv = MagicMock()
     mock_adv.save_advertiser_before_agreement = AsyncMock(return_value=profile)
+    mock_adv.confirm_advertiser_agreement = AsyncMock()
     dispatcher = app.state.dispatcher
     dispatcher["user_role_service"] = mock_urs
     dispatcher["advertiser_registration_service"] = mock_adv
+    if explicit_consent:
+        _enable_miniapp_registration_consent(client, init_data, user_id)
     response = client.post(
         "/miniapp/api/register/advertiser",
         json={
@@ -535,7 +569,11 @@ def test_miniapp_api_register_advertiser_success(
     data = response.json()
     assert data.get("ok") is True
     assert data.get("user_id") == str(user_id)
-    assert data.get("needs_agreement") is True
+    assert data.get("needs_agreement") is not explicit_consent
+    if explicit_consent:
+        mock_adv.confirm_advertiser_agreement.assert_awaited_once_with(
+            user_id=user_id
+        )
 
 
 def test_miniapp_api_confirm_advertiser_agreement_success(
@@ -2517,9 +2555,12 @@ def test_miniapp_api_register_blogger_invalid_blogger_gender_400(
     assert "blogger_gender" in response.json().get("detail", "")
 
 
-def test_miniapp_api_register_blogger_success(client: TestClient) -> None:
+@pytest.mark.parametrize("explicit_consent", [False, True])
+def test_miniapp_api_register_blogger_success(
+    client: TestClient, explicit_consent: bool
+) -> None:
     """POST register/blogger with valid data returns 200 and needs_agreement."""
-    init_data = _make_valid_init_data("test_token", 55555)
+    init_data = generate_init_data("test_token", 55555, "blogger")
     user_id = uuid4()
     user = User(
         user_id=user_id,
@@ -2537,9 +2578,12 @@ def test_miniapp_api_register_blogger_success(client: TestClient) -> None:
     mock_blogger_svc.save_blogger_before_agreement = AsyncMock(
         return_value=MagicMock()
     )
+    mock_blogger_svc.confirm_blogger_agreement = AsyncMock()
     dispatcher = app.state.dispatcher
     dispatcher["user_role_service"] = mock_urs
     dispatcher["blogger_registration_service"] = mock_blogger_svc
+    if explicit_consent:
+        _enable_miniapp_registration_consent(client, init_data, user_id)
     response = client.post(
         "/miniapp/api/register/blogger",
         json={
@@ -2563,7 +2607,9 @@ def test_miniapp_api_register_blogger_success(client: TestClient) -> None:
     data = response.json()
     assert data.get("ok") is True
     assert data.get("user_id") == str(user_id)
-    assert data.get("needs_agreement") is True
+    assert data.get("needs_agreement") is not explicit_consent
+    if explicit_consent:
+        mock_blogger_svc.confirm_blogger_agreement.assert_awaited_once()
 
 
 def test_miniapp_api_register_blogger_with_lat_lon_passes_location_geometry(

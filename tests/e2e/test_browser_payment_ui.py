@@ -14,19 +14,22 @@ PAYMENT_URL = "https://yookassa.ru/my/i/test/a"
 
 
 @pytest.mark.parametrize(
-    "state, consultation",
+    "state, consultation, offer",
     [
-        ("available", False),
-        ("paid", False),
-        ("telegram_pending", False),
-        ("available", True),
-        ("paid", True),
+        ("available", False, False),
+        ("available", False, True),
+        ("paid", False, False),
+        ("telegram_pending", False, False),
+        ("available", True, False),
+        ("paid", True, False),
     ],
 )
-def test_public_browser_payment_page(page, state, consultation):
+def test_public_browser_payment_page(page, state, consultation, offer):
     token = str(uuid4())
     posts = []
     service = {"service": "consultation"} if consultation else {}
+    offer_version = {"offer_version": "ru-offer-6"} if offer else {}
+    offer_url = "https://usemycontent.ru/offer"
 
     def response(route):
         path = urlsplit(route.request.url).path
@@ -40,7 +43,17 @@ def test_public_browser_payment_page(page, state, consultation):
             return route.fulfill(
                 json={"state": "pending", "url": PAYMENT_URL}
                 if path.endswith("/start")
-                else {"state": state}
+                else {
+                    "state": state,
+                    **(
+                        {
+                            "offer_version_required": "ru-offer-6",
+                            "offer_url": offer_url,
+                        }
+                        if offer
+                        else {}
+                    ),
+                }
             )
         name = Path(path).name
         return route.fulfill(
@@ -62,13 +75,22 @@ def test_public_browser_payment_page(page, state, consultation):
     ).to_have_attribute("href", "https://t.me/usemycontent")
     email = page.get_by_role("textbox", name="Email для чека")
     if state == "available":
+        offer_link = page.get_by_role("link", name="Договор публичной оферты")
+        if offer:
+            expect(offer_link).to_have_attribute("href", offer_url)
+        else:
+            expect(offer_link).to_be_hidden()
         email.fill("buyer@example.test")
-        page.get_by_role("button", name="Перейти к оплате").click()
+        button = (
+            "Принять оферту и перейти к оплате" if offer else "Перейти к оплате"
+        )
+        page.get_by_role("button", name=button).click()
         expect(page).to_have_url(PAYMENT_URL)
         assert posts[-1][1] == {
             "token": token,
             "email": "buyer@example.test",
             **service,
+            **offer_version,
         }
     else:
         text = (

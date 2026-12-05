@@ -213,13 +213,15 @@
       content.appendChild(element('p', 'Проверка Instagram временно недоступна. Ответы сохранены; проверьте статус позже.', 'hint'));
     }
   }
-  entry.addEventListener('click', function () {
+  function openApplication() {
+    if (bridge.requireRegistrationConsent?.(openApplication)) return;
     clear();
     bridge.showScreen(screen.id);
     context = bridge.createRequestContext();
     content.appendChild(element('p', 'Загружаем анкету…', 'hint'));
     request('/view', {}, received);
-  });
+  }
+  entry.addEventListener('click', openApplication);
   document.addEventListener('umc:screen-change', function (event) {
     if (event.detail.screen !== screen.id) clear();
   });

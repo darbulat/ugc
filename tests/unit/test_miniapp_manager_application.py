@@ -10,6 +10,8 @@ import pytest_asyncio
 from fastapi import FastAPI
 
 from tests.e2e.miniapp_helpers import generate_init_data
+from ugc_bot.config import DocsConfig
+from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
 from ugc_bot.miniapp.financial_principal import resolve_financial_principal
 from ugc_bot.miniapp.manager_application_api import (
     create_manager_application_router,
@@ -249,3 +251,31 @@ async def test_unavailable_service_returns_retryable_error(application_client):
     assert response.status_code == 503
     assert response.headers["cache-control"] == "no-store"
     service.open.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_manager_uses_existing_consent_before_opening_draft(
+    application_client,
+):
+    client, service, _, users, _, app = application_client
+    app.state.config.docs = DocsConfig(DOCS_EXPLICIT_CONSENT=True)
+    evidence = SimpleNamespace(
+        has=AsyncMock(return_value=False),
+        legacy_confirmed=AsyncMock(return_value=False),
+        has_registration_record=AsyncMock(return_value=False),
+    )
+    service.approved = AsyncMock(return_value=False)
+    app.state.dispatcher["legal_evidence"] = evidence
+    path = BASE + "/view"
+    assert (await client.post(path, json=auth())).status_code == 403
+    service.open.assert_not_awaited()
+
+    evidence.has.return_value = True
+    view = await client.post(path, json=auth())
+    assert view.status_code == 200 and view.json()["answers"] == {
+        "name": "Анна"
+    }
+    evidence.has.assert_called_with(
+        users["101"].user_id, "registration", REGISTRATION_VERSION
+    )
+    service.open.assert_awaited_once_with(users["101"].user_id)

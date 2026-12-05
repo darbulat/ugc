@@ -100,6 +100,21 @@ async def create_storage(config: AppConfig):
     return MemoryStorage()
 
 
+def _install_legal_evidence(dispatcher, config, transactions, include_routers):
+    if transactions is not None:
+        from ugc_bot.infrastructure.db.legal_evidence import LegalEvidence
+
+        dispatcher["legal_evidence"] = LegalEvidence(transactions)
+    if include_routers and config.docs.explicit_consent:
+        from ugc_bot.bot.telegram.handlers.legal_consent import (
+            RegistrationConsentMiddleware,
+            build_legal_consent_router,
+        )
+
+        dispatcher.update.outer_middleware(RegistrationConsentMiddleware())
+        dispatcher.include_router(build_legal_consent_router())
+
+
 def build_dispatcher(
     config: AppConfig,
     include_routers: bool = True,
@@ -149,6 +164,7 @@ def build_dispatcher(
     from ugc_bot.container.order_summary_factory import build_order_summary
 
     transactions = getattr(container, "transaction_manager", None)
+    _install_legal_evidence(dispatcher, config, transactions, include_routers)
     dispatcher["order_summary_service"] = build_order_summary(
         config, transactions
     )

@@ -120,6 +120,17 @@ async def _context(request, body, resolve_principal):
     service = request.app.state.dispatcher.get("manager_applications")
     if service is None:
         raise HTTPException(503, "Анкета временно недоступна.")
+    from ugc_bot.legal import explicit_for
+
+    if explicit_for(request.app.state.config, None, body.platform):
+        from ugc_bot.miniapp.api import _get_external_id, _registration_gate
+
+        external_id = _get_external_id(
+            request, body.init_data, platform=body.platform
+        )
+        await _registration_gate(
+            request, actor.user_id, external_id, body.platform
+        )
     return actor.user_id, service
 
 

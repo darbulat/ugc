@@ -160,6 +160,10 @@ class InitDataBody(BaseModel):
     )
 
 
+class RegistrationConsentBody(InitDataBody):
+    version: str
+
+
 class MeResponse(BaseModel):
     """Current user and profile flags plus profile data for pre-fill."""
 
@@ -175,6 +179,8 @@ class MeResponse(BaseModel):
     currency_symbol: str | None = None
     locale: str = "ru"
     is_manager: bool = False
+    explicit_registration: bool = False
+    registration_consent_version: str | None = None
     publication_results_customer: bool = False
     publication_results_enabled: bool = False
     publication_results_creator: bool = False
@@ -631,6 +637,53 @@ async def _ensure_user_and_get_id(
 _ensure_recent_user_and_get_id = with_recent_init_data(_ensure_user_and_get_id)
 
 
+async def _registration_gate(
+    request, user_id, external_id, platform, *, enforce=True
+):
+    from ugc_bot.legal import explicit_for, registration_allowed
+
+    config = request.app.state.config
+    dispatcher = request.app.state.dispatcher
+    if not explicit_for(config, None, platform):
+        return False, False
+    user = await dispatcher["user_role_service"].get_user(
+        external_id, _get_messenger_type(platform)
+    )
+    if not explicit_for(config, getattr(user, "country", None), platform):
+        return False, False
+    allowed = await registration_allowed(
+        dispatcher["legal_evidence"],
+        user_id,
+        dispatcher.get("manager_applications"),
+    )
+    if enforce and not allowed:
+        raise HTTPException(403, "registration_consent_required")
+    return True, not allowed
+
+
+@router.post("/legal/registration")
+async def accept_registration_consent(
+    request: Request, body: RegistrationConsentBody
+):
+    from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
+
+    user_id = await _ensure_recent_user_and_get_id(
+        request, body.init_data, platform=body.platform
+    )
+    external_id = _get_external_id(
+        request, body.init_data, platform=body.platform
+    )
+    enabled, _ = await _registration_gate(
+        request, user_id, external_id, body.platform, enforce=False
+    )
+    if not enabled or body.version != REGISTRATION_VERSION:
+        raise HTTPException(409, "registration_consent_version_mismatch")
+    await request.app.state.dispatcher["legal_evidence"].record(
+        user_id, "registration", REGISTRATION_VERSION, "miniapp"
+    )
+    return {"ok": True}
+
+
 async def _checkout_actor(
     request: Request, init_data: str, *, platform: Platform
 ) -> CheckoutActor:
@@ -840,6 +893,17 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
     )
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
+    from ugc_bot.legal import explicit_for, registration_allowed
+
+    explicit_registration = explicit_for(
+        request.app.state.config, getattr(user, "country", None), body.platform
+    )
+    requires_consent = explicit_registration and not await registration_allowed(
+        dispatcher["legal_evidence"],
+        user_id,
+        dispatcher.get("manager_applications"),
+    )
     role: str | None = None
     if advertiser is not None:
         role = "advertiser"
@@ -898,6 +962,10 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
         currency_symbol=currency_symbol,
         locale=user_locale,
         is_manager=is_manager,
+        explicit_registration=explicit_registration,
+        registration_consent_version=REGISTRATION_VERSION
+        if requires_consent
+        else None,
         **publication,
     )
 
@@ -1033,6 +1101,9 @@ async def register_advertiser(
     external_id = _get_external_id(
         request, body.init_data, platform=body.platform
     )
+    explicit, _ = await _registration_gate(
+        request, user_id, external_id, body.platform
+    )
     locale = await _get_user_locale(
         request, external_id, platform=body.platform
     )
@@ -1060,6 +1131,8 @@ async def register_advertiser(
             display_name=body.display_name,
             telegram_username=telegram_username,
         )
+        if explicit and profile.agreement_confirmed_at is None:
+            await svc.confirm_advertiser_agreement(user_id=user_id)
     except UserNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except AdvertiserRegistrationError as e:
@@ -1067,7 +1140,7 @@ async def register_advertiser(
     return {
         "ok": True,
         "user_id": str(profile.user_id),
-        "needs_agreement": True,
+        "needs_agreement": not explicit,
     }
 
 
@@ -1079,6 +1152,10 @@ async def confirm_advertiser_agreement_endpoint(
     user_id = await _ensure_user_and_get_id(
         request, body.init_data, platform=body.platform
     )
+    external_id = _get_external_id(
+        request, body.init_data, platform=body.platform
+    )
+    await _registration_gate(request, user_id, external_id, body.platform)
     dispatcher = request.app.state.dispatcher
     svc = dispatcher["advertiser_registration_service"]
     try:
@@ -1263,6 +1340,9 @@ async def register_blogger(
     external_id = _get_external_id(
         request, body.init_data, platform=body.platform
     )
+    explicit, _ = await _registration_gate(
+        request, user_id, external_id, body.platform
+    )
     locale = await _get_user_locale(
         request, external_id, platform=body.platform
     )
@@ -1301,9 +1381,9 @@ async def register_blogger(
     telegram_username = body.telegram_username or _get_username_from_init_data(
         request, body.init_data, platform=body.platform
     )
-    if existing is not None and existing.user_id == user_id:
-        try:
-            return await _blogger_register_update(
+    try:
+        if existing is not None:
+            result = await _blogger_register_update(
                 svc,
                 existing,
                 body,
@@ -1315,24 +1395,26 @@ async def register_blogger(
                 topics_dict,
                 location_geometry=location_geometry,
             )
-        except UserNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e)) from e
-        except BloggerRegistrationError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from e
-    try:
-        return await _blogger_register_create(
-            svc,
-            user_id,
-            body,
-            instagram_url,
-            birth_date_val,
-            work_format,
-            audience_gender,
-            blogger_gender,
-            topics_dict,
-            location_geometry=location_geometry,
-            telegram_username=telegram_username,
-        )
+        else:
+            result = await _blogger_register_create(
+                svc,
+                user_id,
+                body,
+                instagram_url,
+                birth_date_val,
+                work_format,
+                audience_gender,
+                blogger_gender,
+                topics_dict,
+                location_geometry=location_geometry,
+                telegram_username=telegram_username,
+            )
+        if explicit and result["needs_agreement"]:
+            await svc.confirm_blogger_agreement(
+                user_id=user_id, telegram_username=telegram_username
+            )
+            result["needs_agreement"] = False
+        return result
     except UserNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
     except BloggerRegistrationError as e:
@@ -1347,6 +1429,10 @@ async def confirm_blogger_agreement_endpoint(
     user_id = await _ensure_user_and_get_id(
         request, body.init_data, platform=body.platform
     )
+    external_id = _get_external_id(
+        request, body.init_data, platform=body.platform
+    )
+    await _registration_gate(request, user_id, external_id, body.platform)
     dispatcher = request.app.state.dispatcher
     svc = dispatcher["blogger_registration_service"]
     try:

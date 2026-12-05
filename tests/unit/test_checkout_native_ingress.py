@@ -113,6 +113,66 @@ async def test_native_precheckout_checks_actual_currency_amount_approval():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "legacy",
+        "unknown_order",
+        "complimentary",
+        "empty_currency",
+        "reply_failed",
+    ],
+)
+async def test_existing_invoice_remains_subject_to_legacy_authorization(mode):
+    order_id = uuid4()
+    query = PreCheckoutQuery(
+        id="existing-invoice",
+        from_user=User(id=123, is_bot=False, first_name="Client"),
+        currency="" if mode == "empty_currency" else "RUB",
+        total_amount=150000,
+        invoice_payload=str(order_id),
+    )
+    order = SimpleNamespace(
+        financial_version=None, complimentary=mode == "complimentary"
+    )
+    payments = SimpleNamespace(
+        get_order=AsyncMock(
+            return_value=None if mode == "unknown_order" else order
+        ),
+        authorize_legacy_checkout=AsyncMock(),
+    )
+    provider = SimpleNamespace(
+        confirm_pre_checkout=AsyncMock(),
+        reject_pre_checkout=AsyncMock(),
+    )
+    if mode == "reply_failed":
+        provider.confirm_pre_checkout.side_effect = TimeoutError(
+            "provider unavailable"
+        )
+        with pytest.raises(TimeoutError, match="provider unavailable"):
+            await pre_checkout_query_handler(
+                query, provider, payment_service=payments
+            )
+    else:
+        await pre_checkout_query_handler(
+            query, provider, payment_service=payments
+        )
+
+    if mode in {"legacy", "reply_failed"}:
+        payments.authorize_legacy_checkout.assert_awaited_once_with(
+            order_id, "123", "existing-invoice", 150000, "RUB"
+        )
+        provider.confirm_pre_checkout.assert_awaited_once_with(
+            query_id="existing-invoice"
+        )
+        provider.reject_pre_checkout.assert_not_awaited()
+    else:
+        payments.authorize_legacy_checkout.assert_not_awaited()
+        provider.confirm_pre_checkout.assert_not_awaited()
+        provider.reject_pre_checkout.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_paid_inbox_commit_failure_is_503_even_with_webhook_error_handler(
     monkeypatch,
 ):
