@@ -6,12 +6,15 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from aiogram.types import CallbackQuery, Update
+import sqlalchemy as sa
+from aiogram import Dispatcher
+from aiogram.types import CallbackQuery, Message, Update
 from fastapi import FastAPI, HTTPException
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from tests.helpers.fakes import FakeFSMContext, FakeMessengerClient
+from ugc_bot.app import _install_legal_evidence
 from ugc_bot.bot.telegram.handlers.advertiser_registration import (
     AdvertiserRegistrationStates,
     _advertiser_start_impl,
@@ -22,12 +25,20 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
 )
 from ugc_bot.bot.telegram.handlers.legal_consent import (
     PENDING,
+    PREFIX,
     RegistrationConsentMiddleware,
     grant_registration_consent,
+    prompt_for_consent,
+)
+from ugc_bot.bot.telegram.handlers.payments import (
+    _prompt_for_offer,
+    pay_order,
+    pay_order_callback,
+    start_pay_order_link,
 )
 from ugc_bot.config import DocsConfig
 from ugc_bot.domain.checkout import CheckoutActor
-from ugc_bot.domain.enums import UserStatus
+from ugc_bot.domain.enums import OrderStatus, UserStatus
 from ugc_bot.infrastructure.db.legal_evidence import (
     LEGAL_EVIDENCE,
     OFFER_VERSION,
@@ -40,7 +51,7 @@ from ugc_bot.infrastructure.messenger.telegram.adapter import (
 )
 from ugc_bot.legal import explicit_for, registration_allowed
 from ugc_bot.miniapp.api import _registration_gate
-from ugc_bot.miniapp.checkout_api import _assert_offer
+from ugc_bot.miniapp.checkout_api import _assert_offer, _offer_view
 from ugc_bot.miniapp.website_legal_api import router
 
 
@@ -56,6 +67,423 @@ def test_registration_can_activate_after_both_replicas_are_updated():
     config.docs.explicit_consent_from = now - timedelta(seconds=1)
     assert explicit_for(config, "ru")
     assert not explicit_for(config, "ru", "max")
+
+
+def test_consent_router_and_evidence_install_together_when_enabled():
+    dispatcher = Dispatcher()
+    transactions = object()
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    _install_legal_evidence(dispatcher, config, transactions, True)
+    assert dispatcher["legal_evidence"].transactions is transactions
+    assert any(
+        router.name == "explicit_registration_consent"
+        for router in dispatcher.sub_routers
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["advertiser", "blogger"])
+async def test_old_profile_confirmation_is_preserved_until_a_new_choice(role):
+    database = create_async_engine("sqlite+aiosqlite://")
+    metadata = sa.MetaData()
+    profiles = {
+        name: sa.Table(
+            name + "_profiles",
+            metadata,
+            sa.Column("user_id", sa.Uuid(), primary_key=True),
+            sa.Column("agreement_confirmed_at", sa.DateTime(timezone=True)),
+        )
+        for name in ("advertiser", "blogger")
+    }
+    user = uuid4()
+    try:
+        async with database.begin() as connection:
+            await connection.run_sync(LEGAL_EVIDENCE.create)
+            await connection.run_sync(metadata.create_all)
+            await connection.execute(
+                profiles[role]
+                .insert()
+                .values(
+                    user_id=user,
+                    agreement_confirmed_at=datetime.now(timezone.utc),
+                )
+            )
+        store = LegalEvidence(
+            SessionTransactionManager(async_sessionmaker(database))
+        )
+        assert await registration_allowed(store, user)
+        assert not await store.history(user)
+        await store.record(
+            user, "registration", REGISTRATION_VERSION, "telegram"
+        )
+        await store.withdraw_registration(user)
+        assert not await registration_allowed(store, user)
+    finally:
+        await database.dispose()
+
+
+def _private_callback(data, *, chat_id=42):
+    return CallbackQuery.model_validate(
+        {
+            "id": "test-callback",
+            "chat_instance": "test-chat",
+            "from": {"id": 42, "is_bot": False, "first_name": "Test"},
+            "message": {
+                "message_id": 7,
+                "date": 1796389200,
+                "chat": {"id": chat_id, "type": "private"},
+            },
+            "data": data,
+        }
+    )
+
+
+def _private_message(text, *, chat_id=42):
+    return Message.model_validate(
+        {
+            "message_id": 7,
+            "date": 1796389200,
+            "chat": {"id": chat_id, "type": "private"},
+            "from": {"id": 42, "is_bot": False, "first_name": "Test"},
+            "text": text,
+        }
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "event_type",
+    [
+        "other_update",
+        "outside_form",
+        "command",
+        "consent_button",
+        "group",
+        "no_user",
+        "no_id",
+        "returning",
+    ],
+)
+async def test_chat_gate_passes_through_updates_outside_new_registration(
+    event_type,
+):
+    state = FakeFSMContext()
+    user = SimpleNamespace(user_id=uuid4(), country="ru")
+    if event_type == "no_id":
+        user.user_id = None
+    elif event_type == "no_user":
+        user = None
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    messenger = FakeMessengerClient()
+    data = {
+        "state": state,
+        "raw_state": None
+        if event_type == "outside_form"
+        else AdvertiserRegistrationStates.name.state,
+        "config": SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True)),
+        "user_role_service": roles,
+        "messenger_client": messenger,
+        "event_adapter": TelegramEventAdapter(),
+        "legal_evidence": SimpleNamespace(
+            has=AsyncMock(return_value=event_type == "returning")
+        ),
+    }
+    if event_type == "other_update":
+        event = _private_message("direct dispatcher event")
+    elif event_type == "consent_button":
+        event = Update(
+            update_id=1, callback_query=_private_callback(PREFIX + "choice")
+        )
+    else:
+        message = _private_message(
+            "/start" if event_type == "command" else "Ответ",
+            chat_id=43 if event_type == "group" else 42,
+        )
+        event = Update(update_id=1, message=message)
+    original = AsyncMock(return_value=object())
+    assert (
+        await RegistrationConsentMiddleware()(original, event, data)
+        is original.return_value
+    )
+    original.assert_awaited_once_with(event, data)
+    assert not messenger.sent_text
+    assert not await state.get_data()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_state", "existing", "next_action"),
+    [
+        ("AdvertiserRegistrationStates:name", {}, "resume"),
+        ("AdvertiserRegistrationStates:agreements", {}, "finish_advertiser"),
+        ("BloggerRegistrationStates:agreements", {}, "finish_blogger"),
+        (
+            "AdvertiserRegistrationStates:agreements",
+            {"flow_type": "order_creation"},
+            "finish_order",
+        ),
+        (
+            "BloggerRegistrationStates:agreements",
+            {"profile_view_role": "blogger"},
+            "finish_profile",
+        ),
+    ],
+)
+async def test_old_telegram_draft_answers_are_retained_before_confirming(
+    raw_state, existing, next_action
+):
+    state = FakeFSMContext()
+    await state.set_state(raw_state)
+    await state.update_data(name="Анна", **existing)
+    user = SimpleNamespace(user_id=uuid4(), country="ru")
+    evidence = SimpleNamespace(
+        has=AsyncMock(return_value=False),
+        legacy_confirmed=AsyncMock(return_value=False),
+        has_registration_record=AsyncMock(return_value=False),
+    )
+    messenger = FakeMessengerClient()
+    original = AsyncMock()
+    await RegistrationConsentMiddleware()(
+        original,
+        Update(update_id=1, message=_private_message("Ответ")),
+        {
+            "raw_state": raw_state,
+            "state": state,
+            "config": SimpleNamespace(
+                docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True)
+            ),
+            "user_role_service": SimpleNamespace(
+                get_user=AsyncMock(return_value=user)
+            ),
+            "messenger_client": messenger,
+            "event_adapter": TelegramEventAdapter(),
+            "legal_evidence": evidence,
+        },
+    )
+    original.assert_not_awaited()
+    pending = await state.get_data()
+    assert pending[PENDING]["action"] == next_action
+    assert pending["name"] == "Анна"
+    assert (await state.get_state()) == raw_state
+    assert "/consent" in messenger.sent_text[-1]["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("action", "route"),
+    [
+        ("blogger", "blogger_registration.start_registration_inline"),
+        (
+            "finish_advertiser",
+            "advertiser_registration.handle_advertiser_agreements_callback",
+        ),
+        ("finish_blogger", "blogger_registration.handle_agreements_callback"),
+        ("manager", "manager_application.show_manager_entry"),
+        ("resume", None),
+    ],
+)
+async def test_telegram_consent_restores_the_original_form(
+    monkeypatch, action, route
+):
+    answer = AsyncMock()
+    edit = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    monkeypatch.setattr(Message, "answer", answer)
+    monkeypatch.setattr(Message, "edit_reply_markup", edit)
+    finish = AsyncMock()
+    if route:
+        monkeypatch.setattr(f"ugc_bot.bot.telegram.handlers.{route}", finish)
+    user = SimpleNamespace(
+        user_id=uuid4(), country="ru", status=UserStatus.ACTIVE
+    )
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    evidence = SimpleNamespace(record=AsyncMock())
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    state = FakeFSMContext()
+    await state.update_data(**{PENDING: {"nonce": "choice", "action": action}})
+
+    await grant_registration_consent(
+        _private_callback(PREFIX + "choice"),
+        state,
+        config,
+        roles,
+        None,
+        None,
+        None,
+        None,
+        FakeMessengerClient(),
+        TelegramEventAdapter(),
+        evidence,
+    )
+    evidence.record.assert_awaited_once_with(
+        user.user_id, "registration", REGISTRATION_VERSION, "telegram"
+    )
+    assert (await state.get_data()).get(PENDING) is None
+    if route:
+        finish.assert_awaited_once()
+    else:
+        answer.assert_awaited_once()
+        edit.assert_awaited_once_with(reply_markup=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unavailable", ["group", "blocked", "service"])
+async def test_telegram_consent_cannot_advance_without_a_valid_subject(
+    monkeypatch, unavailable
+):
+    response = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", response)
+    user = SimpleNamespace(
+        user_id=uuid4(), country="ru", status=UserStatus.ACTIVE
+    )
+    if unavailable == "blocked":
+        user.status = UserStatus.BLOCKED
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    state = FakeFSMContext()
+    await state.update_data(
+        **{PENDING: {"nonce": "choice", "action": "manager"}}
+    )
+    evidence = SimpleNamespace(record=AsyncMock())
+    callback = _private_callback(
+        PREFIX + "choice", chat_id=43 if unavailable == "group" else 42
+    )
+    await grant_registration_consent(
+        callback,
+        state,
+        config,
+        roles,
+        None,
+        None,
+        None,
+        None,
+        legal_evidence=None if unavailable == "service" else evidence,
+    )
+    evidence.record.assert_not_awaited()
+    response.assert_awaited_once()
+    assert (await state.get_data())[PENDING]["action"] == "manager"
+
+
+@pytest.mark.asyncio
+async def test_new_chat_form_waits_if_evidence_store_is_unavailable():
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    state = FakeFSMContext()
+    messenger = FakeMessengerClient()
+    user = SimpleNamespace(user_id=uuid4(), country="ru")
+    assert await prompt_for_consent(
+        "42", state, user, config, None, messenger, "blogger"
+    )
+    assert "Попробуйте позже" in messenger.sent_text[-1]["text"]
+    assert PENDING not in await state.get_data()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["menu", "start", "command"])
+async def test_telegram_offer_is_saved_before_checkout(monkeypatch, entry):
+    user = SimpleNamespace(
+        user_id=uuid4(), country="ru", status=UserStatus.ACTIVE
+    )
+    order_id = uuid4()
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    profiles = SimpleNamespace(
+        get_advertiser_profile=AsyncMock(return_value=True)
+    )
+    payments = SimpleNamespace(
+        get_order=AsyncMock(
+            return_value=SimpleNamespace(
+                advertiser_id=user.user_id, status=OrderStatus.NEW
+            )
+        )
+    )
+    evidence = SimpleNamespace(
+        has_registration_record=AsyncMock(return_value=True),
+        has=AsyncMock(return_value=False),
+        record=AsyncMock(),
+    )
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    messenger = FakeMessengerClient()
+    texts = SimpleNamespace(get_many=AsyncMock(return_value={}))
+
+    async def open_checkout(*_, **__):
+        evidence.record.assert_awaited_once_with(
+            user.user_id, "offer", OFFER_VERSION, "telegram"
+        )
+        return True
+
+    checkout = AsyncMock(side_effect=open_checkout)
+    monkeypatch.setattr(
+        "ugc_bot.bot.telegram.handlers.payments.send_checkout_if_v1", checkout
+    )
+    handlers = {
+        "menu": (
+            pay_order_callback,
+            _private_callback(f"pay_order:{order_id}"),
+        ),
+        "start": (
+            start_pay_order_link,
+            _private_message(f"/start pay_{order_id}"),
+        ),
+        "command": (
+            pay_order,
+            _private_message(f"/pay_order {order_id}"),
+        ),
+    }
+
+    async def invoke(handler, event):
+        await handler(
+            event,
+            roles,
+            profiles,
+            payments,
+            config,
+            texts,
+            messenger_client=messenger,
+            event_adapter=TelegramEventAdapter(),
+            legal_evidence=evidence,
+        )
+
+    await invoke(*handlers[entry])
+    checkout.assert_not_awaited()
+    evidence.record.assert_not_awaited()
+    keyboard = messenger.sent_text[-1]["keyboard"]
+    assert keyboard.rows[0][0].url.endswith("/offer")
+    accept = keyboard.rows[1][0].callback_data
+    await invoke(pay_order_callback, _private_callback(accept, chat_id=43))
+    evidence.record.assert_not_awaited()
+    await invoke(pay_order_callback, _private_callback(accept))
+    checkout.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_offer_callback_does_not_record_acceptance_for_another_buyer():
+    buyer = SimpleNamespace(user_id=uuid4(), country="ru")
+    order_id = uuid4()
+    evidence = SimpleNamespace(
+        has_registration_record=AsyncMock(return_value=True),
+        has=AsyncMock(return_value=False),
+        record=AsyncMock(),
+    )
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    messenger = FakeMessengerClient()
+    payment = SimpleNamespace(
+        get_order=AsyncMock(
+            return_value=SimpleNamespace(
+                advertiser_id=uuid4(), status=OrderStatus.NEW
+            )
+        )
+    )
+    assert not await _prompt_for_offer(
+        order_id,
+        buyer,
+        SimpleNamespace(chat_id="42"),
+        messenger,
+        payment,
+        config,
+        evidence,
+        accepted=True,
+    )
+    evidence.record.assert_not_awaited()
+    assert not messenger.sent_text
 
 
 @pytest.mark.asyncio
@@ -373,6 +801,24 @@ async def test_checkout_keeps_old_clients_and_requires_explicit_offer_for_new():
     evidence.record.assert_awaited_once_with(
         buyer.user_id, "offer", OFFER_VERSION, "miniapp"
     )
+    assert (
+        await _offer_view(
+            request, checkout, order_id, buyer, {"capture_state": "confirmed"}
+        )
+        is None
+    )
+    assert (
+        await _offer_view(
+            request,
+            checkout,
+            order_id,
+            buyer,
+            {"order_open_for_payment": False},
+        )
+        is None
+    )
+    evidence.has.return_value = True
+    assert await _offer_view(request, checkout, order_id, buyer) is None
 
 
 @pytest.mark.asyncio

@@ -1062,8 +1062,13 @@ async def test_handle_site_link_no_docs_shows_fallback(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consent_recorded_at_entry", [False, True])
 async def test_handle_site_link_shows_agreements(
-    user_repo, advertiser_repo, config, bot_texts_service
+    user_repo,
+    advertiser_repo,
+    config,
+    bot_texts_service,
+    consent_recorded_at_entry,
 ) -> None:
     """handle_site_link shows agreements message with doc links."""
     user_service = UserRoleService(user_repo=user_repo)
@@ -1086,6 +1091,7 @@ async def test_handle_site_link_shows_agreements(
         company_activity="Activity",
     )
     config = _test_config()
+    config.docs.explicit_consent = consent_recorded_at_entry
     adv_service = AdvertiserRegistrationService(
         user_repo=user_repo, advertiser_repo=advertiser_repo
     )
@@ -1098,6 +1104,13 @@ async def test_handle_site_link_shows_agreements(
         advertiser_registration_service=adv_service,
     )
 
+    if consent_recorded_at_entry:
+        assert state.cleared
+        profile = await advertiser_repo.get_by_user_id(user.user_id)
+        assert (
+            profile is not None and profile.agreement_confirmed_at is not None
+        )
+        return
     assert "Оферта" in (
         message.answers[0]
         if isinstance(message.answers[0], str)

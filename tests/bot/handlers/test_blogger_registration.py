@@ -1738,11 +1738,16 @@ def _blogger_test_config() -> AppConfig:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consent_recorded_at_entry", [False, True])
 async def test_handle_work_format_valid_ads(
-    user_repo, blogger_repo, config, bot_texts_service
+    user_repo,
+    blogger_repo,
+    config,
+    bot_texts_service,
+    consent_recorded_at_entry,
 ) -> None:
     """handle_work_format accepts ADS_IN_ACCOUNT and saves profile."""
-    await create_test_user(
+    user = await create_test_user(
         user_repo,
         user_id=UUID("00000000-0000-0000-0000-000000000099"),
         external_id="1",
@@ -1772,6 +1777,7 @@ async def test_handle_work_format_valid_ads(
         blogger_gender=BloggerGender.MALE,
     )
     config = _blogger_test_config()
+    config.docs.explicit_consent = consent_recorded_at_entry
 
     await handle_work_format(
         message,
@@ -1781,6 +1787,13 @@ async def test_handle_work_format_valid_ads(
         blogger_registration_service=registration_service,
     )
 
+    if consent_recorded_at_entry:
+        assert state.cleared
+        profile = await blogger_repo.get_by_user_id(user.user_id)
+        assert (
+            profile is not None and profile.agreement_confirmed_at is not None
+        )
+        return
     assert state._data["work_format"] == WorkFormat.ADS_IN_ACCOUNT
     assert state.state == BloggerRegistrationStates.agreements
     assert "Оферта" in (
@@ -2186,8 +2199,13 @@ async def test_start_registration_inline_blocked_user(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("consent_recorded_at_entry", [False, True])
 async def test_work_format_callback_saves_and_shows_agreements(
-    user_repo, blogger_repo, config, bot_texts_service
+    user_repo,
+    blogger_repo,
+    config,
+    bot_texts_service,
+    consent_recorded_at_entry,
 ) -> None:
     """work_format_callback saves profile and shows agreements (full state)."""
     from ugc_bot.infrastructure.messenger.telegram.adapter import (
@@ -2217,6 +2235,7 @@ async def test_work_format_callback_saves_and_shows_agreements(
     reg_service = BloggerRegistrationService(
         user_repo=user_repo, blogger_repo=blogger_repo
     )
+    config.docs.explicit_consent = consent_recorded_at_entry
     client = FakeMessengerClient()
     adapter = TelegramEventAdapter()
     state = FakeFSMContext()
@@ -2252,6 +2271,13 @@ async def test_work_format_callback_saves_and_shows_agreements(
         event_adapter=adapter,
     )
 
+    if consent_recorded_at_entry:
+        assert state.cleared
+        profile = await blogger_repo.get_by_user_id(user.user_id)
+        assert (
+            profile is not None and profile.agreement_confirmed_at is not None
+        )
+        return
     assert state.state == BloggerRegistrationStates.agreements.state
     assert any(
         "согласи" in s["text"].lower() or "документ" in s["text"].lower()
