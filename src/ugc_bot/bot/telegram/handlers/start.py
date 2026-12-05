@@ -385,7 +385,7 @@ async def _open_start_destination(
         if message is None or isinstance(message, InaccessibleMessage):
             return False
         return await show_manager_entry(
-            message, state, user, config, manager_applications
+            message, state, user, config, manager_applications, messenger_client
         )
     if destination == "partner":
         await send_telegram_partner_entry(

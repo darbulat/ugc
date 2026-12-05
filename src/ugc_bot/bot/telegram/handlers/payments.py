@@ -13,7 +13,13 @@ from ugc_bot.application.errors import (  # noqa: F401 - used in except
     OrderCreationError,
     UserNotFoundError,
 )
-from ugc_bot.application.messenger.dto import Invoice, InvoiceItem
+from ugc_bot.application.messenger.dto import (
+    Button,
+    Invoice,
+    InvoiceItem,
+    Keyboard,
+    KeyboardKind,
+)
 from ugc_bot.application.messenger.ports import (
     MessengerClient,
     MessengerEventAdapter,
@@ -52,12 +58,64 @@ from ugc_bot.bot.telegram.handlers.utils import (
 )
 from ugc_bot.bot.texts.defaults.customer import customer_text
 from ugc_bot.config import AppConfig
+from ugc_bot.domain.enums import OrderStatus
+from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
 from ugc_bot.infrastructure.messenger.telegram.adapter import (
     TelegramEventAdapter,
 )
+from ugc_bot.legal import ACCEPT_OFFER_LABEL, offer_link, offer_required
 
 router = Router()
 logger = logging.getLogger(__name__)
+
+
+OFFER_PAYMENT_PREFIX = f"offer:{OFFER_VERSION}:"
+
+
+async def _prompt_for_offer(
+    order_id,
+    user,
+    incoming,
+    messenger,
+    payment_service,
+    config,
+    evidence,
+    *,
+    accepted=False,
+):
+    if not await offer_required(config, evidence, user.user_id, user.country):
+        return False
+    order = await payment_service.get_order(order_id)
+    if (
+        order is None
+        or order.advertiser_id != user.user_id
+        or order.status != OrderStatus.NEW
+    ):
+        return False
+    if accepted:
+        await evidence.record(user.user_id, "offer", OFFER_VERSION, "telegram")
+        return False
+    await messenger.send_text(
+        chat_id=incoming.chat_id,
+        text="Перед оплатой ознакомьтесь с условиями оферты.",
+        keyboard=Keyboard(
+            KeyboardKind.INLINE,
+            [
+                [
+                    Button(
+                        text="Договор публичной оферты", url=offer_link(config)
+                    )
+                ],
+                [
+                    Button(
+                        text=ACCEPT_OFFER_LABEL,
+                        callback_data=OFFER_PAYMENT_PREFIX + str(order_id),
+                    )
+                ],
+            ],
+        ),
+    )
+    return True
 
 
 async def send_order_invoice(
@@ -175,6 +233,7 @@ async def start_pay_order_link(
     event_adapter: MessengerEventAdapter | None = None,
     checkout_service=None,
     browser_checkout_service=None,
+    legal_evidence=None,
 ) -> None:
     """Handle t.me/bot?start=pay_ORDER_ID — send invoice for that order."""
     order_id = _parse_pay_order_id_from_start(message.text or "")
@@ -212,6 +271,16 @@ async def start_pay_order_link(
             chat_id=incoming.chat_id,
             text=msg_fill,
         )
+        return
+    if await _prompt_for_offer(
+        order_id,
+        user,
+        incoming,
+        messenger_client,
+        payment_service,
+        config,
+        legal_evidence,
+    ):
         return
     if await send_checkout_if_v1(
         order_id,
@@ -264,6 +333,7 @@ async def pay_order(
     event_adapter: MessengerEventAdapter | None = None,
     checkout_service=None,
     browser_checkout_service=None,
+    legal_evidence=None,
 ) -> None:
     """Send Telegram invoice for an order (email via payment form)."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -322,6 +392,16 @@ async def pay_order(
         )
         return
 
+    if await _prompt_for_offer(
+        order_id,
+        user,
+        incoming,
+        messenger_client,
+        payment_service,
+        config,
+        legal_evidence,
+    ):
+        return
     if await send_checkout_if_v1(
         order_id,
         user,
@@ -362,7 +442,8 @@ async def pay_order(
 
 @router.callback_query(
     lambda c: (
-        c.data is not None and c.data.startswith(PAY_ORDER_CALLBACK_PREFIX)
+        c.data is not None
+        and c.data.startswith((PAY_ORDER_CALLBACK_PREFIX, OFFER_PAYMENT_PREFIX))
     )
 )
 async def pay_order_callback(
@@ -377,6 +458,7 @@ async def pay_order_callback(
     event_adapter: MessengerEventAdapter | None = None,
     checkout_service=None,
     browser_checkout_service=None,
+    legal_evidence=None,
 ) -> None:
     """Send Telegram invoice for an order from 'My orders' list button."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -416,7 +498,17 @@ async def pay_order_callback(
         )
         return
 
-    raw = (incoming.data or "").split(PAY_ORDER_CALLBACK_PREFIX, 1)[-1]
+    data = incoming.data or ""
+    accepted_offer = data.startswith(OFFER_PAYMENT_PREFIX)
+    if accepted_offer and (
+        not isinstance(callback.message, Message)
+        or callback.message.chat.id != callback.from_user.id
+    ):
+        return
+    prefix = (
+        OFFER_PAYMENT_PREFIX if accepted_offer else PAY_ORDER_CALLBACK_PREFIX
+    )
+    raw = data.removeprefix(prefix)
     try:
         order_id = UUID(raw)
     except ValueError:
@@ -429,6 +521,17 @@ async def pay_order_callback(
         )
         return
 
+    if await _prompt_for_offer(
+        order_id,
+        user,
+        incoming,
+        messenger_client,
+        payment_service,
+        config,
+        legal_evidence,
+        accepted=accepted_offer,
+    ):
+        return
     if await send_checkout_if_v1(
         order_id,
         user,

@@ -63,6 +63,7 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     flow_keyboard_phone_request,
     flow_keyboard_remove,
 )
+from ugc_bot.bot.telegram.handlers.legal_consent import prompt_for_consent
 from ugc_bot.bot.telegram.handlers.utils import (
     get_user_and_ensure_allowed,
     get_user_and_ensure_allowed_callback,
@@ -92,6 +93,7 @@ from ugc_bot.domain.enums import (
     WorkFormat,
 )
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
+from ugc_bot.legal import explicit_for
 
 router = Router()
 _navigation = NavigationMiddleware("blogger")
@@ -337,6 +339,8 @@ async def _start_registration_flow_impl(
     bot_texts_service: BotTextsService,
     config: AppConfig,
     user_locale: str = "ru",
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Start blogger registration: first step (phone)."""
     locale = user_locale
@@ -344,6 +348,17 @@ async def _start_registration_flow_impl(
     external_id = getattr(user, "telegram_id", None) or getattr(
         user, "max_id", None
     )
+    if await prompt_for_consent(
+        chat_id,
+        state_store,
+        user,
+        config,
+        legal_evidence,
+        messenger_client,
+        "blogger",
+        manager_applications,
+    ):
+        return
     await state_store.update_data(
         user_id=user_id,
         external_id=external_id,
@@ -370,6 +385,8 @@ async def _start_registration_flow(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Start blogger registration: first step (name)."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -404,6 +421,8 @@ async def _start_registration_flow(
         bot_texts_service,
         config,
         user_locale=locale,
+        legal_evidence=legal_evidence,
+        manager_applications=manager_applications,
     )
 
 
@@ -417,6 +436,8 @@ async def start_registration_button(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Start blogger registration via message (e.g. tests or legacy reply)."""
     await _start_registration_flow(
@@ -428,6 +449,8 @@ async def start_registration_button(
         user_locale=user_locale,
         messenger_client=messenger_client,
         event_adapter=event_adapter,
+        legal_evidence=legal_evidence,
+        manager_applications=manager_applications,
     )
 
 
@@ -441,6 +464,8 @@ async def start_registration_inline(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Start blogger registration flow via Inline Create profile button."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -477,6 +502,8 @@ async def start_registration_inline(
         bot_texts_service,
         config,
         user_locale=locale,
+        legal_evidence=legal_evidence,
+        manager_applications=manager_applications,
     )
 
 
@@ -1787,6 +1814,19 @@ async def handle_work_format_callback(
             return
         raise
 
+    if explicit_for(config, data.get("user_country")):
+        await _complete_registration(
+            user_id,
+            incoming.chat_id,
+            telegram_username,
+            state_store,
+            messenger_client,
+            blogger_registration_service,
+            bot_texts_service,
+            locale,
+        )
+        return
+
     await show_creator_agreements(
         chat_id=incoming.chat_id,
         messenger_client=messenger_client,
@@ -1896,6 +1936,19 @@ async def handle_work_format(
             )
             return
         raise
+    if explicit_for(config, data.get("user_country")):
+        await _complete_registration(
+            user_id,
+            incoming.chat_id,
+            telegram_username,
+            state_store,
+            messenger_client,
+            blogger_registration_service,
+            bot_texts_service,
+            locale,
+        )
+        return
+
     await show_creator_agreements(
         chat_id=incoming.chat_id,
         messenger_client=messenger_client,
@@ -1945,28 +1998,15 @@ async def handle_agreements_callback(
         return
     await messenger_client.answer_callback(callback_id=incoming.callback_id)
     await _remove_inline_keyboard_from_callback(incoming, messenger_client)
-    try:
-        telegram_username = getattr(incoming.user, "username", None)
-        await blogger_registration_service.confirm_blogger_agreement(
-            user_id=user_id,
-            telegram_username=telegram_username,
-        )
-    except Exception:
-        raise
-
-    await state_store.clear()
-    locale = user_locale
-    msg_profile_created = await bot_texts_service.get(
-        "msg_profile_created", locale
-    )
-    after_texts = await bot_texts_service.get_many(
-        ["btn_confirm_instagram", "btn_my_profile", "btn_partner_program"],
-        locale,
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=msg_profile_created,
-        keyboard=blogger_after_registration_inline_keyboard(after_texts),
+    await _complete_registration(
+        user_id,
+        incoming.chat_id,
+        getattr(incoming.user, "username", None),
+        state_store,
+        messenger_client,
+        blogger_registration_service,
+        bot_texts_service,
+        user_locale,
     )
 
 
@@ -2012,26 +2052,41 @@ async def handle_agreements(
         )
         await state_store.clear()
         return
-    try:
-        telegram_username = getattr(incoming.user, "username", None)
-        await blogger_registration_service.confirm_blogger_agreement(
-            user_id=user_id,
-            telegram_username=telegram_username,
-        )
-    except Exception:
-        raise
-    await state_store.clear()
-    msg_profile_created = await bot_texts_service.get(
-        "msg_profile_created", locale
+    await _complete_registration(
+        user_id,
+        incoming.chat_id,
+        getattr(incoming.user, "username", None),
+        state_store,
+        messenger_client,
+        blogger_registration_service,
+        bot_texts_service,
+        user_locale,
     )
-    after_texts = await bot_texts_service.get_many(
+
+
+async def _complete_registration(
+    user_id,
+    chat_id,
+    telegram_username,
+    state_store,
+    messenger_client,
+    blogger_registration_service,
+    bot_texts_service,
+    locale,
+):
+    await blogger_registration_service.confirm_blogger_agreement(
+        user_id=user_id, telegram_username=telegram_username
+    )
+    await state_store.clear()
+    text = await bot_texts_service.get("msg_profile_created", locale)
+    buttons = await bot_texts_service.get_many(
         ["btn_confirm_instagram", "btn_my_profile", "btn_partner_program"],
         locale,
     )
     await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=msg_profile_created,
-        keyboard=blogger_after_registration_inline_keyboard(after_texts),
+        chat_id=chat_id,
+        text=text,
+        keyboard=blogger_after_registration_inline_keyboard(buttons),
     )
 
 

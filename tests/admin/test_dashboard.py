@@ -1908,7 +1908,8 @@ def test_admin_order_detail_404_when_not_found(monkeypatch) -> None:
     assert response.status_code == 404
 
 
-def test_admin_user_card_html(monkeypatch) -> None:
+@pytest.mark.parametrize("with_history", [False, True])
+def test_admin_user_card_html(monkeypatch, with_history) -> None:
     """User card page renders with mocked user data."""
     from uuid import uuid4
 
@@ -1959,6 +1960,26 @@ def test_admin_user_card_html(monkeypatch) -> None:
         AsyncMock(return_value={}),
     )
 
+    if with_history:
+
+        async def consent_history(subject_id, *, website=False):
+            return [
+                {
+                    "kind": "website_lead" if website else "registration",
+                    "channel": "website" if website else "telegram",
+                    "form": "business_brief" if website else None,
+                    "version": "ru-consent-5",
+                    "recorded_at": datetime(2026, 12, 4, tzinfo=timezone.utc),
+                    "withdrawn_at": None,
+                }
+            ]
+
+        monkeypatch.setattr(
+            AdminDashboardService,
+            "legal_evidence",
+            lambda _: SimpleNamespace(history=consent_history),
+        )
+
     app = create_admin_app()
     client = TestClient(app)
 
@@ -1966,6 +1987,11 @@ def test_admin_user_card_html(monkeypatch) -> None:
     assert response.status_code == 200
     assert "Карточка пользователя" in response.text
     assert "@john" in response.text
+    assert "Согласия и документы" in response.text
+    if with_history:
+        assert "ru-consent-5" in response.text
+        lead = client.get("/admin/consents", params={"lead": str(uuid4())})
+        assert lead.status_code == 200 and "business_brief" in lead.text
 
 
 def test_admin_user_card_redirect_when_not_authenticated(

@@ -20,7 +20,8 @@
   var linkAccount=node('button','umc-checkout-link-account');linkAccount.type='button';linkAccount.className='btn btn-secondary';linkAccount.hidden=true;
   var title=node('h2'),amount=node('p'),status=node('p','umc-checkout-status'),error=node('p','umc-checkout-error'),action=node('button','umc-checkout-action'),refresh=node('button','umc-checkout-refresh');
   var help=node('a','umc-checkout-help');help.href='https://t.me/usemycontent';help.target='_blank';help.rel='noopener noreferrer';help.className='btn btn-secondary';
-  status.setAttribute('role','status');status.setAttribute('aria-live','polite');error.className='error';action.className='btn';refresh.className='btn btn-secondary';action.type=refresh.type='button';panel.append(title,amount,status,error,action,linkAccount,refresh,help);
+  var offer=node('a','umc-checkout-offer');offer.target='_blank';offer.rel='noopener noreferrer';offer.textContent='Договор публичной оферты';offer.hidden=true;
+  status.setAttribute('role','status');status.setAttribute('aria-live','polite');error.className='error';action.className='btn';refresh.className='btn btn-secondary';action.type=refresh.type='button';panel.append(title,amount,status,error,offer,action,linkAccount,refresh,help);
   function platform(){return window.__miniapp_platform||'telegram';}
   function host(){return platform()==='max'?window.WebApp:(window.Telegram||{}).WebApp;}
   function visible(){return panel.isConnected&&!document.hidden&&!!panel.closest('.screen.active')&&!panel.parentElement.hidden;}
@@ -40,6 +41,7 @@
     var locale=(window._me||{}).locale;
     help.textContent=paymentHelp[locale]||paymentHelp.ru;
     help.hidden=state.data?.capture_state==='confirmed';
+    offer.hidden=true;
     var c=words(),d=state.data||{};linkAccount.textContent=({ru:'Связать Telegram',en:'Link Telegram',kk:'Telegram байланыстыру',be:'Звязаць Telegram',uz:'Telegram hisobini bog‘lash'})[(window._me||{}).locale]||'Link Telegram';linkAccount.hidden=platform()!=='max'||!state.data||safeHandoff(d.telegram_handoff);linkAccount.disabled=state.busy;title.textContent=c.title;refresh.textContent=c.refresh;action.hidden=true;action.disabled=state.busy||state.nativeOpen;refresh.disabled=state.busy;
     amount.textContent=Number.isSafeInteger(d.amount_minor)&&d.amount_minor>0?c.source+': '+(d.amount_minor/100).toLocaleString((window._me||{}).locale||'ru',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+d.currency:'';
     status.dataset.state=d.capture_state==='confirmed'?'confirmed':d.invoice_state||'unknown';
@@ -51,6 +53,10 @@
       sync();return;
     }
     if(d.capture_state==='confirmed'||d.capture_state==='unavailable'||d.writes_paused||d.authorization_id){sync();return;}
+    if(platform()==='telegram'&&d.offer_version_required&&d.offer_url){
+      offer.href=d.offer_url;offer.hidden=false;
+      action.textContent='Принять оферту и перейти к оплате';action.hidden=false;sync();return;
+    }
     if(platform()==='max'){
       status.textContent=safeHandoff(d.telegram_handoff)?c.max:c.unlinked;
       if(safeHandoff(d.telegram_handoff)){action.textContent=c.link;action.hidden=false;}
@@ -69,11 +75,14 @@
   function create(){
     var payload;try{payload=pending(state.data&&['unknown','failed'].includes(state.data.invoice_state));}catch(_){error.textContent=words().storage;return;}
     var generation=state.generation;state.busy=true;error.textContent='';render();
-    bridge.request('/financial/orders/'+state.order+(payload.previous_attempt_id?'/invoice/retry':'/invoice'),payload).then(function(data){apply(data,generation,true);}).catch(function(){if(generation===state.generation)error.textContent=words().unknown;}).finally(function(){if(generation===state.generation){state.busy=false;render();}});
+    var offerVersion=state.data?.offer_version_required;
+    var requestBody=offerVersion?Object.assign({},payload,{offer_version:offerVersion}):payload;
+    bridge.request('/financial/orders/'+state.order+(payload.previous_attempt_id?'/invoice/retry':'/invoice'),requestBody).then(function(data){apply(data,generation,true);}).catch(function(){if(generation===state.generation)error.textContent=words().unknown;}).finally(function(){if(generation===state.generation){state.busy=false;render();}});
   }
   action.addEventListener('click',function(){
     if(state.busy||state.nativeOpen||!state.data)return;var d=state.data,wa=host();
     if(platform()==='max'){if(safeHandoff(d.telegram_handoff)&&wa&&typeof wa.openLink==='function')wa.openLink(d.telegram_handoff);return;}
+    if(d.offer_version_required){create();return;}
     if(d.can_open&&safeInvoice(d.invoice_url)){
       try{if(wa&&typeof wa.openInvoice==='function'){state.nativeOpen=true;render();wa.openInvoice(d.invoice_url,function(){state.nativeOpen=false;load();});}else if(wa&&typeof wa.openTelegramLink==='function')wa.openTelegramLink(d.invoice_url);else window.open(d.invoice_url,'_blank','noopener,noreferrer');stop();poll();}catch(_){state.nativeOpen=false;render();error.textContent=words().error;}
     }else create();

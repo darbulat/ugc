@@ -4,10 +4,12 @@
   const form = document.getElementById("payment-form");
   const email = document.getElementById("email");
   const button = form.querySelector("button");
+  const offer = document.getElementById("payment-offer");
   const payment = document.getElementById("payment-link");
   const status = document.getElementById("status");
   const error = document.getElementById("error");
   let poll;
+  let offerVersion;
   if (consultation) document.querySelector("h1").textContent = "Консультация по запуску UGC · 5 000 ₽";
 
   const text = {
@@ -28,6 +30,10 @@
       : (text[data.state] ?? text.unavailable);
     status.hidden = !status.textContent;
     form.hidden = !["available", "failed", "canceled"].includes(data.state);
+    offerVersion = data.offer_version_required;
+    offer.hidden = !offerVersion;
+    if (offerVersion) offer.href = data.offer_url;
+    button.textContent = offerVersion ? "Принять оферту и перейти к оплате" : "Перейти к оплате";
     payment.hidden = !data.url;
     if (data.url) payment.href = data.url;
     if (["creating", "pending", "review", "telegram_pending"].includes(data.state)) {
@@ -64,7 +70,10 @@
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!button.disabled) load("start", { email: email.value });
+    if (!button.disabled) load("start", {
+      email: email.value,
+      ...(offerVersion ? { offer_version: offerVersion } : {}),
+    });
   });
   if (/^[a-f0-9-]{36}$/i.test(token)) load("status");
   else render({ state: "unavailable" });

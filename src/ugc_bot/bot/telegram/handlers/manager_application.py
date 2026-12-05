@@ -158,7 +158,12 @@ async def show(message, row, config):
 
 @router.message(Command("manager"))
 async def open_manager_application(
-    message, state, user_role_service, config, manager_applications=None
+    message,
+    state,
+    user_role_service,
+    config,
+    manager_applications=None,
+    messenger_client=None,
 ):
     if message.chat.type != "private":
         return
@@ -182,7 +187,7 @@ async def open_manager_application(
         )
     if user is not None:
         await show_manager_entry(
-            message, state, user, config, manager_applications
+            message, state, user, config, manager_applications, messenger_client
         )
 
 
@@ -195,7 +200,7 @@ def _active_admin(user):
 
 
 async def show_manager_entry(
-    message, state, user, config, manager_applications
+    message, state, user, config, manager_applications, messenger_client=None
 ):
     if _active_admin(user):
         await state.clear()
@@ -206,6 +211,25 @@ async def show_manager_entry(
             can_review=manager_applications is not None,
         )
     elif manager_applications is not None:
+        from ugc_bot.bot.telegram.handlers.legal_consent import (
+            prompt_for_consent,
+        )
+        from ugc_bot.infrastructure.db.legal_evidence import LegalEvidence
+        from ugc_bot.legal import explicit_for
+
+        if explicit_for(
+            config, getattr(user, "country", None)
+        ) and await prompt_for_consent(
+            str(message.chat.id),
+            state,
+            user,
+            config,
+            LegalEvidence(manager_applications.transactions),
+            messenger_client,
+            "manager",
+            manager_applications,
+        ):
+            return True
         await show_application(
             message,
             state,

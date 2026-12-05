@@ -1314,6 +1314,12 @@ class AdminDashboardService:
         async with self._session_factory() as session:
             return await self._get_user_card(session, user_id, pages or {})
 
+    def legal_evidence(self):
+        from ugc_bot.infrastructure.db.legal_evidence import LegalEvidence
+        from ugc_bot.infrastructure.db.session import SessionTransactionManager
+
+        return LegalEvidence(SessionTransactionManager(self._session_factory))
+
     async def search_users(self, query: str, limit: int = 20) -> list[dict]:
         """Search users by username, telegram or external_id (exact)."""
         if not query or not query.strip():
@@ -1483,6 +1489,15 @@ class AdminDashboardService:
             }
         else:
             card["advertiser_profile"] = None
+        card["legacy_agreements"] = [
+            {"role": role, "confirmed_at": profile.agreement_confirmed_at}
+            for role, profile in (
+                ("Заказчик", advertiser),
+                ("Креатор", blogger),
+            )
+            if profile is not None
+            and profile.agreement_confirmed_at is not None
+        ]
         card.update(
             await user_card_history(
                 session,

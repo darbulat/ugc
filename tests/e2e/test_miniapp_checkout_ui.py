@@ -46,6 +46,14 @@ class CheckoutNetwork(SelectionNetwork):
                 if self.invoice_abort:
                     route.abort("failed")
                     return
+                offer_version = self.value.get("offer_version_required")
+                if offer_version:
+                    assert (
+                        route.request.post_data_json["offer_version"]
+                        == offer_version
+                    )
+                    self.value.pop("offer_version_required")
+                    self.value.pop("offer_url")
                 self.value.update(
                     invoice_state="ready",
                     attempt_id="22000000-0000-4000-8000-000000000003",
@@ -69,6 +77,30 @@ def open_selection(page, network, platform="telegram"):
     expect(page.locator("#screen-selection")).to_be_visible()
     expect(page.locator("#selection-positions article")).to_have_count(1)
     return errors
+
+
+def test_new_buyer_accepts_offer_before_native_checkout(page):
+    network = CheckoutNetwork("ru")
+    offer_url = "https://usemycontent.ru/offer"
+    network.value.update(
+        offer_version_required="ru-offer-6", offer_url=offer_url
+    )
+    open_selection(page, network)
+    expect(
+        page.get_by_role("link", name="Договор публичной оферты")
+    ).to_have_attribute("href", offer_url)
+    assert all(
+        path.endswith("checkout-status")
+        for path, _ in network.checkout_requests
+    )
+    payment = page.locator("#umc-checkout-action")
+    expect(payment).to_have_text("Принять оферту и перейти к оплате")
+    payment.click()
+    expect(payment).to_have_text("Оплатить в Telegram")
+    assert network.checkout_requests[-1][1]["offer_version"] == "ru-offer-6"
+    expect(
+        page.get_by_role("link", name="Договор публичной оферты")
+    ).to_be_hidden()
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])

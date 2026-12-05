@@ -239,6 +239,12 @@ class SqlBrowserCheckout(BrowserAttemptClaims):
             raise LookupError("browser_link_not_found")
         return await self._view(link.order_id, session=session)
 
+    async def legal_subject(self, token: UUID, *, session):
+        link = await self._link_for_token(_session(session), token)
+        if link is None:
+            raise LookupError("browser_link_not_found")
+        return link.client_id, link.order_id
+
     async def view(self, order_id, *, client_id=None, session):
         db = _session(session)
         view = await self._view(order_id, session=session)
