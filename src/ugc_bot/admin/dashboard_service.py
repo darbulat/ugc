@@ -1490,13 +1490,15 @@ class AdminDashboardService:
         else:
             card["advertiser_profile"] = None
         card["legacy_agreements"] = [
-            {"role": role, "confirmed_at": profile.agreement_confirmed_at}
-            for role, profile in (
-                ("Заказчик", advertiser),
-                ("Креатор", blogger),
+            {"role": role, "confirmed_at": confirmed_at}
+            for role, confirmed_at in (
+                (
+                    "Заказчик",
+                    getattr(advertiser, "agreement_confirmed_at", None),
+                ),
+                ("Креатор", getattr(blogger, "agreement_confirmed_at", None)),
             )
-            if profile is not None
-            and profile.agreement_confirmed_at is not None
+            if confirmed_at is not None
         ]
         card.update(
             await user_card_history(

@@ -83,7 +83,8 @@ async def _prompt_for_offer(
     *,
     accepted=False,
 ):
-    if not await offer_required(config, evidence, user.user_id, user.country):
+    country = getattr(user, "country", None)
+    if not await offer_required(config, evidence, user.user_id, country):
         return False
     order = await payment_service.get_order(order_id)
     if (
