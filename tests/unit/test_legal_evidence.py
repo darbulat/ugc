@@ -31,9 +31,9 @@ from ugc_bot.bot.telegram.handlers.legal_consent import (
     prompt_for_consent,
 )
 from ugc_bot.bot.telegram.handlers.payments import (
-    _prompt_for_offer,
     pay_order,
     pay_order_callback,
+    prompt_for_offer,
     start_pay_order_link,
 )
 from ugc_bot.config import DocsConfig
@@ -472,9 +472,10 @@ async def test_offer_callback_does_not_record_acceptance_for_another_buyer():
             )
         )
     )
-    assert not await _prompt_for_offer(
+    assert not await prompt_for_offer(
         order_id,
-        buyer,
+        buyer.user_id,
+        buyer.country,
         SimpleNamespace(chat_id="42"),
         messenger,
         payment,

@@ -72,9 +72,10 @@ logger = logging.getLogger(__name__)
 OFFER_PAYMENT_PREFIX = f"offer:{OFFER_VERSION}:"
 
 
-async def _prompt_for_offer(
+async def prompt_for_offer(
     order_id,
-    user,
+    buyer_id,
+    country,
     incoming,
     messenger,
     payment_service,
@@ -83,18 +84,17 @@ async def _prompt_for_offer(
     *,
     accepted=False,
 ):
-    country = getattr(user, "country", None)
-    if not await offer_required(config, evidence, user.user_id, country):
+    if not await offer_required(config, evidence, buyer_id, country):
         return False
     order = await payment_service.get_order(order_id)
     if (
         order is None
-        or order.advertiser_id != user.user_id
+        or order.advertiser_id != buyer_id
         or order.status != OrderStatus.NEW
     ):
         return False
     if accepted:
-        await evidence.record(user.user_id, "offer", OFFER_VERSION, "telegram")
+        await evidence.record(buyer_id, "offer", OFFER_VERSION, "telegram")
         return False
     await messenger.send_text(
         chat_id=incoming.chat_id,
@@ -273,9 +273,10 @@ async def start_pay_order_link(
             text=msg_fill,
         )
         return
-    if await _prompt_for_offer(
+    if await prompt_for_offer(
         order_id,
-        user,
+        user.user_id,
+        getattr(user, "country", None),
         incoming,
         messenger_client,
         payment_service,
@@ -393,9 +394,10 @@ async def pay_order(
         )
         return
 
-    if await _prompt_for_offer(
+    if await prompt_for_offer(
         order_id,
-        user,
+        user.user_id,
+        getattr(user, "country", None),
         incoming,
         messenger_client,
         payment_service,
@@ -522,9 +524,10 @@ async def pay_order_callback(
         )
         return
 
-    if await _prompt_for_offer(
+    if await prompt_for_offer(
         order_id,
-        user,
+        user.user_id,
+        getattr(user, "country", None),
         incoming,
         messenger_client,
         payment_service,
