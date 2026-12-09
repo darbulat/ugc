@@ -8,7 +8,9 @@ from uuid import UUID
 from aiogram import Router
 from aiogram.types import CallbackQuery
 
-from ugc_bot.application.creator_offer_cards import render_public_offer
+from ugc_bot.application.creator_offer_cards import (
+    validate_creator_card_activation,
+)
 from ugc_bot.application.messenger.dto import IncomingCallback
 from ugc_bot.application.messenger.ports import (
     MessengerClient,
@@ -128,7 +130,7 @@ async def handle_moderate_activate(
 
         if order.creator_offer_card is not None:
             try:
-                render_public_offer(order, "ru")
+                validate_creator_card_activation(order)
             except ValueError:
                 await messenger_client.answer_callback(
                     callback_id=incoming.callback_id,

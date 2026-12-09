@@ -614,3 +614,53 @@ def test_native_payment_mirrors_existing_link_without_simulating_success(
         "window.__host.calls.filter(x => x[0] === 'close')"
     ) == [["close"]]
     assert not errors
+
+
+def test_creator_opens_work_card_and_brief(page: Page) -> None:
+    network = MiniAppNetwork()
+    network.blogger_registered = True
+    network.blogger_agreement_confirmed = True
+    title = "Восстанавливающий шампунь, 1 л"
+    network.creator_orders = [
+        {
+            "order_id": "saved-order",
+            "public_title": title,
+            "order_type": "ugc_plus_placement",
+            "price": 0,
+        }
+    ]
+    errors = open_app(page, network)
+    view = {
+        "title": title,
+        "summary": "Отклик принят в подборку\n\nUGC + размещение · Бартер",
+        "brief": "Покажите продукт в использовании.",
+        "document": "https://example.test/brief",
+        "product": "https://example.test/product",
+        "contact_label": "Написать менеджеру",
+        "contact": "https://t.me/test_manager",
+        "support": "https://t.me/test_support",
+    }
+    page.route("**/orders/creator/get", lambda route: route.fulfill(json=view))
+    page.locator("#btn-blogger-orders").click()
+    workspace = page.locator("#blogger-orders-list")
+    expect(workspace).to_contain_text("Бартер")
+    workspace.get_by_role("button", name="Открыть заказ").click()
+    workspace.get_by_text("Открыть полное ТЗ").click()
+    expect(workspace).to_contain_text(view["brief"])
+    expect(
+        workspace.get_by_role("link", name="Документ с ТЗ")
+    ).to_have_attribute("href", view["document"])
+    for label, url in (
+        (view["contact_label"], view["contact"]),
+        ("Поддержка UMC", view["support"]),
+    ):
+        workspace.get_by_role("link", name=label).click()
+        assert page.evaluate("window.__host.calls.at(-1)") == [
+            "telegram-link",
+            url,
+        ]
+    workspace.get_by_role("button", name="← Мои заказы").click()
+    expect(
+        workspace.get_by_role("button", name="Открыть заказ")
+    ).to_be_visible()
+    assert not errors

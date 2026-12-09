@@ -125,7 +125,7 @@ from ugc_bot.admin.people import (
 )
 from ugc_bot.application.creator_offer_cards import (
     PUBLIC_FIELDS,
-    render_public_offer,
+    validate_creator_card_activation,
     validate_public_offer,
 )
 from ugc_bot.application.errors import OrderGeographyUnavailableError
@@ -385,7 +385,7 @@ async def _activate_order(
         if order.status not in _ACTIVATABLE_ORDER_STATUSES:
             raise ValueError("order_activation_requires_new_or_pending")
         if order.creator_offer_card is not None:
-            render_public_offer(order, "ru")
+            validate_creator_card_activation(order)
         order = await _checked_activation_geography(
             order, container, geography_update, exact_city, session
         )

@@ -39,6 +39,7 @@ from ugc_bot.bot.telegram.handlers.my_orders import (
     _format_price_and_barter,
     _render_blogger_orders_page,
     _render_page,
+    open_creator_order,
     paginate_orders,
     show_my_orders,
     show_my_orders_from_profile_callback,
@@ -1854,7 +1855,69 @@ async def test_paginate_orders_blogger(
     assert "Активен" in answer_text
     assert "Формат:" in answer_text
     assert "Стоимость 1 UGC: 300 ₽" in answer_text
-    assert "Ссылка на проект:" in answer_text
+    assert "Отклик принят в подборку" in answer_text
+    button = messenger_client.edited_text[-1]["keyboard"].rows[0][0]
+    assert button.callback_data == f"cw:card:{order.order_id.hex}:1:0"
+
+    async def open_view(data):
+        await open_creator_order(
+            FakeCallback(data=data, user=FakeUser(11), message=message),
+            user_service,
+            offer_response_service,
+            order_service,
+            config,
+            messenger_client=messenger_client,
+            event_adapter=event_adapter,
+        )
+        return messenger_client.edited_text[-1]
+
+    card = await open_view(button.callback_data)
+    actions = [row[0] for row in card["keyboard"].rows]
+    assert any(btn.url == "tg://user?id=10" for btn in actions)
+    assert any(btn.text == "Поддержка UMC" and btn.url for btn in actions)
+    brief = await open_view(actions[0].callback_data)
+    assert order.offer_text in brief["text"]
+    assert any(
+        row[0].url == order.product_link for row in brief["keyboard"].rows
+    )
+
+    # Reopen from the original photo without replacing its keyboard or caption.
+    await open_view(f"cw:entry:{order.order_id.hex}:1:0")
+    assert messenger_client.sent_text[-1]["text"] == card["text"]
+    before = len(messenger_client.edited_text)
+    for data in (
+        "cw:bad",
+        f"cw:unknown:{order.order_id.hex}:1:0",
+        f"cw:brief:{uuid4().hex}:1:0",
+    ):
+        await open_view(data)
+        assert (
+            messenger_client.answered_callbacks[-1]["text"]
+            == "Заказ недоступен"
+        )
+    assert len(messenger_client.edited_text) == before
+
+    # Legacy descriptions can exceed Telegram's UTF-16 message limit.
+    expanded = replace(
+        order,
+        offer_text="🎬" * 1800 + "Финальная сцена",
+        brief_link="https://example.test/brief",
+    )
+    await order_repo.save(expanded)
+    first = await open_view(actions[0].callback_data)
+    next_page = first["keyboard"].rows[0][0]
+    assert next_page.text == "→" and "Финальная сцена" not in first["text"]
+    assert len(first["text"].encode("utf-16-le")) // 2 <= 4096
+    last = await open_view(next_page.callback_data)
+    assert (
+        "Финальная сцена" in last["text"]
+        and last["keyboard"].rows[0][0].text == "←"
+    )
+    assert any(
+        btn.url == expanded.brief_link
+        for row in last["keyboard"].rows
+        for btn in row
+    )
 
 
 def test_format_price() -> None:

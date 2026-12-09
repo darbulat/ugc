@@ -33,6 +33,7 @@ async def test_resume_keeps_audience_and_never_reclaims_unknown(intake_env):
             .where(OrderModel.order_id == order_id)
             .values(
                 creator_offer_card={
+                    "contact": "@test_work_contact",
                     "title": "Ролик для приложения",
                     "task": "Покажи, как пользуешься приложением",
                     "deadline": "В течение недели после согласования",

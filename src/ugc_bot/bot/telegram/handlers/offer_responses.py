@@ -45,6 +45,7 @@ from ugc_bot.bot.creator_offer_card_flow import (
     prompt_offer_price,
     send_legacy_offer_confirmation,
 )
+from ugc_bot.bot.creator_order_buttons import creator_order_button
 from ugc_bot.bot.selection_response import selection_response_message_key
 from ugc_bot.bot.telegram.handlers.utils import (
     get_user_and_ensure_allowed_callback,
@@ -276,7 +277,18 @@ async def _reply_offer_response_result(
             locale,
         )
         await messenger_client.send_text(
-            chat_id=incoming.chat_id, text=msg_what_next
+            chat_id=incoming.chat_id,
+            text=msg_what_next,
+            keyboard=Keyboard(
+                KeyboardKind.INLINE,
+                [
+                    [
+                        creator_order_button(
+                            result.order.order_id, locale, from_offer=True
+                        )
+                    ]
+                ],
+            ),
         )
         if result.delivery_queued is True:
             return

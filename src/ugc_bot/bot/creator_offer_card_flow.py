@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from typing import Protocol, cast
 from uuid import UUID
@@ -46,6 +46,7 @@ from ugc_bot.application.services.offer_response_service import (
 )
 from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
+from ugc_bot.bot.creator_order_buttons import creator_order_button
 from ugc_bot.bot.selection_response import selection_response_message_key
 from ugc_bot.domain.entities import Order, User
 from ugc_bot.domain.enums import MessengerType, UserStatus
@@ -498,6 +499,27 @@ class CreatorOfferCardFlow:
                 )
             except Exception:
                 logger.warning("Publication details unavailable on saved offer")
+        if (
+            card.saved_offer
+            and card.keyboard
+            and incoming.user.messenger_type == MessengerType.TELEGRAM
+        ):
+            open_order = creator_order_button(
+                order.order_id, self.locale, from_offer=True
+            )
+            support = Button(
+                "Поддержка UMC"
+                if self.locale.startswith("ru")
+                else "UMC support",
+                callback_data="support",
+            )
+            card = replace(
+                card,
+                keyboard=replace(
+                    card.keyboard,
+                    rows=[*card.keyboard.rows, [open_order], [support]],
+                ),
+            )
         try:
             await cast(OfferCardTransport, self.messenger).edit_offer_card(
                 incoming.chat_id, incoming.message_id, card
