@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from ugc_bot.application.errors import OrderCreationError
 from ugc_bot.config import AppConfig
+from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
 from ugc_bot.miniapp.api import router
 from ugc_bot.telegram_webhook_app import _init_browser_checkout
 
@@ -106,3 +107,51 @@ def test_browser_payment_unavailable_without_merchant_configuration(route):
         json={"token": str(uuid4()), "email": "buyer@example.test"},
     )
     assert response.json() == {"state": "unavailable"}
+
+
+def test_new_buyer_must_accept_offer_before_browser_payment():
+    token, buyer, order = uuid4(), uuid4(), uuid4()
+    evidence = SimpleNamespace(
+        has_registration_record=AsyncMock(return_value=True),
+        has=AsyncMock(return_value=False),
+        record=AsyncMock(),
+    )
+    checkout = SimpleNamespace(
+        legal_subject=AsyncMock(return_value=(buyer, order)),
+        buyer_view=AsyncMock(return_value={"state": "available"}),
+        start=AsyncMock(),
+    )
+
+    async def record(*_):
+        evidence.has.return_value = True
+
+    evidence.record.side_effect = record
+    app = FastAPI()
+    app.include_router(router, prefix="/miniapp")
+    app.state.config = AppConfig.model_validate({"BOT_TOKEN": "synthetic"})
+    app.state.config.docs.explicit_consent = True
+    app.state.dispatcher = {"legal_evidence": evidence}
+    app.state.browser_checkout = checkout
+    client = TestClient(app)
+    path = "/miniapp/api/browser-payment"
+    payload = {"token": str(token), "email": "buyer@example.test"}
+
+    status = client.post(path + "/status", json=payload)
+    assert status.json()["offer_version_required"] == OFFER_VERSION
+    assert status.json()["offer_url"].endswith("/offer")
+    missing = client.post(path + "/start", json=payload)
+    assert missing.status_code == 409
+    evidence.record.assert_not_awaited()
+    checkout.start.assert_not_awaited()
+
+    paid = client.post(
+        path + "/start", json=payload | {"offer_version": OFFER_VERSION}
+    )
+    assert paid.status_code == 200 and paid.json() == {"state": "available"}
+    evidence.record.assert_awaited_once_with(
+        buyer, "offer", OFFER_VERSION, "browser_payment", str(order)
+    )
+    checkout.start.assert_awaited_once_with(token, payload["email"])
+    app.state.dispatcher = {}
+    status = client.post(path + "/status", json=payload)
+    assert status.json() == {"state": "available"}

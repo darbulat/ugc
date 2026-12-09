@@ -77,6 +77,10 @@ class BrowserCheckoutService:
             return {"state": "unavailable"}
         return view
 
+    async def legal_subject(self, token: UUID):
+        async with self.transactions.transaction() as session:
+            return await self.repository.legal_subject(token, session=session)
+
     async def start(self, token: UUID, receipt_email: str):
         if not self.can_create:
             raise OrderCreationError("browser_payment_paused")

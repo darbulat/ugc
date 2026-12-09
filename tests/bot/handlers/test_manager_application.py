@@ -13,7 +13,12 @@ from aiogram.methods import AnswerCallbackQuery, SendMessage
 from aiogram.types import Update
 
 import ugc_bot.app as bot_app
-from tests.helpers.fakes import FakeFSMContext, FakeMessage, FakeUser
+from tests.helpers.fakes import (
+    FakeFSMContext,
+    FakeMessage,
+    FakeMessengerClient,
+    FakeUser,
+)
 from ugc_bot.bot.telegram.handlers.advertiser_registration import (
     AdvertiserRegistrationStates,
 )
@@ -29,6 +34,7 @@ from ugc_bot.domain.manager_application import (
     missing_application_fields,
     normalize_manager_rate,
 )
+from ugc_bot.infrastructure.db.legal_evidence import LegalEvidence
 from ugc_bot.infrastructure.messenger.telegram.client import (
     TelegramMessengerClient,
 )
@@ -63,6 +69,38 @@ async def test_manager_application_uses_private_telegram_profile(config):
         message.answers[-1][1].inline_keyboard[1][0].text
         == "Как устроена работа"
     )
+
+
+@pytest.mark.asyncio
+async def test_new_manager_sees_consent_before_opening_application(
+    config, monkeypatch
+):
+    config.docs.explicit_consent = True
+    state = FakeFSMContext()
+    actor = FakeUser(100, "candidate", "Кандидат")
+    message = FakeMessage(text="/manager", user=actor)
+    message.chat.type = "private"
+    user = SimpleNamespace(user_id=uuid4(), country="ru", telegram="candidate")
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    applications = SimpleNamespace(
+        open=AsyncMock(),
+        approved=AsyncMock(return_value=False),
+        transactions=object(),
+    )
+    for method in ("has", "legacy_confirmed", "has_registration_record"):
+        monkeypatch.setattr(
+            LegalEvidence, method, AsyncMock(return_value=False)
+        )
+    messenger = FakeMessengerClient()
+    await open_manager_application(
+        message, state, roles, config, applications, messenger
+    )
+    assert (
+        "Согласие на обработку персональных данных"
+        in messenger.sent_text[-1]["text"]
+    )
+    assert len(messenger.sent_text[-1]["keyboard"].rows) == 1
+    applications.open.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -43,6 +43,24 @@
       <span class="people-pill{% if user.status_label|default(user.status) == 'active' %} people-pill--active{% elif user.status_label|default(user.status) == 'bot_blocked' %} people-pill--alert{% endif %}">{{ user_status_labels.get(user.status_label|default(user.status), user.status) }}</span>
     </header>
 
+    <section class="people-panel" id="legal-evidence" aria-labelledby="legal-evidence-title">
+      <h2 id="legal-evidence-title">Согласия и документы</h2>
+      {% include "legal_evidence_rows.html" %}
+      {% if not (legal_evidence|default([])|selectattr('kind', 'equalto', 'registration')|list) %}
+        {% for previous in user.legacy_agreements|default([]) %}
+          <p>{{ previous.role }} · Подтверждение по прежней процедуре · {{ previous.confirmed_at|admin_date }}</p>
+        {% else %}
+          <p>Отдельное согласие на обработку анкеты не зафиксировано.</p>
+        {% endfor %}
+      {% endif %}
+      {% if legal_evidence|default([])|selectattr('kind', 'equalto', 'registration')|rejectattr('withdrawn_at')|list %}
+        <form method="post" action="{{ request.url_for('admin_record_consent_withdrawal', user_id=user.user_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ legal_action_token }}">
+          <button type="submit">Зафиксировать полученный отзыв согласия</button>
+        </form>
+      {% endif %}
+    </section>
+
     {% if creator %}
       <dl class="people-summary">
         <div class="people-panel"><dt>Кто пригласил</dt><dd>{{ inviter(user.inviter, request) }}</dd></div>

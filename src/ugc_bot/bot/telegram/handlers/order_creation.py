@@ -95,7 +95,10 @@ from ugc_bot.bot.telegram.handlers.order_creation_states import (
     order_photo_keyboard,
     order_type_keyboard,
 )
-from ugc_bot.bot.telegram.handlers.payments import send_order_invoice
+from ugc_bot.bot.telegram.handlers.payments import (
+    prompt_for_offer,
+    send_order_invoice,
+)
 from ugc_bot.bot.telegram.handlers.profile import _ADVERTISER_AGREEMENTS_STATE
 from ugc_bot.bot.telegram.handlers.security_warnings import (
     ORDER_CREATED_MESSAGE,
@@ -1599,6 +1602,7 @@ async def handle_geography(
     country_repo: CountryRepository | None = None,
     order_intake_service: Any = None,
     client_followup_service: Any = None,
+    legal_evidence=None,
 ) -> None:
     """Handle geography and create order."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -1732,6 +1736,17 @@ async def handle_geography(
             text=msg_provider,
             keyboard=payment_help_keyboard(order.order_id, user_locale),
         )
+        return
+    if await prompt_for_offer(
+        order.order_id,
+        user_id,
+        user_country,
+        incoming,
+        messenger_client,
+        payment_service,
+        config,
+        legal_evidence,
+    ):
         return
     await send_order_invoice(
         incoming_message=incoming,

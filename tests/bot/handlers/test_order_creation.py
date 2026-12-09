@@ -1,8 +1,11 @@
 """Tests for order creation handlers."""
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from aiogram.types import CallbackQuery
 
 from tests.helpers.factories import (
     create_test_advertiser_profile,
@@ -79,9 +82,11 @@ from ugc_bot.bot.telegram.handlers.order_creation_states import (
     CALLBACK_ORDER_TYPE_PLACEMENT,
     CALLBACK_ORDER_TYPE_UGC,
 )
+from ugc_bot.bot.telegram.handlers.payments import pay_order_callback
 from ugc_bot.bot.telegram.handlers.profile import _ADVERTISER_AGREEMENTS_STATE
 from ugc_bot.config import AppConfig
 from ugc_bot.domain.enums import MessengerType, OrderStatus, UserStatus
+from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
 from ugc_bot.infrastructure.memory_repositories import (
     InMemoryPaymentRepository,
 )
@@ -1196,10 +1201,15 @@ async def test_handle_geography_empty(
 
 
 @pytest.mark.asyncio
-async def test_handle_geography_invalid_order_type(
-    user_repo, advertiser_repo, order_repo, pricing_repo, bot_texts_service
+@pytest.mark.parametrize("offer_state", ["legacy", "accepted", "pending"])
+async def test_handle_geography_fallback_creates_order_and_handles_offer(
+    user_repo,
+    advertiser_repo,
+    order_repo,
+    pricing_repo,
+    bot_texts_service,
+    offer_state,
 ) -> None:
-    """Handle invalid order_type in state (fallback to UGC_ONLY)."""
 
     user_service = UserRoleService(user_repo=user_repo)
     order_service = build_order_service(user_repo, advertiser_repo, order_repo)
@@ -1233,14 +1243,22 @@ async def test_handle_geography_invalid_order_type(
             "TELEGRAM_PROVIDER_TOKEN": "provider",
         }
     )
-    bot = FakeBot()
+    config.docs.explicit_consent = True
+    evidence = SimpleNamespace(
+        has_registration_record=AsyncMock(return_value=offer_state != "legacy"),
+        has=AsyncMock(return_value=offer_state == "accepted"),
+        record=AsyncMock(),
+    )
+    payment_service = _make_payment_service(
+        user_repo, advertiser_repo, order_repo, pricing_repo
+    )
+    messenger = FakeMessengerClient()
+    adapter = TelegramEventAdapter()
     pricing_service = await build_contact_pricing_service(
         {3: 1500.0}, pricing_repo
     )
 
-    message = FakeMessage(
-        text="Москва", user=FakeUser(15, "adv", "Adv"), bot=bot
-    )
+    message = FakeMessage(text="Москва", user=FakeUser(15, "adv", "Adv"))
 
     await handle_geography(
         message,
@@ -1252,9 +1270,10 @@ async def test_handle_geography_invalid_order_type(
         bot_texts_service,
         pricing_service,
         content_moderation_service=ContentModerationService(),
-        payment_service=_make_payment_service(
-            user_repo, advertiser_repo, order_repo, pricing_repo
-        ),
+        payment_service=payment_service,
+        messenger_client=messenger,
+        event_adapter=adapter,
+        legal_evidence=evidence,
     )
 
     assert len(order_repo.orders) == 1
@@ -1262,6 +1281,41 @@ async def test_handle_geography_invalid_order_type(
     from ugc_bot.domain.enums import OrderType
 
     assert order.order_type == OrderType.UGC_ONLY
+    evidence.record.assert_not_awaited()
+    if offer_state == "pending":
+        assert not messenger.sent_invoices
+        keyboard = messenger.sent_text[-1]["keyboard"]
+        accept = keyboard.rows[1][0].callback_data
+        assert keyboard.rows[0][0].url.endswith("/offer")
+        callback = CallbackQuery.model_validate(
+            {
+                "id": "test-offer",
+                "from": {"id": 15, "is_bot": False, "first_name": "Adv"},
+                "chat_instance": "test-chat",
+                "message": {
+                    "message_id": 1,
+                    "date": 1796389200,
+                    "chat": {"id": 15, "type": "private"},
+                },
+                "data": accept,
+            }
+        )
+        await pay_order_callback(
+            callback,
+            user_service,
+            profile_service,
+            payment_service,
+            config,
+            bot_texts_service,
+            messenger_client=messenger,
+            event_adapter=adapter,
+            legal_evidence=evidence,
+        )
+        evidence.record.assert_awaited_once_with(
+            user.user_id, "offer", OFFER_VERSION, "telegram"
+        )
+    assert len(messenger.sent_invoices) == 1
+    assert messenger.sent_invoices[0]["invoice"].payload == str(order.order_id)
 
 
 @pytest.mark.asyncio

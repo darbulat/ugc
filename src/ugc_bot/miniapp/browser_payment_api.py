@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from pydantic import UUID4, BaseModel, Field
 
 from ugc_bot.application.errors import OrderCreationError
+from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
+from ugc_bot.legal import explicit_for, offer_link, offer_required
 
 router = APIRouter(prefix="/browser-payment")
 _HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
@@ -19,6 +21,7 @@ class PaymentLink(BaseModel):
 
 class StartPayment(PaymentLink):
     email: str = Field(max_length=254)
+    offer_version: str | None = Field(default=None, max_length=32)
 
 
 def _checkout(request: Request, body: PaymentLink):
@@ -30,11 +33,35 @@ def _checkout(request: Request, body: PaymentLink):
     return getattr(request.app.state, name, None)
 
 
-async def _status(checkout, token):
+async def _offer_subject(request, checkout, body):
+    state = request.app.state
+    config = getattr(state, "config", None)
+    if body.service or not explicit_for(config, None):
+        return None
+    dispatcher = getattr(state, "dispatcher", {})
+    evidence = dispatcher.get("legal_evidence")
+    if evidence is None:
+        return None
+    user_id, order_id = await checkout.legal_subject(body.token)
+    if await offer_required(config, evidence, user_id, None):
+        return user_id, order_id, evidence
+    return None
+
+
+async def _status(request, checkout, body):
     if checkout is None:
         return JSONResponse({"state": "unavailable"}, headers=_HEADERS)
     try:
-        view = await checkout.buyer_view(token)
+        view = await checkout.buyer_view(body.token)
+        if view.get("state") in {
+            "available",
+            "failed",
+            "canceled",
+        } and await _offer_subject(request, checkout, body):
+            view = view | {
+                "offer_version_required": OFFER_VERSION,
+                "offer_url": offer_link(request.app.state.config),
+            }
     except LookupError:
         view = {"state": "unavailable"}
     return JSONResponse(view, headers=_HEADERS)
@@ -43,7 +70,7 @@ async def _status(checkout, token):
 @router.post("/status")
 async def browser_payment_status(request: Request, body: PaymentLink):
     checkout = _checkout(request, body)
-    return await _status(checkout, body.token)
+    return await _status(request, checkout, body)
 
 
 @router.post("/start")
@@ -51,6 +78,22 @@ async def browser_payment_start(request: Request, body: StartPayment):
     checkout = _checkout(request, body)
     if checkout is not None:
         try:
+            subject = await _offer_subject(request, checkout, body)
+            if subject is not None:
+                user_id, order_id, evidence = subject
+                if body.offer_version != OFFER_VERSION:
+                    return JSONResponse(
+                        {"error": "Примите оферту перед оплатой."},
+                        status_code=409,
+                        headers=_HEADERS,
+                    )
+                await evidence.record(
+                    user_id,
+                    "offer",
+                    OFFER_VERSION,
+                    "browser_payment",
+                    str(order_id),
+                )
             await checkout.start(body.token, body.email)
         except LookupError:
             return JSONResponse({"state": "unavailable"}, headers=_HEADERS)
@@ -68,4 +111,4 @@ async def browser_payment_start(request: Request, body: StartPayment):
                 "browser_payment_paused",
             }:
                 return JSONResponse({"state": "unavailable"}, headers=_HEADERS)
-    return await _status(checkout, body.token)
+    return await _status(request, checkout, body)

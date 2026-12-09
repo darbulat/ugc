@@ -16,6 +16,60 @@ from tests.e2e.test_miniapp_design_system import (
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(30)]
 ROLES = ["advertiser", "blogger"]
 
+
+class ExplicitConsentNetwork(MiniAppNetwork):
+    def __init__(self) -> None:
+        super().__init__()
+        self.accepted = False
+
+    def route(self, route):
+        path = urlsplit(route.request.url).path.removeprefix("/miniapp/api")
+        if path == "/me":
+            body = route.request.post_data_json
+            self.requests.append((path, body))
+            route.fulfill(
+                json={
+                    "user_id": body["init_data"],
+                    "locale": "ru",
+                    "country": "ru",
+                    "has_advertiser_profile": False,
+                    "has_blogger_profile": False,
+                    "explicit_registration": True,
+                    "registration_consent_version": None
+                    if self.accepted
+                    else "ru-consent-5",
+                }
+            )
+        elif path == "/legal/registration":
+            body = route.request.post_data_json
+            self.requests.append((path, body))
+            assert body["version"] == "ru-consent-5"
+            self.accepted = True
+            route.fulfill(json={"ok": True})
+        else:
+            super().route(route)
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_new_profile_gets_one_consent_before_form(page, role):
+    network = ExplicitConsentNetwork()
+    errors = open_app(page, network, query=f"?view=register-{role}")
+    form = page.locator(f"#screen-register-{role}")
+    expect(form).not_to_be_visible()
+    consent = page.locator("#screen-explicit-registration-consent")
+    expect(consent).to_be_visible()
+    expect(consent.locator("a")).to_have_count(2)
+    consent.get_by_role("button", name="Даю согласие", exact=False).click()
+    expect(form).to_be_visible()
+    page.reload()
+    expect(form).to_be_visible()
+    expect(consent).not_to_be_visible()
+    assert (
+        sum(path == "/legal/registration" for path, _ in network.requests) == 1
+    )
+    assert not errors
+
+
 LEAFLET_MOCK = """
 window.L = {
   map(id) {

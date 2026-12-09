@@ -9,7 +9,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-# Application errors are handled by ErrorHandlerMiddleware
 from ugc_bot.application.messenger.dto import IncomingCallback
 from ugc_bot.application.messenger.ports import (
     MessengerClient,
@@ -32,6 +31,9 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     flow_keyboard_phone_request,
     flow_keyboard_remove,
 )
+
+# Application errors are handled by ErrorHandlerMiddleware
+from ugc_bot.bot.telegram.handlers.legal_consent import prompt_for_consent
 from ugc_bot.bot.telegram.handlers.utils import (
     format_agreements_message,
     get_user_and_ensure_allowed,
@@ -53,6 +55,7 @@ from ugc_bot.bot.telegram.validators import (
 )
 from ugc_bot.config import AppConfig
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
+from ugc_bot.legal import explicit_for
 
 router = Router()
 _navigation = NavigationMiddleware("advertiser")
@@ -228,6 +231,9 @@ async def _advertiser_start_impl(
     messenger_client: MessengerClient,
     profile_service: ProfileService,
     texts: dict[str, str],
+    config: AppConfig | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Run advertiser start logic: show menu or start registration."""
     user_id = getattr(user, "user_id", None)
@@ -241,6 +247,17 @@ async def _advertiser_start_impl(
             text=texts.get("msg_choose_action", "Выберите действие:"),
             keyboard=advertiser_menu_inline_keyboard(texts),
         )
+        return
+    if await prompt_for_consent(
+        chat_id,
+        state_store,
+        user,
+        config,
+        legal_evidence,
+        messenger_client,
+        "advertiser",
+        manager_applications,
+    ):
         return
     await state_store.update_data(
         user_id=user_id, user_country=getattr(user, "country", None)
@@ -272,6 +289,8 @@ async def handle_advertiser_start(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Handle 'Начать' after advertiser role (message, e.g. from tests)."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -321,6 +340,9 @@ async def handle_advertiser_start(
         messenger_client,
         profile_service,
         texts,
+        config,
+        legal_evidence,
+        manager_applications,
     )
 
 
@@ -335,6 +357,8 @@ async def handle_advertiser_start_callback(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    legal_evidence=None,
+    manager_applications=None,
 ) -> None:
     """Handle 'Начать' after advertiser role via inline button."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -386,6 +410,9 @@ async def handle_advertiser_start_callback(
         messenger_client,
         profile_service,
         texts,
+        config,
+        legal_evidence,
+        manager_applications,
     )
 
 
@@ -652,6 +679,18 @@ async def handle_site_link(
     except Exception:
         raise
 
+    if explicit_for(config, data.get("user_country")):
+        await _complete_registration(
+            user_id,
+            incoming.chat_id,
+            state_store,
+            messenger_client,
+            advertiser_registration_service,
+            bot_texts_service,
+            locale,
+        )
+        return
+
     agreement_keys = [
         "btn_confirm_agreement",
         "msg_agreements_intro_default",
@@ -715,27 +754,14 @@ async def handle_agreements_confirm(
         )
         await state_store.clear()
         return
-    await advertiser_registration_service.confirm_advertiser_agreement(
-        user_id=user_id,
-    )
-    await state_store.clear()
-    texts = await bot_texts_service.get_many(
-        [
-            "btn_create_order",
-            "btn_my_orders",
-            "btn_rate_creators",
-            "btn_my_profile",
-            "btn_edit_profile",
-            "btn_support",
-            "btn_partner_program",
-        ],
-        locale,
-    )
-    msg_done = await bot_texts_service.get("msg_after_registration", locale)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=msg_done,
-        keyboard=advertiser_menu_inline_keyboard(texts),
+    await _complete_registration(
+        user_id,
+        incoming.chat_id,
+        state_store,
+        messenger_client,
+        advertiser_registration_service,
+        bot_texts_service,
+        user_locale,
     )
 
 
@@ -779,12 +805,30 @@ async def handle_advertiser_agreements_callback(
 
     await messenger_client.answer_callback(callback_id=incoming.callback_id)
     await _remove_inline_keyboard_from_callback(incoming, messenger_client)
+    await _complete_registration(
+        user_id,
+        incoming.chat_id,
+        state_store,
+        messenger_client,
+        advertiser_registration_service,
+        bot_texts_service,
+        user_locale,
+    )
+
+
+async def _complete_registration(
+    user_id,
+    chat_id,
+    state_store,
+    messenger_client,
+    advertiser_registration_service,
+    bot_texts_service,
+    locale,
+):
     await advertiser_registration_service.confirm_advertiser_agreement(
         user_id=user_id,
     )
-
     await state_store.clear()
-    locale = user_locale
     texts = await bot_texts_service.get_many(
         [
             "btn_create_order",
@@ -799,7 +843,7 @@ async def handle_advertiser_agreements_callback(
     )
     msg_done = await bot_texts_service.get("msg_after_registration", locale)
     await messenger_client.send_text(
-        chat_id=incoming.chat_id,
+        chat_id=chat_id,
         text=msg_done,
         keyboard=advertiser_menu_inline_keyboard(texts),
     )

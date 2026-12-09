@@ -187,6 +187,17 @@
     <button type="button" class="btn btn-secondary" id="back-from-blogger" data-umc-back>Назад</button>
   </div>
 
+  <div id="screen-explicit-registration-consent" class="screen" data-umc-section="lavender">
+    <h1>Перед заполнением анкеты</h1>
+    <div class="agreements-links">
+      <a id="registration-privacy-link" href="https://usemycontent.ru/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
+      <a id="registration-consent-link" href="https://usemycontent.ru/consent" target="_blank" rel="noopener">Согласие на обработку персональных данных</a>
+    </div>
+    <p id="registration-consent-error" class="error" role="alert"></p>
+    <button id="accept-registration-consent" type="button" class="btn">Даю согласие на обработку персональных данных</button>
+    <button id="back-registration-consent" type="button" class="btn btn-secondary">Назад</button>
+  </div>
+
   <div id="screen-agreements-advertiser" class="screen" data-umc-section="lavender">
     <h1>Подтверждение согласия</h1>
     <p class="hint" id="agreements-adv-intro">Ознакомьтесь с документами платформы и подтвердите согласие.</p>
@@ -683,7 +694,55 @@
         return (wa && wa.initData) ? wa.initData : '';
       }
 
+      var registrationConsentContinuation = null;
+      function requireRegistrationConsent(continuation) {
+        var me = window._me;
+        if (!me || !me.registration_consent_version) return false;
+        registrationConsentContinuation = continuation;
+        var cfg = window._config || {};
+        if (cfg.docs_privacy_url) document.getElementById('registration-privacy-link').href = cfg.docs_privacy_url;
+        if (cfg.docs_consent_url) document.getElementById('registration-consent-link').href = cfg.docs_consent_url;
+        document.getElementById('registration-consent-error').textContent = '';
+        showScreen('screen-explicit-registration-consent');
+        return true;
+      }
+
+      document.getElementById('back-registration-consent').addEventListener('click', function () {
+        registrationConsentContinuation = null;
+        showScreen('screen-role-choice');
+      });
+
+      document.getElementById('accept-registration-consent').addEventListener('click', function () {
+        var me = window._me;
+        var continuation = registrationConsentContinuation;
+        if (!me || !me.registration_consent_version || !continuation) return;
+        var button = this;
+        var error = document.getElementById('registration-consent-error');
+        var account = me.user_id;
+        button.disabled = true;
+        error.textContent = '';
+        verifiedProfileRequest('/legal/registration', {version: me.registration_consent_version}, {refreshProfile: true})
+          .then(function () {
+            if (!window._me || window._me.user_id !== account || continuation !== registrationConsentContinuation) return;
+            registrationConsentContinuation = null;
+            continuation();
+          }).catch(function (err) {
+            if (continuation === registrationConsentContinuation) error.textContent = err.message || 'Не удалось сохранить согласие.';
+          }).finally(function () { button.disabled = false; });
+      });
+
       function showScreen(id) {
+        var me = window._me;
+        if (me && me.explicit_registration) {
+          var role = id === 'screen-advertiser-dashboard' ? 'advertiser' : id === 'screen-blogger-dashboard' ? 'blogger' : null;
+          if (role && me[role + '_profile']?.agreement_confirmed === false) {
+            if (role === 'advertiser') fillAdvertiserForm(me.advertiser_profile);
+            else fillBloggerForm(me.blogger_profile);
+            id = 'screen-register-' + role;
+          }
+          if ((id === 'screen-register-advertiser' || id === 'screen-register-blogger') &&
+              requireRegistrationConsent(function () { showScreen(id); })) return;
+        }
         if (id === 'screen-advertiser-dashboard' && resumeAgreement('advertiser')) return;
         if (id === 'screen-blogger-dashboard' && resumeAgreement('blogger')) return;
         document.querySelectorAll('.screen').forEach(function(el) { el.classList.remove('active'); });
@@ -3536,7 +3595,7 @@
         },
         cityPending: function() { return bloggerLocation.pending || bloggerLocation.needsConfirmation; }
       };
-      window.__umcAppBridge = { profileForms: profileForms, setInstagramCode: setVerificationCode, request: api, showScreen: showScreen, resumeAgreement: resumeAgreement, createRequestContext: createRequestContext, openOrder: openOrderDetail };
+      window.__umcAppBridge = { profileForms: profileForms, setInstagramCode: setVerificationCode, request: api, showScreen: showScreen, resumeAgreement: resumeAgreement, createRequestContext: createRequestContext, openOrder: openOrderDetail, requireRegistrationConsent: requireRegistrationConsent };
       window.__umcSocialBridge = window.__umcAppBridge;
       fillBirthDateSelects();
       // Deferred modules subscribe to app-ready and selection events.

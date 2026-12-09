@@ -2,6 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from functools import partial
 from typing import Literal
 from uuid import UUID
 
@@ -11,14 +12,18 @@ from pydantic import Field
 from ugc_bot.application.errors import OrderCreationError
 from ugc_bot.application.services.checkout_service import CheckoutService
 from ugc_bot.domain.checkout import CheckoutActor
+from ugc_bot.domain.enums import MessengerType
+from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
 from ugc_bot.infrastructure.messenger.telegram.invoice_links import (
     TelegramInvoiceLinks,
 )
+from ugc_bot.legal import explicit_for, offer_link, offer_required
 from ugc_bot.miniapp.principal import SignedMiniAppRequest
 
 
 class InvoiceRequest(SignedMiniAppRequest):
     operation_key: str = Field(min_length=1, max_length=256)
+    offer_version: str | None = Field(default=None, max_length=32)
 
 
 class InvoiceRetry(InvoiceRequest):
@@ -56,6 +61,47 @@ def _service(request, *, gateway=False):
     return value
 
 
+async def _offer_view(request, checkout, order_id, actor, status=None):
+    config = request.app.state.config
+    if not explicit_for(config, None, actor.platform):
+        return None
+    dispatcher = request.app.state.dispatcher
+    evidence = dispatcher.get("legal_evidence")
+    if evidence is None or not await evidence.has_registration_record(
+        actor.user_id
+    ):
+        return None
+    user = await dispatcher["user_role_service"].get_user(
+        actor.external_id, MessengerType.TELEGRAM
+    )
+    if not await offer_required(
+        config, evidence, actor.user_id, getattr(user, "country", None)
+    ):
+        return None
+    if status is None:
+        status = await checkout.status(order_id, actor)
+    if (
+        status.get("order_open_for_payment") is False
+        or status.get("capture_state") == "confirmed"
+    ):
+        return None
+    return {
+        "offer_version_required": OFFER_VERSION,
+        "offer_url": offer_link(config),
+    }
+
+
+async def _assert_offer(request, checkout, order_id, actor, body):
+    offer = await _offer_view(request, checkout, order_id, actor)
+    if offer is None:
+        return
+    if body.offer_version != OFFER_VERSION:
+        raise HTTPException(409, "offer_acceptance_required")
+    await request.app.state.dispatcher["legal_evidence"].record(
+        actor.user_id, "offer", OFFER_VERSION, "miniapp"
+    )
+
+
 async def _execute(request, body, action, resolve_actor, *, gateway=False):
     value = _service(request, gateway=gateway)
     actor = await resolve_actor(request, body.init_data, platform=body.platform)
@@ -84,6 +130,22 @@ async def _execute(request, body, action, resolve_actor, *, gateway=False):
         raise HTTPException(status_code=status, detail=code) from exc
 
 
+async def _request_with_offer(request, order_id, body, checkout, actor):
+    await _assert_offer(request, checkout, order_id, actor, body)
+    if isinstance(body, InvoiceRetry):
+        return await checkout.retry_link(
+            order_id, actor, body.operation_key, body.previous_attempt_id
+        )
+    return await checkout.request_invoice(order_id, actor, body.operation_key)
+
+
+async def _status_with_offer(request, order_id, checkout, actor):
+    status = await checkout.status(order_id, actor)
+    return status | (
+        await _offer_view(request, checkout, order_id, actor, status) or {}
+    )
+
+
 def create_checkout_router(
     resolve_actor: Callable[..., Awaitable[CheckoutActor]],
 ) -> APIRouter:
@@ -99,9 +161,7 @@ def create_checkout_router(
         return await execute(
             request,
             body,
-            lambda value, actor: value.request_invoice(
-                order_id, actor, body.operation_key
-            ),
+            partial(_request_with_offer, request, order_id, body),
             gateway=True,
         )
 
@@ -110,9 +170,7 @@ def create_checkout_router(
         return await execute(
             request,
             body,
-            lambda value, actor: value.retry_link(
-                order_id, actor, body.operation_key, body.previous_attempt_id
-            ),
+            partial(_request_with_offer, request, order_id, body),
             gateway=True,
         )
 
@@ -121,7 +179,7 @@ def create_checkout_router(
         order_id: UUID, request: Request, body: SignedMiniAppRequest
     ):
         return await execute(
-            request, body, lambda value, actor: value.status(order_id, actor)
+            request, body, partial(_status_with_offer, request, order_id)
         )
 
     @router.post("/checkout/authorizations/{authorization_id}/review")
