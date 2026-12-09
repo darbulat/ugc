@@ -60,6 +60,7 @@ async def test_paid_city_activation_keeps_creator_without_coordinates(
                 order,
                 status=OrderStatus.PENDING_MODERATION,
                 creator_offer_card={
+                    "contact": "@test_work_contact",
                     "title": "Ролик для приложения",
                     "task": "Покажи, как пользуешься приложением",
                     "deadline": "В течение недели после согласования",
@@ -450,6 +451,7 @@ async def test_admin_starts_unpaid_financial_order_with_working_responses(
             replace(
                 order,
                 creator_offer_card={
+                    "contact": "@test_work_contact",
                     "title": "Ролик для приложения",
                     "task": "Покажи, как пользуешься приложением",
                     "deadline": "После согласования в течение недели",

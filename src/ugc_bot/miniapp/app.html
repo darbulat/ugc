@@ -2068,16 +2068,89 @@
         updateRegisterButtonLabels();
         showScreen('screen-register-blogger');
       });
+      function creatorOrderCopy() {
+        var ru = ((window._me && window._me.locale) || 'ru').startsWith('ru');
+        return ru
+          ? {selected:'Отклик принят в подборку', barter:'Бартер', stories:'Сторис', brief:'Открыть полное ТЗ', document:'Документ с ТЗ', product:'Карточка товара', support:'Поддержка UMC'}
+          : {selected:'Response selected', barter:'Barter', stories:'Stories', brief:'Open full brief', document:'Brief document', product:'Product page', support:'UMC support'};
+      }
+
+      function renderCreatorOrder(container, order) {
+        var copy = creatorOrderCopy();
+        var title = document.createElement('h2');
+        title.textContent = order.title;
+        var summary = document.createElement('p');
+        summary.style.whiteSpace = 'pre-line';
+        summary.textContent = order.summary;
+        var brief = document.createElement('details');
+        var toggle = document.createElement('summary');
+        toggle.className = 'btn btn-primary';
+        toggle.textContent = copy.brief;
+        var body = document.createElement('p');
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = order.brief;
+        brief.append(toggle, body);
+        container.replaceChildren(title, summary, brief);
+
+        function link(parent, text, url) {
+          if (!url) return;
+          var anchor = document.createElement('a');
+          anchor.className = 'btn btn-secondary';
+          anchor.textContent = text;
+          anchor.href = url;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.addEventListener('click', function(event) {
+            var host = window.Telegram && window.Telegram.WebApp;
+            if (host && host.openTelegramLink && anchor.hostname === 't.me' && anchor.protocol === 'https:') {
+              event.preventDefault();
+              host.openTelegramLink(url);
+            }
+          });
+          parent.appendChild(anchor);
+        }
+        link(brief, copy.document, order.document);
+        link(brief, copy.product, order.product);
+        link(container, order.contact_label, order.contact);
+        link(container, copy.support, order.support);
+      }
+
       function loadBloggerOrders(ul) {
         ul.replaceChildren();
         return verifiedProfileRequest('/orders/list/creator', {}).then(function(data) {
           (data.orders || []).forEach(function(o) {
             var li = document.createElement('li');
             var strong = document.createElement('strong');
-            strong.textContent = o.product_link || o.order_id;
-            li.appendChild(strong);
-            var datePart = fmtDate(o.created_at);
-            li.appendChild(document.createTextNode(' ' + o.status + ' \u00b7 ' + fmtPrice(o.price, o.currency_symbol) + (datePart ? ' \u00b7 ' + datePart : '')));
+            strong.textContent = o.public_title || o.order_id;
+            var copy = creatorOrderCopy();
+            var format = o.order_type === 'stories' ? copy.stories :
+              tx(o.order_type === 'ugc_plus_placement' ? 'opt_order_type_ugc_plus' : 'opt_order_type_ugc');
+            var info = document.createElement('p');
+            info.textContent = [format, o.price > 0 ? fmtPrice(o.price, o.currency_symbol) : copy.barter, copy.selected].join(' · ');
+            var open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'btn btn-secondary';
+            open.textContent = tx('mgr_open_order');
+            var detail = document.createElement('div');
+            open.addEventListener('click', function() {
+              open.disabled = true;
+              verifiedProfileRequest('/orders/creator/get', {order_id:o.order_id}).then(function(data) {
+                if (!li.isConnected) return;
+                renderCreatorOrder(detail, data);
+                var back = document.createElement('button');
+                back.type = 'button';
+                back.className = 'btn btn-secondary';
+                back.textContent = '← ' + tx('btn_blogger_orders');
+                back.addEventListener('click', function() { loadBloggerOrders(ul); });
+                detail.appendChild(back);
+                ul.replaceChildren(li);
+                li.replaceChildren(detail);
+                detail.scrollIntoView({block:'nearest'});
+              }).catch(function() {
+                detail.textContent = tx('orders_error');
+              }).finally(function() { open.disabled = false; });
+            });
+            li.append(strong, info, open, detail);
             ul.appendChild(li);
           });
           if (!data.orders || data.orders.length === 0) {

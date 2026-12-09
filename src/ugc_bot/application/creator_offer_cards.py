@@ -355,6 +355,15 @@ def render_public_offer(
     return OfferCard(text, _keyboard(order, view, ru), feedback)
 
 
+def validate_creator_card_activation(order: Order) -> None:
+    """Require a work contact at activation while keeping history readable."""
+    render_public_offer(order, "ru")
+    if not telegram_contact_url(offer_contact(order.creator_offer_card or {})):
+        raise ValueError(
+            "Укажите рабочий Telegram ответственного в карточке креатора."
+        )
+
+
 def _action(order: Order, label: str, code: str) -> Button:
     return Button(
         label,

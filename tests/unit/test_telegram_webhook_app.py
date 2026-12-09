@@ -1609,6 +1609,28 @@ def test_miniapp_api_orders_list_creator_success(client: TestClient) -> None:
     assert data["orders"][0]["order_id"] == str(order_id)
     assert data["orders"][0]["product_link"] == order.product_link
     assert data["orders"][0]["payment_link"] == ""
+    assert data["orders"][0]["public_title"] == "Offer"
+    lookup = AsyncMock(return_value=dispatch)
+    mock_offer_svc.dispatch_repo.get_by_order_and_blogger = lookup
+    mock_urs.get_user_by_id = AsyncMock(
+        return_value=SimpleNamespace(telegram="@legacy_owner", telegram_id=None)
+    )
+    body = {
+        "init_data": generate_init_data("test_token", 77780, "creator"),
+        "order_id": str(order_id),
+    }
+    url = "/miniapp/api/orders/creator/get"
+    view = client.post(url, json=body)
+    assert view.status_code == 200
+    assert view.json()["brief"] == order.offer_text
+    assert view.json()["contact"] == "https://t.me/legacy_owner"
+    lookup.assert_awaited_once_with(order_id, user_id)
+    lookup.return_value = None
+    assert client.post(url, json=body).status_code == 404
+    assert (
+        client.post(url, json={**body, "init_data": init_data}).status_code
+        == 401
+    )
 
 
 def test_miniapp_api_orders_list_creator_deduplicates_and_skips_missing(

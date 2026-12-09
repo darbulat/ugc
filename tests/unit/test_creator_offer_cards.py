@@ -1280,3 +1280,62 @@ async def test_reopening_offer_keeps_navigation_with_or_without_publication(
     assert card.saved_offer and card.keyboard.rows
     assert ("Сдать ссылку" in card.text) == availability
     lookup.assert_awaited_once()
+
+
+def test_activation_requires_contact_but_existing_card_remains_readable(order):
+    from ugc_bot.application.creator_offer_cards import (
+        validate_creator_card_activation,
+    )
+
+    validate_creator_card_activation(order)
+    missing = replace(
+        order, creator_offer_card={**order.creator_offer_card, "contact": ""}
+    )
+    with pytest.raises(ValueError, match="Telegram ответственного"):
+        validate_creator_card_activation(missing)
+    assert render_saved_offer(missing, "ru").saved_offer
+
+
+@pytest.mark.asyncio
+async def test_workspace_uses_selected_role_only_and_checks_dispatch(
+    order, creator
+):
+    from ugc_bot.application.creator_order_view import read_creator_order
+
+    lookup = AsyncMock(
+        return_value=SimpleNamespace(accepted=True, in_offer=True)
+    )
+    services = (
+        SimpleNamespace(
+            dispatch_repo=SimpleNamespace(get_by_order_and_blogger=lookup)
+        ),
+        SimpleNamespace(get_order=AsyncMock()),
+        SimpleNamespace(get_user_by_id=AsyncMock()),
+    )
+    fields = {
+        **order.creator_offer_card,
+        "brief": "Полное задание",
+        "communication_role": "manager",
+        "manager_contact": "@manager_work",
+        "client_contact": "@unused_client",
+    }
+    services[1].get_order.return_value = replace(
+        order, creator_offer_card=fields
+    )
+    args = (order.order_id, creator, *services, "ru", "@team_support")
+    view = await read_creator_order(*args)
+    assert view.contact == "https://t.me/manager_work"
+    assert view.contact_label == "Написать менеджеру"
+    assert view.support == "https://t.me/team_support"
+    assert (view.brief, view.document) == ("Полное задание", order.brief_link)
+    services[1].get_order.return_value = replace(
+        order, creator_offer_card={**fields, "manager_contact": ""}
+    )
+    missing = await read_creator_order(*args)
+    assert missing.contact is None and "пока не указан" in missing.summary
+    services[2].get_user_by_id.assert_not_awaited()
+    for accepted, selected in ((True, False), (False, True), (None, True)):
+        lookup.return_value = SimpleNamespace(
+            accepted=accepted, in_offer=selected
+        )
+        assert await read_creator_order(*args) is None

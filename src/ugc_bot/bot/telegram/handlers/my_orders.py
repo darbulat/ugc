@@ -11,6 +11,11 @@ from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
+from ugc_bot.application.creator_order_view import (
+    CreatorOrderView,
+    creator_order_title,
+    read_creator_order,
+)
 from ugc_bot.application.messenger.dto import (
     Button,
     Keyboard,
@@ -37,6 +42,7 @@ from ugc_bot.application.services.order_cancellation_service import (
 from ugc_bot.application.services.order_service import OrderService
 from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
+from ugc_bot.bot.creator_order_buttons import creator_order_button
 from ugc_bot.bot.customer_actions import order_number
 from ugc_bot.bot.customer_intake import principal_for
 from ugc_bot.bot.telegram.filters import TextEqualsKey
@@ -177,6 +183,23 @@ _MY_ORDERS_CALLBACK_PREFIX = "my_orders:"
 _MY_ORDERS_BLOGGER_CALLBACK_PREFIX = "my_orders_blogger:"
 
 
+async def _selected_orders(
+    blogger_id: UUID, responses: OfferResponseService, orders: OrderService
+) -> list[tuple[Order, OfferDispatch]]:
+    selected = await responses.list_by_blogger(blogger_id, in_offer_only=True)
+    pairs = []
+    for response in sorted(
+        selected,
+        key=lambda r: (r.updated_at or r.created_at, r.created_at),
+        reverse=True,
+    ):
+        if response.accepted:
+            order = await orders.get_order(response.order_id)
+            if order is not None:
+                pairs.append((order, response))
+    return pairs
+
+
 async def _send_my_orders_content(
     incoming,
     state: FSMContext,
@@ -275,18 +298,9 @@ async def _send_my_orders_content(
             )
 
     if blogger is not None:
-        responses = await offer_response_service.list_by_blogger(
-            user.user_id, in_offer_only=True
+        order_responses = await _selected_orders(
+            user.user_id, offer_response_service, order_service
         )
-        order_responses = []
-        for resp in sorted(
-            responses,
-            key=lambda r: (r.updated_at or r.created_at, r.created_at),
-            reverse=True,
-        ):
-            order = await order_service.get_order(resp.order_id)
-            if order is not None:
-                order_responses.append((order, resp))
         if order_responses:
             text, keyboard = _render_blogger_orders_page(
                 order_responses,
@@ -294,6 +308,7 @@ async def _send_my_orders_content(
                 currency_map=currency_map,
                 default_currency_symbol=config.market.currency_symbol,
                 texts=order_texts,
+                locale=locale,
             )
             await messenger_client.send_text(
                 chat_id=incoming.chat_id, text=text, keyboard=keyboard
@@ -524,24 +539,16 @@ async def paginate_orders(
             page = int(raw)
         except ValueError:
             page = 1
-        responses = await offer_response_service.list_by_blogger(
-            user.user_id, in_offer_only=True
+        order_responses = await _selected_orders(
+            user.user_id, offer_response_service, order_service
         )
-        order_responses = []
-        for resp in sorted(
-            responses,
-            key=lambda r: (r.updated_at or r.created_at, r.created_at),
-            reverse=True,
-        ):
-            order = await order_service.get_order(resp.order_id)
-            if order is not None:
-                order_responses.append((order, resp))
         text, keyboard = _render_blogger_orders_page(
             order_responses,
             page=page,
             currency_map=currency_map,
             default_currency_symbol=config.market.currency_symbol,
             texts=order_texts,
+            locale=locale,
         )
     else:
         raw = data.split(_MY_ORDERS_CALLBACK_PREFIX, 1)[-1]
@@ -856,6 +863,7 @@ def _render_blogger_orders_page(
     currency_map: dict[str, str] | None = None,
     default_currency_symbol: str = "₽",
     texts: dict[str, str] | None = None,
+    locale: str = "ru",
 ) -> tuple[str, Keyboard]:
     """Render paginated list of orders the blogger responded to."""
     t = texts or {}
@@ -893,15 +901,22 @@ def _render_blogger_orders_page(
         )
         sym = cur_map.get(order.currency, default_currency_symbol)
         order_lines = [
-            f"№ {creation_number}",
+            f"№ {creation_number} · {creator_order_title(order)}",
+            "Отклик принят в подборку"
+            if locale.startswith("ru")
+            else "Response selected",
             status_line,
             format_line,
             *_format_price_and_barter(order, sym, t),
-            t.get("msg_order_link", "Ссылка на проект: {link}").format(
-                link=order.product_link
-            ),
         ]
         lines.append("\n".join(order_lines))
+        buttons_rows.append(
+            [
+                creator_order_button(
+                    order.order_id, locale, page=page, number=creation_number
+                )
+            ]
+        )
 
     btn_back = t.get("btn_back_arrow", "⬅️ Назад")
     btn_forward = t.get("btn_forward_arrow", "Вперед ➡️")
@@ -925,3 +940,154 @@ def _render_blogger_orders_page(
 
     keyboard = Keyboard(kind=KeyboardKind.INLINE, rows=buttons_rows)
     return "\n\n".join(lines), keyboard
+
+
+def _creator_workspace_page(
+    view: CreatorOrderView,
+    order_id: UUID,
+    action: str,
+    page: int,
+    part: int,
+    locale: str,
+) -> tuple[str, Keyboard]:
+    ru = locale.startswith("ru")
+    brief = action == "brief"
+    heading = (
+        ("ТЗ и материалы" if ru else "Brief and materials")
+        if brief
+        else view.title
+    )
+    body = view.brief if brief else view.summary
+    # Keep even all-emoji legacy descriptions below Telegram's UTF-16 limit.
+    chunk = 1800
+    last = max(0, (len(body) - 1) // chunk)
+    part = min(max(0, part), last)
+    text = (heading + "\n\n" + body[part * chunk : (part + 1) * chunk]).strip()
+    rows: list[list[Button]] = []
+
+    def button(label: str, mode: str, offset: int = 0) -> Button:
+        return Button(
+            label, callback_data=f"cw:{mode}:{order_id.hex}:{page}:{offset}"
+        )
+
+    nav = []
+    mode = "brief" if brief else "card"
+    if part:
+        nav.append(button("←", mode, part - 1))
+    if part < last:
+        nav.append(button("→", mode, part + 1))
+    if nav:
+        rows.append(nav)
+    if brief:
+        if view.document:
+            rows.append(
+                [
+                    Button(
+                        "Документ с ТЗ" if ru else "Brief document",
+                        url=view.document,
+                    )
+                ]
+            )
+        if view.product:
+            rows.append(
+                [
+                    Button(
+                        "Карточка товара" if ru else "Product page",
+                        url=view.product,
+                    )
+                ]
+            )
+    else:
+        rows.append(
+            [button("Открыть полное ТЗ" if ru else "Open full brief", "brief")]
+        )
+    if view.contact:
+        rows.append([Button(view.contact_label, url=view.contact)])
+    rows.append(
+        [Button("Поддержка UMC" if ru else "UMC support", url=view.support)]
+    )
+    if brief:
+        rows.append([button("← К заказу" if ru else "← Order", "card")])
+    rows.append(
+        [
+            Button(
+                "← Мои заказы" if ru else "← My orders",
+                callback_data=f"{_MY_ORDERS_BLOGGER_CALLBACK_PREFIX}{page}",
+            )
+        ]
+    )
+    return text, Keyboard(KeyboardKind.INLINE, rows)
+
+
+@router.callback_query(lambda c: (c.data or "").startswith("cw:"))
+async def open_creator_order(
+    callback: CallbackQuery,
+    user_role_service: UserRoleService,
+    offer_response_service: OfferResponseService,
+    order_service: OrderService,
+    config: AppConfig,
+    user_locale: str = "ru",
+    messenger_client: MessengerClient | None = None,
+    event_adapter: MessengerEventAdapter | None = None,
+) -> None:
+    messenger, adapter = resolve_messenger_dependencies(
+        callback, messenger_client, event_adapter
+    )
+    incoming = adapter.from_callback(callback)
+    unavailable = (
+        "Заказ недоступен"
+        if user_locale.startswith("ru")
+        else "Order unavailable"
+    )
+    try:
+        _, action, key, page_s, part_s = (incoming.data or "").split(":")
+        order_id, page, part = UUID(key), int(page_s), int(part_s)
+        if (
+            action not in {"entry", "card", "brief"}
+            or incoming.chat_id != incoming.user.external_id
+            or not incoming.message_id
+        ):
+            raise ValueError
+    except ValueError:
+        await messenger.answer_callback(
+            callback_id=incoming.callback_id, text=unavailable
+        )
+        return
+    user = await user_role_service.get_user(
+        external_id=incoming.user.external_id,
+        messenger_type=incoming.user.messenger_type,
+    )
+    view = (
+        await read_creator_order(
+            order_id,
+            user,
+            offer_response_service,
+            order_service,
+            user_role_service,
+            user_locale,
+            config.market.support_contact,
+        )
+        if user
+        else None
+    )
+    if view is None:
+        await messenger.answer_callback(
+            callback_id=incoming.callback_id, text=unavailable
+        )
+        return
+    text, keyboard = _creator_workspace_page(
+        view, order_id, action, page, part, user_locale
+    )
+    await messenger.answer_callback(callback_id=incoming.callback_id)
+    if action == "entry":
+        # The original offer may be a photo or carry publication actions.
+        await messenger.send_text(
+            chat_id=incoming.chat_id, text=text, keyboard=keyboard
+        )
+    else:
+        await messenger.edit_text(
+            chat_id=incoming.chat_id,
+            message_id=incoming.message_id,
+            text=text,
+            keyboard=keyboard,
+        )

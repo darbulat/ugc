@@ -181,6 +181,7 @@ async def test_paid_order_notifies_once_and_activates_only_after_capture(
             .where(OrderModel.order_id == env["order"].order_id)
             .values(
                 creator_offer_card={
+                    "contact": "@test_work_contact",
                     "title": "Ролик для приложения",
                     "task": "Покажи, как пользуешься приложением",
                     "deadline": "В течение недели после согласования",

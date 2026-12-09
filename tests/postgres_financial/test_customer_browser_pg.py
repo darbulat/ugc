@@ -224,6 +224,7 @@ async def _capture_and_activate(
             .where(OrderModel.order_id == order_id)
             .values(
                 creator_offer_card={
+                    "contact": "@test_work_contact",
                     "title": "Сторис о приложении",
                     "task": "Покажи в сторис, как пользуешься приложением",
                     "deadline": "Через три дня после согласования",

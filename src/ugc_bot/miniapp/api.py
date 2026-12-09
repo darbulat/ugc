@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date
+from time import time
 from typing import Any, Literal
 from urllib.parse import parse_qsl
 from uuid import UUID
@@ -14,6 +15,11 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import AnyHttpUrl, BaseModel, Field
 
+from ugc_bot.application.creator_order_view import (
+    CreatorOrderView,
+    creator_order_title,
+    read_creator_order,
+)
 from ugc_bot.application.errors import (
     AdvertiserRegistrationError,
     BloggerRegistrationError,
@@ -127,6 +133,7 @@ from ugc_bot.miniapp.payout_api import create_payout_router
 from ugc_bot.miniapp.payout_view_api import create_payout_view_router
 from ugc_bot.miniapp.principal import (
     SignedMiniAppRequest,
+    require_recent_init_data,
     with_recent_init_data,
 )
 from ugc_bot.miniapp.publication_results_api import (
@@ -1901,7 +1908,7 @@ async def list_creator_orders(
         key=lambda r: (r.updated_at or r.created_at, r.created_at),
         reverse=True,
     ):
-        if resp.order_id in seen_order_ids:
+        if not resp.accepted or resp.order_id in seen_order_ids:
             continue
         seen_order_ids.add(resp.order_id)
         order = await order_service.get_order(resp.order_id)
@@ -1911,6 +1918,7 @@ async def list_creator_orders(
             OrderListItem(
                 order_id=str(order.order_id),
                 status=order.status.value,
+                public_title=creator_order_title(order),
                 product_link=order.product_link,
                 price=float(order.price),
                 order_type=order.order_type.value,
@@ -1920,6 +1928,39 @@ async def list_creator_orders(
             )
         )
     return OrdersListResponse(orders=items)
+
+
+@router.post("/orders/creator/get", response_model=CreatorOrderView)
+async def get_creator_order(
+    request: Request, body: GetOrderRequest
+) -> CreatorOrderView:
+    require_recent_init_data(body.init_data, now=time())
+    external_id = _get_external_id(
+        request, body.init_data, platform=body.platform
+    )
+    dispatcher = request.app.state.dispatcher
+    users = dispatcher["user_role_service"]
+    viewer = await users.get_user(
+        external_id=external_id,
+        messenger_type=_get_messenger_type(body.platform),
+    )
+    try:
+        order_id = UUID(body.order_id)
+    except ValueError:
+        raise HTTPException(404, "Order not found") from None
+    if viewer:
+        view = await read_creator_order(
+            order_id,
+            viewer,
+            dispatcher["offer_response_service"],
+            dispatcher["order_service"],
+            users,
+            viewer.language or request.app.state.config.market.default_locale,
+            request.app.state.config.market.support_contact,
+        )
+        if view:
+            return view
+    raise HTTPException(404, "Order not found")
 
 
 @router.post("/orders/get", response_model=OrderDetailResponse)
