@@ -489,6 +489,7 @@ async def test_closed_order_bank_transfer_is_accounted_once_without_delivery(
                 amount_minor=amount,
                 state="pending",
                 created_at=datetime.now(timezone.utc),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=2),
             )
         )
         assert await bank_transfer_view(session, oid) is None
