@@ -2544,3 +2544,56 @@ def test_login_rejects_external_return_target(monkeypatch, target) -> None:
     )
     assert login.status_code == 302
     assert login.headers["location"] in ("/admin/", "http://testserver/admin/")
+
+
+def test_closed_order_bank_transfer_action(monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    order_id = uuid4()
+    receipt = {"amount_minor": 500000, "recorded_at": None}
+    client = _build_admin_client(
+        monkeypatch,
+        dashboard_payload={},
+        creators=[],
+        advertisers=[],
+        orders=[],
+        order_card={
+            "order_id": str(order_id),
+            "status_label": "closed",
+            "bank_transfer": receipt,
+        },
+    )
+    action = AsyncMock(return_value=True)
+    monkeypatch.setattr(AdminDashboardService, "confirm_bank_transfer", action)
+    path = f"/admin/orders/{order_id}"
+    url = path + "/bank-transfer"
+    page = client.get(path).text
+    assert "Получен банковский перевод" in page and "Учесть 5 000 ₽" in page
+    assert client.post(url, data={"amount_minor": "500000"}).status_code == 403
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page)[1]
+    data = {"csrf_token": token, "amount_minor": "500000"}
+    assert (
+        client.post(url, data=data | {"amount_minor": "-1"}).status_code == 422
+    )
+    action.assert_not_awaited()
+    response = client.post(url, data=data, follow_redirects=False)
+    assert response.status_code == 303 and response.headers[
+        "location"
+    ].endswith("#bank-transfer")
+    assert action.await_args.args[:2] == (order_id, 500000)
+    assert action.await_args.args[2]
+    action.return_value = False
+    assert client.post(url, data=data).status_code == 409
+    receipt.update(
+        recorded_at=datetime.now(timezone.utc), recorded_by="operator"
+    )
+    page = client.get(path).text
+    assert (
+        "Оплачено переводом · 5 000 ₽" in page and "Учесть 5 000 ₽" not in page
+    )
+    monkeypatch.setattr(
+        AdminAuth, "authenticate", AsyncMock(return_value=False)
+    )
+    assert client.post(url, data=data).status_code == 401
+    assert action.await_count == 2

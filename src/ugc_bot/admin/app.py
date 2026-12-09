@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import logging
+import re
 from collections.abc import Sequence
 from contextlib import suppress
 from datetime import datetime, timezone
@@ -148,6 +149,7 @@ from ugc_bot.application.services.referral_income_service import (
     ReferralIncomeService,
 )
 from ugc_bot.application.services.user_role_service import UserRoleService
+from ugc_bot.bot.customer_intake import format_rubles
 from ugc_bot.config import AppConfig, load_config
 from ugc_bot.container import Container
 from ugc_bot.domain.enums import (
@@ -731,6 +733,7 @@ def _build_templates(app: FastAPI, zone: ZoneInfo) -> Jinja2Templates:
     templates = Jinja2Templates(
         directory=str(Path(__file__).parent / "templates")
     )
+    templates.env.filters["rubles_from_minor"] = format_rubles
     templates.env.globals["order_return_url"] = _order_return_url
     templates.env.globals["admin_asset"] = _admin_asset
     templates.env.globals["admin_action_token"] = _admin_action_token
@@ -1688,6 +1691,34 @@ def _make_require_admin(auth: AdminAuth):
             raise HTTPException(status_code=401, detail="Не авторизован")
 
     return _require_admin
+
+
+def _register_bank_transfer_action(
+    app, auth, dashboard_service, admin_username
+):
+    @app.post(
+        "/admin/orders/{order_id}/bank-transfer",
+        dependencies=[Depends(_make_require_admin(auth))],
+    )
+    async def confirm_order_bank_transfer(request: Request, order_id: UUID):
+        await _require_action_token(request)
+        value = (await request.form()).get("amount_minor")
+        if not isinstance(value, str) or not re.fullmatch(
+            r"[1-9][0-9]{0,18}", value
+        ):
+            raise HTTPException(422, "Обновите карточку и проверьте сумму.")
+        saved = await dashboard_service.confirm_bank_transfer(
+            order_id, int(value), admin_username
+        )
+        if not saved:
+            raise HTTPException(
+                409, "Состояние оплаты изменилось. Обновите карточку заказа."
+            )
+        destination = request.url_for("admin_order_detail", order_id=order_id)
+        destination = destination.include_query_params(
+            return_to=_order_return_url(request)
+        )
+        return RedirectResponse(f"{destination}#bank-transfer", status_code=303)
 
 
 def _register_browser_checkout_action(app: FastAPI, auth: AdminAuth) -> None:
@@ -4755,6 +4786,9 @@ def create_admin_app() -> FastAPI:
     _register_order_worklist_action(app, auth, engine, admin_cache)
     _register_order_closure_action(app, auth, engine)
     _register_browser_checkout_action(app, auth)
+    _register_bank_transfer_action(
+        app, auth, dashboard_service, config.admin.admin_username
+    )
     _register_complaint_action(app, auth, engine, admin_cache)
 
     admin = EnumAwareAdmin(

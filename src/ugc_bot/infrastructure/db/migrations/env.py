@@ -14,6 +14,7 @@ from ugc_bot.infrastructure.db import (  # noqa: F401
     manager_application_models,
     messenger_attribution,
     models,
+    order_bank_transfers,
     order_review_models,
     order_summary_models,
     publication_result_models,
