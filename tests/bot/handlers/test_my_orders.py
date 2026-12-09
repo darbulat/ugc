@@ -1881,6 +1881,44 @@ async def test_paginate_orders_blogger(
         row[0].url == order.product_link for row in brief["keyboard"].rows
     )
 
+    # Reopen from the original photo without replacing its keyboard or caption.
+    await open_view(f"cw:entry:{order.order_id.hex}:1:0")
+    assert messenger_client.sent_text[-1]["text"] == card["text"]
+    before = len(messenger_client.edited_text)
+    for data in (
+        "cw:bad",
+        f"cw:unknown:{order.order_id.hex}:1:0",
+        f"cw:brief:{uuid4().hex}:1:0",
+    ):
+        await open_view(data)
+        assert (
+            messenger_client.answered_callbacks[-1]["text"]
+            == "Заказ недоступен"
+        )
+    assert len(messenger_client.edited_text) == before
+
+    # Legacy descriptions can exceed Telegram's UTF-16 message limit.
+    expanded = replace(
+        order,
+        offer_text="🎬" * 1800 + "Финальная сцена",
+        brief_link="https://example.test/brief",
+    )
+    await order_repo.save(expanded)
+    first = await open_view(actions[0].callback_data)
+    next_page = first["keyboard"].rows[0][0]
+    assert next_page.text == "→" and "Финальная сцена" not in first["text"]
+    assert len(first["text"].encode("utf-16-le")) // 2 <= 4096
+    last = await open_view(next_page.callback_data)
+    assert (
+        "Финальная сцена" in last["text"]
+        and last["keyboard"].rows[0][0].text == "←"
+    )
+    assert any(
+        btn.url == expanded.brief_link
+        for row in last["keyboard"].rows
+        for btn in row
+    )
+
 
 def test_format_price() -> None:
     """_format_price uses space as thousands separator and ruble sign."""

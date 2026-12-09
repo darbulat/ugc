@@ -1334,6 +1334,15 @@ async def test_workspace_uses_selected_role_only_and_checks_dispatch(
     missing = await read_creator_order(*args)
     assert missing.contact is None and "пока не указан" in missing.summary
     services[2].get_user_by_id.assert_not_awaited()
+    blocked = replace(creator, status=UserStatus.BLOCKED)
+    assert (
+        await read_creator_order(
+            order.order_id, blocked, *services, "ru", "@team_support"
+        )
+        is None
+    )
+    services[1].get_order.return_value = None
+    assert await read_creator_order(*args) is None
     for accepted, selected in ((True, False), (False, True), (None, True)):
         lookup.return_value = SimpleNamespace(
             accepted=accepted, in_offer=selected

@@ -1625,6 +1625,10 @@ def test_miniapp_api_orders_list_creator_success(client: TestClient) -> None:
     assert view.json()["brief"] == order.offer_text
     assert view.json()["contact"] == "https://t.me/legacy_owner"
     lookup.assert_awaited_once_with(order_id, user_id)
+    assert (
+        client.post(url, json={**body, "order_id": "unavailable"}).status_code
+        == 404
+    )
     lookup.return_value = None
     assert client.post(url, json=body).status_code == 404
     assert (
