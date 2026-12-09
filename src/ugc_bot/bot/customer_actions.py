@@ -1,8 +1,10 @@
 """Customer help, rich services entry and reminder consent on both channels."""
 
+from urllib.parse import quote, urlencode
 from uuid import UUID, uuid4
 
 from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.bot.customer_intake import principal_for
 from ugc_bot.bot.texts.defaults.customer import customer_text
 from ugc_bot.domain.customer_workflows import (
@@ -18,6 +20,13 @@ PAYMENT_SUPPORT_PREFIX = "customer:payment_help:"
 
 def order_number(order_id: UUID) -> str:
     return order_id.hex[:8].upper()
+
+
+def payment_contact_button(order_id: UUID, label: str) -> Button:
+    draft = urlencode(
+        {"text": f"{label} · №{order_number(order_id)}"}, quote_via=quote
+    )
+    return Button(text=label, url=f"https://t.me/usemycontent?{draft}")
 
 
 async def resolve_customer(incoming, roles):
@@ -75,6 +84,14 @@ async def begin_support(
             ),
         )
         return
+    locale = getattr(user, "language", "ru")
+    keyboard = None
+    if payment:
+        payment_issue(order_id, "buyer_report")
+        contact = payment_contact_button(
+            order_id, customer_text(locale, "payment_help")
+        )
+        keyboard = Keyboard(kind=KeyboardKind.INLINE, rows=[[contact]])
     await state.update_data(
         support_order_id=str(order_id),
         support_operation_key=str(uuid4()),
@@ -90,6 +107,7 @@ async def begin_support(
             "payment_help_reason" if payment else "customer_reason",
             number=order_number(order_id),
         ),
+        keyboard=keyboard,
     )
 
 

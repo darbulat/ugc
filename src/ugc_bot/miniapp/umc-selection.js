@@ -278,7 +278,19 @@
       }
       var title=words().payTotal+(total?' '+checkoutMoney(total,data.currency||'RUB'):'');
       link(checkout,data.checkout_url,title);
-      checkout.lastElementChild.className='btn';
+      var payLink=checkout.lastElementChild;
+      payLink.className='btn';
+      if(window.__miniapp_platform==='telegram'){
+        payLink.target='_self';
+        payLink.addEventListener('click',function(event){
+          var app=window.Telegram?.WebApp;
+          if(typeof app?.openLink!=='function')return;
+          try {
+            app.openLink(payLink.href);
+            event.preventDefault();
+          } catch (_) { /* Follow the same link in older clients. */ }
+        });
+      }
     }
     return checkout;
   }

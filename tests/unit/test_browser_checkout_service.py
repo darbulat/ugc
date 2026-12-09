@@ -86,6 +86,7 @@ async def test_invoice_never_reissued_after_expiry_or_explicit_rejection(
 ):
     claim = SimpleNamespace(
         invoice_id=None,
+        order_id=uuid4(),
         expires_at=datetime.now(timezone.utc)
         + timedelta(minutes=-5 if expired else 5),
     )

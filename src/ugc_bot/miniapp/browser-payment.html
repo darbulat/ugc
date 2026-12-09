@@ -39,6 +39,13 @@
       <button type="submit">Перейти к оплате</button>
     </form>
     <a id="payment-link" rel="noreferrer" hidden>Перейти в ЮKassa</a>
+    <details id="external-browser" hidden>
+      <summary>Открыть оплату в другом браузере</summary>
+      <p>Если окно банка не открылось, скопируйте ссылку на этот заказ и откройте её в Safari или Chrome.</p>
+      <button id="copy-order-link" type="button">Скопировать ссылку на оплату</button>
+      <input id="order-link" type="url" aria-label="Ссылка на оплату" readonly hidden>
+      <span id="copy-status" aria-live="polite"></span>
+    </details>
     <p id="error" role="alert" hidden></p>
     <a id="payment-help" href="https://t.me/usemycontent" target="_blank" rel="noopener noreferrer">Не получилось оплатить</a>
   </main>

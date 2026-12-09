@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import UUID4, BaseModel, Field
 
 from ugc_bot.application.errors import OrderCreationError
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.infrastructure.db.legal_evidence import OFFER_VERSION
 from ugc_bot.legal import explicit_for, offer_link, offer_required
 
@@ -71,6 +72,19 @@ async def _status(request, checkout, body):
 async def browser_payment_status(request: Request, body: PaymentLink):
     checkout = _checkout(request, body)
     return await _status(request, checkout, body)
+
+
+@router.post("/help")
+async def browser_payment_help(request: Request, body: PaymentLink):
+    checkout = _checkout(request, body)
+    if checkout is not None:
+        try:
+            _, order_id = await checkout.legal_subject(body.token)
+        except LookupError:
+            pass
+        else:
+            payment_issue(order_id, "buyer_report")
+    return JSONResponse({}, headers=_HEADERS)
 
 
 @router.post("/start")

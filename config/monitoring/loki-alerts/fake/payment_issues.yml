@@ -1,0 +1,31 @@
+groups:
+  - name: payment_issues
+    interval: 30s
+    rules:
+      - alert: CustomerPaymentNeedsAttention
+        expr: |
+          sum by (order_number, reason) (
+            count_over_time(
+              {log_scope="compose_service", service=~"app|app_2|scheduler|combined-scheduler"}
+              |= "UMC payment issue order="
+              | json source="logger", event="message"
+              | source="ugc_bot.application.payment_alerts"
+              | line_format "{{.event}}"
+              | regexp `UMC payment issue order=(?P<order_number>[A-F0-9]{8}) reason=(?P<reason>buyer_report|invoice_failed|invoice_unknown|provider_unavailable|invoice_canceled|capture_review)`
+              | order_number != ""
+              [15m]
+            )
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Проверить оплату заказа №{{ $labels.order_number }}"
+          description: >-
+            {{ if eq $labels.reason "buyer_report" }}Заказчик нажал «Не получилось оплатить».
+            {{ else if eq $labels.reason "invoice_failed" }}Счёт не удалось сформировать.
+            {{ else if eq $labels.reason "invoice_unknown" }}Выдача счёта в Telegram не подтверждена.
+            {{ else if eq $labels.reason "provider_unavailable" }}Не удалось получить ответ ЮKassa.
+            {{ else if eq $labels.reason "invoice_canceled" }}ЮKassa закрыла счёт без подтверждённой оплаты.
+            {{ else }}Оплата требует сверки.{{ end }}
+            Откройте заказ в админке UMC и сверьте статус с ЮKassa.
+            Закрытие алерта означает прекращение сигнала.

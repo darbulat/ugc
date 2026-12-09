@@ -81,6 +81,7 @@ async def test_bot_checkout_only_uses_current_v1_coordinator(case):
             view=AsyncMock(
                 return_value={
                     "telegram_disabled": True,
+                    "state": "pending",
                     "url": "https://bot.example.test/miniapp/browser-payment.html#test",
                 }
             )
@@ -101,11 +102,13 @@ async def test_bot_checkout_only_uses_current_v1_coordinator(case):
         }
         assert expected[case] in message["text"]
         [[button]] = message["keyboard"].rows
-        assert button.url.startswith("https://t.me/usemycontent?text=")
-        assert order_id.hex[:8].upper() in button.url
-        assert button.callback_data is None
+        assert button.callback_data == f"customer:payment_help:{order_id}"
     if case == "combined":
         message = messenger.send_text.await_args.kwargs
-        payment, help_button = message["keyboard"].rows
+        payment, company, help_button = message["keyboard"].rows
+        assert company[0].text == "Request a company invoice"
+        assert order_id.hex[:8].upper() in company[0].url
         assert payment[0].url.endswith("/miniapp/browser-payment.html#test")
-        assert help_button[0].url.startswith("https://t.me/usemycontent?text=")
+        assert (
+            help_button[0].callback_data == f"customer:payment_help:{order_id}"
+        )

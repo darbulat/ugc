@@ -8,6 +8,7 @@ from ugc_bot.application.checkout_ports import (
     CheckoutRepository,
     InvoiceLinkGateway,
 )
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.application.ports import TransactionManager
 from ugc_bot.domain.checkout import (
     CheckoutActor,
@@ -67,10 +68,12 @@ class CheckoutService:
             outcome = "ready"
         except LinkRejected:
             outcome = "failed"
+            payment_issue(order_id, "invoice_failed")
         except Exception:
             # Network errors/invalid returned URL never prove a failed charge.
             # No automatic retry of even this nonmonetary operation.
             outcome = "unknown"
+            payment_issue(order_id, "invoice_unknown")
         async with self.transactions.transaction() as session:
             return await self.repository.complete(
                 prepared, outcome=outcome, url=url, session=session

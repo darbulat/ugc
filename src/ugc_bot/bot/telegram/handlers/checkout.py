@@ -5,6 +5,7 @@ from dataclasses import replace
 from ugc_bot.application.errors import OrderCreationError
 from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
 from ugc_bot.bot.telegram.handlers.order_controls import (
+    company_invoice_button,
     payment_help_button,
     payment_help_keyboard,
 )
@@ -145,6 +146,11 @@ async def _send_browser_checkout(
         await browser.view(order_id, client_id=client_id) if browser else None
     )
     if view and view["telegram_disabled"] and view["url"]:
+        invoice_rows = (
+            [[company_invoice_button(order_id, locale)]]
+            if view["state"] in {"available", "pending", "failed", "canceled"}
+            else []
+        )
         await messenger.send_text(
             chat_id=incoming.chat_id,
             text=copy[0],
@@ -152,6 +158,7 @@ async def _send_browser_checkout(
                 kind=KeyboardKind.INLINE,
                 rows=[
                     [Button(text=copy[1], url=view["url"])],
+                    *invoice_rows,
                     [payment_help_button(order_id, locale)],
                 ],
             ),

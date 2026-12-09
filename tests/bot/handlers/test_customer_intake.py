@@ -1390,7 +1390,17 @@ async def test_telegram_consultation_adds_one_choice_and_keeps_selection_price(
         assert amount in buttons[0][0].text
         assert buttons[0][0].url == "https://example.test/payment"
         assert buttons[0][0].callback_data is None
-        assert len(buttons) == 3
+        assert len(buttons) == 4
+        company = buttons[1][0]
+        assert company.text == "Запросить счёт для компании"
+        assert (
+            intake.create.return_value.order_id.hex[:8].upper() in company.url
+        )
+        assert "%20" in company.url and "+" not in company.url
+        assert (
+            buttons[-1][0].callback_data
+            == f"customer:payment_help:{intake.create.return_value.order_id}"
+        )
         assert "отдельными платежами" not in confirmation["text"]
     else:
         assert "17 000 ₽" in buttons[0][0].text
