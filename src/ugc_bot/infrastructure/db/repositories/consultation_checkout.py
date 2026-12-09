@@ -83,6 +83,10 @@ class SqlConsultationCheckout(BrowserAttemptClaims):
             )
         ).one_or_none()
 
+    async def legal_subject(self, token, *, session):
+        order = await self._order(_session(session), token)
+        return order.advertiser_id, order.order_id
+
     async def buyer_view(self, token, *, session):
         db = _session(session)
         order = await self._order(db, token)

@@ -52,10 +52,9 @@ async def test_only_new_orders_show_cancel_and_payment_help(order_repo):
     assert callbacks == {
         f"pay_order:{orders[0].order_id}",
         f"{CANCEL_ORDER_PREFIX}{orders[0].order_id}",
+        f"{PAYMENT_SUPPORT_PREFIX}{orders[0].order_id}",
     }
-    assert [button.url for button in buttons if button.url] == [
-        payment_help_button(orders[0].order_id, "ru").url
-    ]
+    assert not any(button.url for button in buttons)
 
 
 @pytest.mark.asyncio
@@ -93,7 +92,7 @@ async def test_cancel_prompts_then_shows_payment_help_when_checkout_wins(
 
 @pytest.mark.asyncio
 async def test_payment_help_reuses_order_and_telegram_contact(
-    messenger_client, event_adapter
+    messenger_client, event_adapter, caplog
 ):
     user, user_id, order_id = FakeUser(112233, "client"), uuid4(), uuid4()
     roles = SimpleNamespace(
@@ -121,6 +120,12 @@ async def test_payment_help_reuses_order_and_telegram_contact(
         event_adapter,
     )
     assert order_id.hex[:8].upper() in messenger_client.sent_text[-1]["text"]
+    assert (
+        f"order={order_id.hex[:8].upper()} reason=buyer_report" in caplog.text
+    )
+    contact = messenger_client.sent_text[-1]["keyboard"].rows[0][0]
+    assert contact.url.startswith("https://t.me/usemycontent?text=")
+    assert "%20" in contact.url and "+" not in contact.url
     await handle_customer_problem_reason(
         FakeMessage(text="Не открывается счёт", user=user),
         state,

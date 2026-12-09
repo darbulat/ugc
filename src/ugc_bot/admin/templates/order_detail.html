@@ -168,10 +168,10 @@
           <input id="browser-payment-url" type="url" value="{{ browser_payment.url }}" readonly size="48">
           <button class="admin-button" type="button" id="copy-browser-payment">Скопировать ссылку</button>
           <button class="admin-button" type="button" id="copy-browser-message">Скопировать сообщение клиенту</button>
-          <textarea id="browser-payment-message" rows="5" readonly hidden>Добрый день! Заказ №{{ (order.order_id|string)[:8]|upper }} можно оплатить через ЮKassa в браузере.
+          <textarea id="browser-payment-message" rows="5" readonly hidden>Добрый день! Это ссылка на оплату и статус заказа №{{ (order.order_id|string)[:8]|upper }}.
 {{ browser_payment.url }}
 
-Откройте ссылку в браузере и введите email для чека. После оплаты статус заказа обновится автоматически.</textarea>
+{% if payment_state == 'pending' %}Откройте ссылку в Safari или Chrome. На странице заказа нажмите «Перейти в ЮKassa». Если банк уже показал списание, дождитесь обновления статуса заказа.{% elif payment_state == 'review' %}Мы сверяем результат оплаты. По ссылке можно проверить статус заказа.{% else %}Откройте ссылку в браузере. Если появится форма, введите email для чека. После оплаты статус заказа обновится автоматически.{% endif %}</textarea>
           <span id="browser-copy-feedback" role="status"></span>
           <script>
             function copyBrowserPayment(buttonId, inputId, label) {

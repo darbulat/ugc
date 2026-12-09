@@ -155,3 +155,25 @@ def test_new_buyer_must_accept_offer_before_browser_payment():
     app.state.dispatcher = {}
     status = client.post(path + "/status", json=payload)
     assert status.json() == {"state": "available"}
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_browser_help_logs_only_verified_order_number(valid, caplog):
+    token, client_id, order_id = uuid4(), uuid4(), uuid4()
+    checkout = SimpleNamespace(
+        legal_subject=AsyncMock(
+            return_value=(client_id, order_id),
+            side_effect=None if valid else LookupError(),
+        )
+    )
+    app = FastAPI()
+    app.include_router(router, prefix="/miniapp")
+    app.state.browser_checkout = checkout
+    response = TestClient(app).post(
+        "/miniapp/api/browser-payment/help", json={"token": str(token)}
+    )
+    assert response.status_code == 200 and response.json() == {}
+    assert (
+        f"order={order_id.hex[:8].upper()} reason=buyer_report" in caplog.text
+    ) is valid
+    assert str(token) not in caplog.text and str(client_id) not in caplog.text

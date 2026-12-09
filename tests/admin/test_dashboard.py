@@ -905,6 +905,15 @@ def test_admin_creates_browser_link_with_csrf_and_reads_paid_status(
     detail = client.get(f"/admin/orders/{order_id}").text
     assert link in detail
     assert "Скопировать сообщение клиенту" in detail
+    assert "введите email для чека" in detail
+    checkout.view.return_value["state"] = "pending"
+    pending = client.get(f"/admin/orders/{order_id}").text
+    assert link in pending and "Перейти в ЮKassa" in pending
+    assert "введите email для чека" not in pending
+    checkout.view.return_value["state"] = "review"
+    review = client.get(f"/admin/orders/{order_id}").text
+    assert "Мы сверяем результат оплаты" in review
+    assert "Перейти в ЮKassa" not in review
     assert "Переключить на оплату в браузере" not in detail
     review_link = (
         f"https://t.me/synthetic_bot?startapp=payreview_{order_id.hex}"

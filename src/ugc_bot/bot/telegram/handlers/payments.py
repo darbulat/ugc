@@ -25,6 +25,7 @@ from ugc_bot.application.messenger.ports import (
     MessengerEventAdapter,
     PaymentProvider,
 )
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.application.services.admin_notification_service import (
     notify_admins_about_order_paid,
 )
@@ -176,6 +177,7 @@ async def send_order_invoice(
             ),
         )
     except Exception:
+        payment_issue(order_id, "invoice_unknown")
         logger.exception(
             "Failed to send invoice",
             extra={"order_id": str(order_id), "price_minor": price},

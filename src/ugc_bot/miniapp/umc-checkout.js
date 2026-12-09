@@ -79,6 +79,9 @@
     var requestBody=offerVersion?Object.assign({},payload,{offer_version:offerVersion}):payload;
     bridge.request('/financial/orders/'+state.order+(payload.previous_attempt_id?'/invoice/retry':'/invoice'),requestBody).then(function(data){apply(data,generation,true);}).catch(function(){if(generation===state.generation)error.textContent=words().unknown;}).finally(function(){if(generation===state.generation){state.busy=false;render();}});
   }
+  help.addEventListener('click',function(){
+    if(state.order)bridge.request('/financial/orders/'+state.order+'/checkout-help',{}).catch(function(){});
+  });
   action.addEventListener('click',function(){
     if(state.busy||state.nativeOpen||!state.data)return;var d=state.data,wa=host();
     if(platform()==='max'){if(safeHandoff(d.telegram_handoff)&&wa&&typeof wa.openLink==='function')wa.openLink(d.telegram_handoff);return;}

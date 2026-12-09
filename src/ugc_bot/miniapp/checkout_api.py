@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
 from ugc_bot.application.errors import OrderCreationError
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.application.services.checkout_service import CheckoutService
 from ugc_bot.domain.checkout import CheckoutActor
 from ugc_bot.domain.enums import MessengerType
@@ -181,6 +182,17 @@ def create_checkout_router(
         return await execute(
             request, body, partial(_status_with_offer, request, order_id)
         )
+
+    @router.post("/orders/{order_id}/checkout-help")
+    async def help_with_checkout(
+        order_id: UUID, request: Request, body: SignedMiniAppRequest
+    ):
+        async def report(checkout, actor):
+            await checkout.status(order_id, actor)
+            payment_issue(order_id, "buyer_report")
+            return {}
+
+        return await execute(request, body, report)
 
     @router.post("/checkout/authorizations/{authorization_id}/review")
     async def review(

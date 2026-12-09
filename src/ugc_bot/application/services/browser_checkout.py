@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from ugc_bot.application.errors import OrderCreationError
+from ugc_bot.application.payment_alerts import payment_issue
 from ugc_bot.domain.browser_checkout import (
     BROWSER_PAGE_PATH,
     InvoiceRejected,
@@ -115,16 +116,14 @@ class BrowserCheckoutService:
         except InvoiceRejected:
             state = "failed"
         except InvoiceUnavailable:
-            logger.warning(
-                "YooKassa invoice status unavailable",
-                extra={"order_id": str(claim.order_id)},
-            )
+            payment_issue(claim.order_id, "provider_unavailable")
         try:
             async with self.transactions.transaction() as session:
                 await self.repository.finish(
                     claim, invoice, state, session=session
                 )
         except OrderCreationError:
+            payment_issue(claim.order_id, "capture_review")
             logger.error(
                 "Verified browser payment requires reconciliation",
                 extra={"order_id": str(claim.order_id)},
@@ -138,4 +137,9 @@ class BrowserCheckoutService:
                 await self.repository.finish(
                     claim, review, "review", session=session
                 )
+        else:
+            if state == "failed":
+                payment_issue(claim.order_id, "invoice_failed")
+            elif invoice and invoice.state == "canceled":
+                payment_issue(claim.order_id, "invoice_canceled")
         return True

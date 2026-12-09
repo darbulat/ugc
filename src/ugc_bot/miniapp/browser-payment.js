@@ -4,10 +4,23 @@
   const form = document.getElementById("payment-form");
   const email = document.getElementById("email");
   const button = form.querySelector("button");
-  const offer = document.getElementById("payment-offer");
+  let offer = document.getElementById("payment-offer");
+  if (!offer) {
+    // A previous replica or a cached page may still serve the older form.
+    offer = document.createElement("a");
+    offer.id = "payment-offer";
+    offer.target = "_blank";
+    offer.rel = "noopener";
+    offer.hidden = true;
+    offer.textContent = "Договор публичной оферты";
+    button.before(offer);
+  }
   const payment = document.getElementById("payment-link");
   const status = document.getElementById("status");
   const error = document.getElementById("error");
+  const externalBrowser = document.getElementById("external-browser");
+  const orderLink = document.getElementById("order-link");
+  const copyStatus = document.getElementById("copy-status");
   let poll;
   let offerVersion;
   if (consultation) document.querySelector("h1").textContent = "Консультация по запуску UGC · 5 000 ₽";
@@ -36,6 +49,8 @@
     button.textContent = offerVersion ? "Принять оферту и перейти к оплате" : "Перейти к оплате";
     payment.hidden = !data.url;
     if (data.url) payment.href = data.url;
+    else payment.removeAttribute("href");
+    if (externalBrowser) externalBrowser.hidden = form.hidden && payment.hidden;
     if (["creating", "pending", "review", "telegram_pending"].includes(data.state)) {
       poll = setTimeout(() => load("status"), 5000);
     }
@@ -54,11 +69,8 @@
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Не удалось проверить оплату. Попробуйте ещё раз.");
-      if (action === "start" && data.url) {
-        location.assign(data.url);
-        return;
-      }
       render(data);
+      if (action === "start" && data.url) location.assign(data.url);
     } catch (err) {
       error.textContent = err instanceof Error && action === "start"
         ? err.message : "Не удалось проверить заказ. Обновите страницу.";
@@ -67,6 +79,31 @@
       button.disabled = false;
     }
   }
+
+  document.getElementById("copy-order-link")?.addEventListener("click", async () => {
+    const orderUrl = new URL(location.pathname, location.origin);
+    if (consultation) orderUrl.searchParams.set("service", "consultation");
+    orderUrl.hash = token;
+    try {
+      await navigator.clipboard.writeText(orderUrl.href);
+      copyStatus.textContent = "Ссылка скопирована";
+    } catch {
+      orderLink.value = orderUrl.href;
+      orderLink.hidden = false;
+      orderLink.focus();
+      orderLink.select();
+      copyStatus.textContent = "Скопируйте выделенную ссылку";
+    }
+  });
+
+  document.getElementById("payment-help").addEventListener("click", () => {
+    if (!/^[a-f0-9-]{36}$/i.test(token)) return;
+    fetch("./api/browser-payment/help", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token, ...(consultation ? {service: "consultation"} : {})}),
+      keepalive: true
+    }).catch(() => {});
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

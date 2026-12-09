@@ -1,5 +1,6 @@
 """The buyer enters the receipt email on a regular browser payment page."""
 
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -24,7 +25,10 @@ PAYMENT_URL = "https://yookassa.ru/my/i/test/a"
         ("paid", True, False),
     ],
 )
-def test_public_browser_payment_page(page, state, consultation, offer):
+@pytest.mark.parametrize("older_page", [False, True])
+def test_public_browser_payment_page(
+    page, state, consultation, offer, older_page
+):
     token = str(uuid4())
     posts = []
     service = {"service": "consultation"} if consultation else {}
@@ -56,11 +60,20 @@ def test_public_browser_payment_page(page, state, consultation, offer):
                 }
             )
         name = Path(path).name
+        body = (ASSETS / name).read_text()
+        if older_page and name.endswith(".html"):
+            body = re.sub(r'<a id="payment-offer".*?</a>', "", body)
+            body = re.sub(
+                r'<details id="external-browser".*?</details>',
+                "",
+                body,
+                flags=re.S,
+            )
         return route.fulfill(
             content_type="text/html"
             if name.endswith(".html")
             else "application/javascript",
-            body=(ASSETS / name).read_text(),
+            body=body,
         )
 
     page.route("**/*", response)
@@ -104,6 +117,113 @@ def test_public_browser_payment_page(page, state, consultation, offer):
         expect(email).to_be_hidden()
         assert all(not path.endswith("/start") for path, _ in posts)
     assert posts[0][1] == {"token": token, **service}
+
+
+def test_buyer_can_resume_same_invoice_after_interrupted_redirect(page):
+    token = str(uuid4())
+    order_url = f"{UMC}/miniapp/browser-payment.html#{token}"
+    posts = []
+    pending = {"state": "pending", "url": PAYMENT_URL}
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if path.endswith(("/status", "/start")):
+            posts.append(path)
+            return route.fulfill(
+                json={"state": "available"} if len(posts) == 1 else pending
+            )
+        if route.request.url == PAYMENT_URL:
+            # No document is committed, as when a WebView retains the page.
+            return route.fulfill(status=204)
+        name = Path(path).name
+        return route.fulfill(
+            content_type="text/html"
+            if name.endswith(".html")
+            else "application/javascript",
+            body=(ASSETS / name).read_text(),
+        )
+
+    page.route("**/*", respond)
+    page.goto(order_url)
+    page.evaluate(
+        "Object.defineProperty(navigator, 'clipboard', {value: undefined});"
+    )
+    page.get_by_label("Email для чека").fill("buyer@example.test")
+    page.get_by_role("button", name="Перейти к оплате").click()
+    expect(page.get_by_role("link", name="Перейти в ЮKassa")).to_have_attribute(
+        "href", PAYMENT_URL
+    )
+    expect(page.get_by_label("Email для чека")).to_be_hidden()
+    page.get_by_text("Открыть оплату в другом браузере").click()
+    page.get_by_role("button", name="Скопировать ссылку на оплату").click()
+    expect(page.get_by_label("Ссылка на оплату", exact=True)).to_have_value(
+        order_url
+    )
+    page.reload()
+    expect(page.get_by_role("link", name="Перейти в ЮKassa")).to_have_attribute(
+        "href", PAYMENT_URL
+    )
+    assert sum(path.endswith("/start") for path in posts) == 1
+
+
+@pytest.mark.parametrize("bridge_works", [True, False])
+def test_saved_telegram_order_opens_existing_browser_invoice(
+    page, bridge_works
+):
+    from tests.e2e.test_miniapp_design_system import open_app
+    from tests.e2e.test_miniapp_selection_ui import (
+        ORDER,
+        SIGNED,
+        SelectionNetwork,
+    )
+
+    checkout = f"{UMC}/miniapp/browser-payment.html#{uuid4()}"
+
+    class CombinedOrder(SelectionNetwork):
+        def route(self, route):
+            path = urlsplit(route.request.url).path
+            if path.endswith(f"/orders/{ORDER}/selection"):
+                return route.fulfill(
+                    json={
+                        "order_id": ORDER,
+                        "policy_version": "v1",
+                        "positions": self.positions,
+                        "combined_checkout": True,
+                        "checkout_url": checkout,
+                        "waitlist_count": 0,
+                        "writes_paused": False,
+                    }
+                )
+            if path == "/miniapp/browser-payment.html":
+                return route.fulfill(
+                    content_type="text/html", body="<h1>Оплата заказа</h1>"
+                )
+            return super().route(route)
+
+    network = CombinedOrder()
+    open_app(
+        page,
+        network,
+        "telegram",
+        native=True,
+        init_data=SIGNED,
+        query=f"?selection={ORDER}",
+    )
+    page.evaluate(
+        """works => {window.Telegram.WebApp.openLink = url => {
+        if (!works) throw new Error('unsupported');
+        window.openedPayment = url;
+    }}""",
+        bridge_works,
+    )
+    page.locator("#selection-positions").get_by_role(
+        "link", name="Оплатить", exact=False
+    ).click()
+    if bridge_works:
+        assert page.evaluate("window.openedPayment") == checkout
+    else:
+        expect(page).to_have_url(checkout)
+    assert not network.creates
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])

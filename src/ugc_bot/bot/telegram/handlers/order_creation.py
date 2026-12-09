@@ -54,6 +54,7 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
 )
 from ugc_bot.bot.telegram.handlers.order_controls import (
     cancel_order_button,
+    company_invoice_button,
     payment_help_button,
     payment_help_keyboard,
 )
@@ -1871,6 +1872,9 @@ async def _confirm_customer_order(
             ]
             if link
             else []
+        )
+        payment_buttons.append(
+            [company_invoice_button(result.order_id, locale)]
         )
     await messenger.send_text(
         chat_id=incoming.chat_id,
