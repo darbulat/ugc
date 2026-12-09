@@ -113,6 +113,28 @@
       <small class="muted" id="order-offer-refresh-status" role="status">Загружаем отклики…</small>
     </section>
 
+    {% if order.get('bank_transfer') %}
+    {% set transfer = order.bank_transfer %}
+    {% set amount = (transfer.amount_minor|rubles_from_minor) ~ " ₽" %}
+    <section class="card order-detail__section" id="bank-transfer">
+      <h2>Банковский перевод</h2>
+      {% if transfer.recorded_at %}
+        <p role="status"><strong>Оплачено переводом · {{ amount }}</strong></p>
+        <p>Учтено {{ transfer.recorded_at|admin_date }} · {{ transfer.recorded_by }}</p>
+      {% else %}
+        <details>
+          <summary class="admin-button">Получен банковский перевод</summary>
+          <form method="post" action="{{ request.url_for('confirm_order_bank_transfer', order_id=order.order_id).include_query_params(return_to=back_url) }}">
+            <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+            <input type="hidden" name="amount_minor" value="{{ transfer.amount_minor }}">
+            <p>Подтвердите поступление {{ amount }} по заказу {{ order.order_id|public_order_number }}. Заказ останется закрытым. Клиенту сообщение не отправляется.</p>
+            <button type="submit" class="admin-button admin-button--primary">Учесть {{ amount }}</button>
+          </form>
+        </details>
+      {% endif %}
+    </section>
+    {% endif %}
+
     {% if (browser_payment and browser_payment.state != 'paid') or (browser_payment_message and not browser_payment) %}
     <section class="card order-detail__section" id="browser-payment" aria-labelledby="browser-payment-heading">
       <h2 id="browser-payment-heading">Оплата заказа</h2>

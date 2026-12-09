@@ -451,3 +451,109 @@ async def test_retry_reuses_request_and_releases_on_cancellation(
     assert await checkout.run_once(oid)
     assert (await checkout.view(oid))["state"] == "canceled"
     assert (await env["checkout"].status(oid, actor))["can_open"] is True
+
+
+@pytest.mark.asyncio
+async def test_closed_order_bank_transfer_is_accounted_once_without_delivery(
+    checkout_env,
+):
+    from ugc_bot.infrastructure.db.browser_checkout_models import (
+        BROWSER_ONLY_ORDERS,
+    )
+    from ugc_bot.infrastructure.db.order_bank_transfers import (
+        BANK_TRANSFERS,
+        bank_transfer_view,
+        record_bank_transfer,
+    )
+
+    env = checkout_env
+    oid = env["order"].order_id
+    attempt = uuid4()
+    tx = env["transactions"]
+    amount = 500000
+    async with tx.transaction() as session:
+        order = await session.get(OrderModel, oid)
+        owner = order.advertiser_id
+        await session.execute(
+            insert(BROWSER_ONLY_ORDERS).values(
+                order_id=oid, switched_at=datetime.now(timezone.utc)
+            )
+        )
+        await session.execute(
+            insert(BROWSER_ATTEMPTS).values(
+                attempt_id=attempt,
+                order_id=oid,
+                client_id=owner,
+                shop_id=SHOP,
+                test_mode=False,
+                amount_minor=amount,
+                state="pending",
+                created_at=datetime.now(timezone.utc),
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=2),
+            )
+        )
+        assert await bank_transfer_view(session, oid) is None
+        await session.execute(
+            update(BROWSER_ATTEMPTS)
+            .where(BROWSER_ATTEMPTS.c.attempt_id == attempt)
+            .values(state="canceled")
+        )
+        assert not await record_bank_transfer(session, oid, amount, "operator")
+        order = await session.get(OrderModel, oid)
+        order.status = OrderStatus.CLOSED
+        order.complimentary = True
+        await session.flush()
+        assert (await bank_transfer_view(session, oid))[
+            "amount_minor"
+        ] == amount
+        assert not await record_bank_transfer(
+            session, oid, amount - 1, "operator"
+        )
+        events = set(
+            (await session.scalars(select(OutboxEventModel.event_id))).all()
+        )
+        notices = (await session.execute(select(ORDER_NOTICE_EVENTS))).all()
+
+    async def confirm():
+        async with tx.transaction() as session:
+            return await record_bank_transfer(session, oid, amount, "operator")
+
+    assert all(await asyncio.gather(confirm(), confirm()))
+    async with tx.transaction() as session:
+        receipts = (
+            (
+                await session.execute(
+                    select(BANK_TRANSFERS).where(
+                        BANK_TRANSFERS.c.order_id == oid
+                    )
+                )
+            )
+            .mappings()
+            .all()
+        )
+        assert len(receipts) == 1
+        assert (
+            receipts[0]["amount_minor"] == amount
+            and receipts[0]["recorded_by"] == "operator"
+        )
+        assert (await bank_transfer_view(session, oid))[
+            "recorded_at"
+        ] is not None
+        order = await session.get(OrderModel, oid)
+        assert order.status == OrderStatus.CLOSED and order.complimentary
+        assert (
+            await session.scalar(
+                select(BROWSER_ATTEMPTS.c.state).where(
+                    BROWSER_ATTEMPTS.c.attempt_id == attempt
+                )
+            )
+        ) == "canceled"
+        assert (
+            set(
+                (await session.scalars(select(OutboxEventModel.event_id))).all()
+            )
+            == events
+        )
+        assert (
+            await session.execute(select(ORDER_NOTICE_EVENTS))
+        ).all() == notices

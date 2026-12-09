@@ -118,6 +118,10 @@ from ugc_bot.infrastructure.db.models import (
     UserModel,
     UserReferralBindingModel,
 )
+from ugc_bot.infrastructure.db.order_bank_transfers import (
+    bank_transfer_view,
+    record_bank_transfer,
+)
 from ugc_bot.infrastructure.db.payout_models import TABLE_MAP as PAYOUT_TABLES
 from ugc_bot.infrastructure.db.repositories.creator_invites import (
     staff_consent_available,
@@ -847,14 +851,27 @@ class AdminDashboardService:
         async with self._session_factory() as session:
             return await transfer_activity(session, order_id)
 
+    async def confirm_bank_transfer(
+        self, order_id: UUID, amount_minor: int, admin: str
+    ) -> bool:
+        async with self._session_factory.begin() as session:
+            return await record_bank_transfer(
+                session, order_id, amount_minor, admin
+            )
+
     async def get_order_card(
         self, order_id: UUID, *, include_responses: bool = True
     ) -> dict | None:
         """Return detailed order card data for a single order."""
         async with self._session_factory() as session:
-            return await self._get_order_card(
+            card = await self._get_order_card(
                 session, order_id, include_responses=include_responses
             )
+            if card and card["lifecycle_status"] == OrderStatus.CLOSED:
+                card["bank_transfer"] = await bank_transfer_view(
+                    session, order_id
+                )
+            return card
 
     async def get_order_offer_activity(self, order_id: UUID) -> dict | None:
         async with self._session_factory() as session:
