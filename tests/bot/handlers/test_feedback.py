@@ -1,5 +1,6 @@
 """Tests for feedback handler."""
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -45,16 +46,19 @@ def order_service(user_repo, advertiser_repo, order_repo, fake_tm):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("work_results_enabled", [None, False, True])
 async def test_feedback_handler_advertiser_ok(
     user_repo,
     interaction_repo,
     nps_service,
     offer_dispatch_repo,
+    order_repo,
     order_service,
     config,
     bot_texts_service,
+    work_results_enabled,
 ) -> None:
-    """Advertiser feedback updates interaction."""
+    """Old feedback buttons open unified results only for enabled orders."""
 
     user_service = UserRoleService(user_repo=user_repo)
     interaction_service = InteractionService(interaction_repo=interaction_repo)
@@ -73,6 +77,13 @@ async def test_feedback_handler_advertiser_ok(
         advertiser_id=advertiser.user_id,
         interaction_id=UUID("00000000-0000-0000-0000-000000000931"),
     )
+    if work_results_enabled is not None:
+        order = await create_test_order(
+            order_repo, advertiser.user_id, order_id=interaction.order_id
+        )
+        await order_repo.save(
+            replace(order, work_results_enabled=work_results_enabled)
+        )
 
     callback = FakeCallback(
         data=f"feedback:adv:{interaction.interaction_id}:ok", user=FakeUser(42)
@@ -87,12 +98,17 @@ async def test_feedback_handler_advertiser_ok(
         order_service,
         config,
         bot_texts_service,
+        order_work_results_service=object(),
     )
 
     assert callback.answers
     updated = await interaction_repo.get_by_id(interaction.interaction_id)
     assert updated is not None
-    assert updated.from_advertiser == "✅ Всё прошло нормально"
+    if work_results_enabled:
+        assert "Результаты работ" in callback.answers[-1]
+        assert updated.from_advertiser is None
+    else:
+        assert updated.from_advertiser == "✅ Всё прошло нормально"
 
 
 @pytest.mark.asyncio
