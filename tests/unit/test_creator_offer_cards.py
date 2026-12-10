@@ -1237,51 +1237,6 @@ def test_english_reserve_card_does_not_promise_contact_delivery(order):
     assert "share your profile and contact" not in card.text
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("availability", [True, False])
-async def test_reopening_offer_keeps_navigation_with_or_without_publication(
-    order, offer_session, monkeypatch, availability
-):
-    from ugc_bot.bot.telegram import publication_results
-    from ugc_bot.bot.telegram.handlers.offer_responses import (
-        handle_creator_offer_card,
-    )
-
-    flow = offer_session.flow
-    offer_session.receipts.list_responses_by_blogger.return_value = [
-        SimpleNamespace(order_id=order.order_id, accepted=True, in_offer=True)
-    ]
-    saved = render_saved_offer(order, "ru", participating=True)
-    updated = replace(saved, text=saved.text + "\nСдать ссылку")
-    lookup = AsyncMock(return_value=updated)
-    if not availability:
-        lookup.side_effect = TimeoutError()
-    monkeypatch.setattr(publication_results, "current_offer_card", lookup)
-    config = SimpleNamespace(
-        webhook=SimpleNamespace(webhook_base_url="https://example.test"),
-    )
-    await handle_creator_offer_card(
-        click(order, "open"),
-        None,
-        flow.orders,
-        flow.dispatch,
-        flow.responses,
-        flow.users,
-        flow.profiles,
-        flow.texts,
-        offer_session.interactions,
-        None,
-        messenger_client=flow.messenger,
-        event_adapter=SimpleNamespace(from_callback=lambda cb: cb),
-        publication_results_service=object(),
-        config=config,
-    )
-    card = flow.messenger.edit_offer_card.await_args.args[2]
-    assert card.saved_offer and card.keyboard.rows
-    assert ("Сдать ссылку" in card.text) == availability
-    lookup.assert_awaited_once()
-
-
 def test_activation_requires_contact_but_existing_card_remains_readable(order):
     from ugc_bot.application.creator_offer_cards import (
         validate_creator_card_activation,

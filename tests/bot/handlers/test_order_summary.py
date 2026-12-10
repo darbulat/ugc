@@ -444,7 +444,9 @@ async def test_staff_contact_requires_confirming_from_the_current_card(screen):
 
 
 @pytest.mark.asyncio
-async def test_pilot_keeps_legacy_card_without_sending_summary(screen):
+async def test_unified_results_keep_selection_closure_without_duplicate_summary(
+    screen,
+):
     summaries = screen.service.summaries
     client = screen.data["client_id"]
     summaries.user = AsyncMock(
@@ -455,7 +457,7 @@ async def test_pilot_keeps_legacy_card_without_sending_summary(screen):
         kind="summary",
         recipient_id=client,
         order_id=screen.order,
-        publication_pilot=True,
+        unified_results=True,
     )
     assert await runtime._prepare(screen.service, job) is None
     assert summaries.card.await_args.kwargs["lock"]

@@ -12,30 +12,25 @@ from ugc_bot.application.native_principal_ports import (
 from ugc_bot.miniapp.principal import SignedMiniAppRequest
 
 
-class PublicationResultsList(SignedMiniAppRequest):
-    assignment_id: UUID | None = None
-    manager_order_id: UUID | None = None
+class WorkResultsList(SignedMiniAppRequest):
+    order_id: UUID | None = None
 
 
-class PublicationResultSubmit(SignedMiniAppRequest):
-    url: str = Field(min_length=1, max_length=2048)
-
-
-class PublicationResultDecision(SignedMiniAppRequest):
-    decision: Literal["accepted", "problem"]
+class WorkResultAnswer(SignedMiniAppRequest):
+    answer: Literal["worked", "working", "not_agreed", "problem"] | None = None
+    url: str | None = Field(default=None, min_length=1, max_length=2048)
     reason: str | None = Field(default=None, max_length=500)
+    rating: int | None = Field(default=None, ge=1, le=5, strict=True)
 
 
-def create_publication_results_router(resolve_principal):  # noqa: C901
-    router = APIRouter(prefix="/publication-results")
+def create_order_work_results_router(resolve_principal):
+    router = APIRouter(prefix="/work-results")
 
     async def context(request, response, body):
         response.headers["Cache-Control"] = "no-store"
-        service = request.app.state.dispatcher.get(
-            "publication_results_service"
-        )
+        service = request.app.state.dispatcher.get("order_work_results_service")
         if service is None:
-            raise HTTPException(404, "publication_results_unavailable")
+            raise HTTPException(503, "order_work_results_unavailable")
         principal = await resolve_principal(
             request, body.init_data, platform=body.platform
         )
@@ -44,67 +39,42 @@ def create_publication_results_router(resolve_principal):  # noqa: C901
         return service, principal
 
     @router.post("/list")
-    async def read(
-        request: Request, response: Response, body: PublicationResultsList
+    async def listing(
+        request: Request, response: Response, body: WorkResultsList
     ):
         service, principal = await context(request, response, body)
         try:
             async with service.transactions.transaction() as session:
                 return await service.list(
-                    principal,
-                    assignment_id=body.assignment_id,
-                    manager_order_id=body.manager_order_id,
-                    session=session,
+                    principal, body.order_id, session=session
                 )
-        except PermissionError:
-            raise HTTPException(404, "publication_result_not_found") from None
-        except ValueError:
-            raise HTTPException(403, "publication_result_forbidden") from None
+        except (PermissionError, ValueError):
+            raise HTTPException(403, "order_work_result_forbidden") from None
 
-    @router.post("/{assignment_id}/submit")
-    async def submit(
+    @router.post("/{order_id}/{creator_id}/answer")
+    async def answer(
         request: Request,
         response: Response,
-        assignment_id: UUID,
-        body: PublicationResultSubmit,
+        order_id: UUID,
+        creator_id: UUID,
+        body: WorkResultAnswer,
     ):
         service, principal = await context(request, response, body)
         try:
             async with service.transactions.transaction() as session:
-                return await service.submit(
-                    assignment_id,
-                    body.url,
-                    principal=principal,
-                    session=session,
-                )
-        except PermissionError:
-            raise HTTPException(403, "publication_result_forbidden") from None
-        except ValueError as error:
-            status = 422 if error.args == ("invalid_publication_url",) else 409
-            raise HTTPException(
-                status, "publication_result_not_saved"
-            ) from None
-
-    @router.post("/{assignment_id}/review")
-    async def review(
-        request: Request,
-        response: Response,
-        assignment_id: UUID,
-        body: PublicationResultDecision,
-    ):
-        service, principal = await context(request, response, body)
-        try:
-            async with service.transactions.transaction() as session:
-                return await service.review(
-                    assignment_id,
+                return await service.answer(
                     principal,
-                    body.decision,
-                    body.reason,
+                    order_id,
+                    creator_id,
+                    answer=body.answer,
+                    url=body.url,
+                    reason=body.reason,
+                    rating=body.rating,
                     session=session,
                 )
         except PermissionError:
-            raise HTTPException(403, "publication_result_forbidden") from None
+            raise HTTPException(404, "order_work_result_not_found") from None
         except ValueError:
-            raise HTTPException(409, "publication_result_not_saved") from None
+            raise HTTPException(409, "order_work_result_not_saved") from None
 
     return router

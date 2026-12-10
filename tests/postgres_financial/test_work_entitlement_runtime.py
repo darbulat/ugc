@@ -65,6 +65,7 @@ async def start_flow(
     accompaniment=120000,
     same_manager_partner=False,
     before_capture=None,
+    assign=True,
 ):
     creator, manager, partner = [uuid4() for _ in range(3)]
     if same_manager_partner:
@@ -184,13 +185,14 @@ async def start_flow(
                 session=db,
             )
 
-    await command(
-        "assign",
-        env["client"],
-        0,
-        due_at=clock.at + timedelta(days=2),
-        terms_reference="brief:client agreed creator scope and due date",
-    )
+    if assign:
+        await command(
+            "assign",
+            env["client"],
+            0,
+            due_at=clock.at + timedelta(days=2),
+            terms_reference="brief:client agreed creator scope and due date",
+        )
     return dict(
         container=container,
         worker=worker,
@@ -203,6 +205,7 @@ async def start_flow(
         assignment=assignment_id,
         receipt=receipt,
         publisher=publisher,
+        lifecycle=lifecycle,
     )
 
 
@@ -684,3 +687,47 @@ async def test_work_assessment_cannot_be_rewritten_or_removed(
             event.event_id, session=db
         )
         assert receipt["source_hash"]
+
+
+@pytest.mark.asyncio
+async def test_one_sided_result_issues_one_bonus_under_concurrent_processing(
+    capture_env, monkeypatch
+):
+    import asyncio
+
+    from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
+
+    env = capture_env
+    flow = await start_flow(env, monkeypatch, accompaniment=0, assign=False)
+    transactions = flow["container"].transaction_manager
+    async with transactions.transaction() as session:
+        await session.execute(
+            WORK_RESULTS.insert().values(
+                order_id=env["order"],
+                creator_id=flow["creator"],
+                creator_answer="worked",
+                creator_answered_at=flow["clock"].at,
+            )
+        )
+
+    async def finalize():
+        async with transactions.transaction() as session:
+            return await flow["lifecycle"].record_direct_work_result(
+                flow["assignment"], session=session
+            )
+
+    first, repeated = await asyncio.wait_for(
+        asyncio.gather(finalize(), finalize()), timeout=10
+    )
+    assert first == repeated
+    assert first.collaboration.state == "success_final"
+    assert first.collaboration.due_at is None
+    await process_work_events(env, flow)
+    await finalize()
+    await process_work_events(env, flow)
+    earned = [
+        row for row in obligations(env) if row["kind"] == "creator_referral"
+    ]
+    assert len(earned) == 1
+    assert earned[0]["recipient_id"] == flow["partner"]
+    assert earned[0]["amount_minor"] == 5000

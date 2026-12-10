@@ -50,7 +50,7 @@
       var unpaid=order.payment_state==='unpaid';
       var canResume=order.status==='new'&&(unpaid||order.payment_state==='failed');
       var completed=order.progress&&typeof order.progress.completed==='number'?order.progress.completed:null;
-      var canRate=order.status==='closed'||(completed!==null&&completed>0)||(order.progress&&order.progress.delivered>0);
+      var canRate=!order.work_results_enabled&&(order.status==='closed'||(completed!==null&&completed>0)||(order.progress&&order.progress.delivered>0));
       var statusText=word(order.customer_status||order.status);
       var paymentText = word(paymentLabels[order.payment_state] ||
         (unpaid ? (canResume ? 'unpaid' : 'notPaid') : 'paymentUnknown'));
@@ -63,6 +63,9 @@
       if(order.progress&&Number.isSafeInteger(order.progress.delivered)){var deliveredCopy=feedbackCopy[(window._me||{}).locale]||feedbackCopy.ru;card.appendChild(element('strong',deliveredCopy[0]+': '+order.progress.delivered+' '+deliveredCopy[1]+' '+order.progress.total));}
       if(order.progress)card.appendChild(element('p',word('progress')+': '+order.progress.completed+' / '+order.progress.total+' · '+word('assigned')+': '+order.progress.assigned));
       card.append(button(word(canResume?'returnOrder':'open'),function(){state.scroll=window.scrollY;state.current=order.order_id;if(order.financial_version)window.UMCSelection.open(order.order_id);else bridge.openOrder(order.order_id);}),button(word('problem'),function(){openSupport(order.order_id);}),...(canRate?[button(word('rating'),function(){openRatings(order.order_id);})]:[]));
+      if(window.UMCWorkResults&&order.work_results_enabled){
+        card.appendChild(button('Итоги работы',function(){window.UMCWorkResults.open(order.order_id,null,null,'client');}));
+      }
       var item=element('li');item.appendChild(card);orderList.appendChild(item);
     });
     if(!filtered.length)orderList.appendChild(element('li',word('empty'),'hint'));

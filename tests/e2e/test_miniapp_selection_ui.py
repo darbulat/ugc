@@ -1040,3 +1040,66 @@ def test_light_320px_count_and_full_accompaniment_quote(page):
     )
     screenshot(page, "intake-en-subset-saved-light-320")
     assert errors == []
+
+
+def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
+    page,
+):
+    creator = str(UUID(int=51))
+
+    class WorkNetwork(SelectionNetwork):
+        def __init__(self):
+            super().__init__()
+            self.answer_calls = []
+
+        def route(self, route):
+            path = urlparse(route.request.url).path
+            if path == "/miniapp/api/me":
+                route.fulfill(
+                    json={
+                        "user_id": CLIENT,
+                        "locale": "ru",
+                        "country": "ru",
+                        "work_results_enabled": True,
+                        "has_advertiser_profile": True,
+                        "advertiser_profile": {"agreement_confirmed": True},
+                    }
+                )
+            elif path.endswith("/work-results/list"):
+                assert route.request.post_data_json["order_id"] == ORDER
+                route.fulfill(json=[self.row()])
+            elif path.endswith(f"/work-results/{ORDER}/{creator}/answer"):
+                self.answer_calls.append(route.request.post_data_json["answer"])
+                route.fulfill(json=self.row())
+            else:
+                super().route(route)
+
+        def row(self):
+            return {
+                "order_id": ORDER,
+                "creator_id": creator,
+                "role": "client",
+                "creator_name": "Анна",
+                "title": "Восстанавливающий шампунь",
+                "url": "https://example.test/clip",
+                "state": "worked",
+                "answer": "worked" if self.answer_calls else None,
+            }
+
+    network = WorkNetwork()
+    errors = open_app(
+        page, network, init_data=SIGNED, query=f"?work_order={ORDER}"
+    )
+    card = page.locator("#screen-publication-results")
+    expect(
+        card.get_by_role("heading", name="Восстанавливающий шампунь")
+    ).to_be_visible()
+    expect(card.get_by_role("heading", name="Анна")).to_be_visible()
+    expect(card.get_by_role("link", name="Открыть материал")).to_have_attribute(
+        "href", "https://example.test/clip"
+    )
+    card.get_by_role("button", name="Принять работу", exact=True).click()
+    card.get_by_role("button", name="Принять работу", exact=True).last.click()
+    expect(card.get_by_role("button", name="5", exact=True)).to_be_visible()
+    assert network.answer_calls == ["worked"]
+    assert not errors

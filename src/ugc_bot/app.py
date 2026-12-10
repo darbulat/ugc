@@ -115,6 +115,21 @@ def _install_legal_evidence(dispatcher, config, transactions, include_routers):
         dispatcher.include_router(build_legal_consent_router())
 
 
+def _install_work_results(dispatcher, config, transactions, include_routers):
+    from ugc_bot.bot.telegram.order_work_results import (
+        build_work_results,
+    )
+    from ugc_bot.bot.telegram.order_work_results import (
+        router as order_work_results_router,
+    )
+
+    work_results = build_work_results(config, transactions)
+    if work_results is not None:
+        dispatcher["order_work_results_service"] = work_results
+        if include_routers:
+            dispatcher.include_router(order_work_results_router)
+
+
 def build_dispatcher(
     config: AppConfig,
     include_routers: bool = True,
@@ -182,18 +197,7 @@ def build_dispatcher(
         dispatcher["manager_applications"] = ManagerApplications(
             transactions, None
         )
-    from ugc_bot.bot.telegram.publication_results import (
-        build_service as build_publication_results,
-    )
-    from ugc_bot.bot.telegram.publication_results import (
-        router as publication_results_router,
-    )
-
-    publication_results = build_publication_results(config, transactions)
-    if publication_results is not None:
-        dispatcher["publication_results_service"] = publication_results
-        if include_routers:
-            dispatcher.include_router(publication_results_router)
+    _install_work_results(dispatcher, config, transactions, include_routers)
     register_checkout_lifecycle(dispatcher, config)
     if include_routers:
         dispatcher.include_router(

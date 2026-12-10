@@ -1332,6 +1332,25 @@ async def _handle_feedback_ok_postpone_issue(
     )
 
 
+async def _redirect_unified_order_feedback(
+    interaction_id_raw, interaction_service, order_service, callback_context
+):
+    try:
+        interaction_id = UUID(interaction_id_raw)
+    except ValueError:
+        return False
+    interaction = await interaction_service.get_interaction(interaction_id)
+    if interaction is None:
+        return False
+    order = await order_service.get_order(interaction.order_id)
+    if order is None or order.work_results_enabled is not True:
+        return False
+    await callback_context.answer(
+        "Откройте «Мои заказы» → «Результаты работ», чтобы отметить итог."
+    )
+    return True
+
+
 @router.callback_query(
     lambda callback: callback.data and callback.data.startswith("feedback:")
 )
@@ -1347,6 +1366,7 @@ async def handle_feedback(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    order_work_results_service=None,
 ) -> None:
     """Handle feedback callbacks from advertiser or blogger."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -1378,6 +1398,14 @@ async def handle_feedback(
         return
 
     _, kind, interaction_id_raw, status_raw = parts
+
+    if (
+        order_work_results_service is not None
+        and await _redirect_unified_order_feedback(
+            interaction_id_raw, interaction_service, order_service, callback_ctx
+        )
+    ):
+        return
 
     if status_raw == "no_deal":
         try:

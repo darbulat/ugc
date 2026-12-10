@@ -309,6 +309,7 @@ def _to_order_entity(model: OrderModel) -> Order:
         dispatch_stopped=model.dispatch_stopped is True,
         creator_offer_card=model.creator_offer_card,
         offer_reserve_until=model.offer_reserve_until,
+        work_results_enabled=model.work_results_enabled is True,
     )
 
 

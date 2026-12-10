@@ -53,7 +53,7 @@ class DisputePage(SignedMiniAppRequest):
 
 class WorkResponse(BaseModel):
     record: CollaborationRecord
-    first_claim_deadline: datetime
+    first_claim_deadline: datetime | None
     objection_deadline: datetime | None
     available_at: datetime | None
     actor_id: UUID

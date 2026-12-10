@@ -3,7 +3,7 @@
 from datetime import timedelta
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from sqlalchemy import and_, case, exists, func, null, or_, select, true, update
+from sqlalchemy import and_, case, exists, func, null, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from ugc_bot.domain.enums import OrderStatus
@@ -23,7 +23,6 @@ from ugc_bot.infrastructure.db.paid_selection_models import (
 from ugc_bot.infrastructure.db.paid_selection_models import (
     JOBS as DELIVERY_JOBS,
 )
-from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
 from ugc_bot.infrastructure.db.replacement_models import TABLES as REPLACEMENTS
 from ugc_bot.infrastructure.db.repositories.creator_invites import (
     invitations_available,
@@ -43,13 +42,11 @@ from ugc_bot.infrastructure.db.selection_maturity_models import (
 )
 
 
-async def _outside_publication_pilot(db, order_id):
-    # Earlier financial schemas do not have the opt-in table.
-    if db.get_bind().dialect.name != "postgresql" or not await db.scalar(
-        select(func.to_regclass(PILOT_ORDERS.name))
-    ):
-        return true()
-    return ~exists().where(PILOT_ORDERS.c.order_id == order_id)
+def _legacy_summary_order(order_id):
+    return ~exists().where(
+        OrderModel.order_id == order_id,
+        OrderModel.work_results_enabled.is_(True),
+    )
 
 
 def summary_job_id(order_id, kind):
@@ -575,18 +572,18 @@ class SqlOrderSummary:
             )
             .values(state="unknown")
         )
-        outside_pilot = await _outside_publication_pilot(db, JOBS.c.order_id)
+        legacy_order = _legacy_summary_order(JOBS.c.order_id)
         rows = (
             (
                 await db.execute(
-                    select(JOBS, (~outside_pilot).label("publication_pilot"))
+                    select(JOBS, (~legacy_order).label("unified_results"))
                     .where(
                         JOBS.c.state == "ready",
                         JOBS.c.due_at <= at,
                         or_(
                             JOBS.c.requested,
                             JOBS.c.kind != "reminder",
-                            outside_pilot,
+                            legacy_order,
                         ),
                     )
                     .order_by(JOBS.c.due_at, JOBS.c.job_id)

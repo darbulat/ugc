@@ -87,6 +87,7 @@ async def paid_order(
     interested_creators=None,
     deliver_contacts=True,
     creator_factory=None,
+    work_results=False,
 ):
     oid = (
         await service(env).create(
@@ -132,7 +133,9 @@ async def paid_order(
         db.execute(
             update(OrderModel)
             .where(OrderModel.order_id == oid)
-            .values(status=OrderStatus.ACTIVE)
+            .values(
+                status=OrderStatus.ACTIVE, work_results_enabled=work_results
+            )
         )
     from tests.postgres_financial.test_creator_social import seed_profile
 
@@ -590,9 +593,11 @@ async def test_withdrawn_draft_and_unfilled_paid_positions(intake_env):
 
 
 @pytest.mark.asyncio
-async def test_publication_review_for_delivered_positions(intake_env):
-    from ugc_bot.bot.telegram.publication_results import build_service
-    from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
+async def test_work_results_for_delivered_positions(intake_env):
+    from ugc_bot.bot.telegram.order_work_results import build_work_results
+    from ugc_bot.infrastructure.db.order_result_models import (
+        WORK_RESULT_NOTICES,
+    )
 
     env = intake_env
     summary, oid, interests, customer, bot = await paid_order(
@@ -600,65 +605,50 @@ async def test_publication_review_for_delivered_positions(intake_env):
         interested_creators=2,
         deliver_contacts=False,
         order_type=OrderType.UGC_PLUS_PLACEMENT,
+        work_results=True,
     )
-    config = env["config"]
-    publication = build_service(config, summary.transactions)
-    publication.clock = env["clock"]
-    repo = publication.repository
-    assignments = {interest.assignment_id for interest in interests}
+    work = build_work_results(env["config"], summary.transactions)
+    work.clock = env["clock"]
+    repo = work.repository
     async with summary.transactions.transaction() as session:
-        assert (
-            await session.scalar(
-                select(PILOT_ORDERS.c.result_days).where(
-                    PILOT_ORDERS.c.order_id == oid
-                )
-            )
-            == 7
-        )
-        assert not await repo.pending(env["clock"].now(), session=session)
+        assert not await repo.for_order(oid, session=session)
 
     await env["container"].build_paid_selection_delivery(bot).run_once()
     assert bot.send_message.await_count == 2
 
+    author = interests[0].creator_id
     async with summary.transactions.transaction() as session:
-        pending = await repo.pending(env["clock"].now(), session=session)
-        assert {r["assignment_id"] for r in pending} == assignments
-        row = pending[0]
-        author = row["creator_id"]
-        aid = row["assignment_id"]
-        assert await repo.creator_has_results(author, session=session)
-        assert (await repo.creator_row(oid, author, session=session))[
-            "assignment_id"
-        ] == aid
-        assert (await repo.offer_for(row, session=session)).order_id == oid
-        assert (
-            await repo.invite_destination(
-                row, env["clock"].now(), session=session
-            )
-            is None
-        )
-        assert len(await repo.list(author, order_id=oid, session=session)) == 1
         assert len(await repo.for_order(oid, session=session)) == 2
-        assert not await repo.manager_rows(author, oid, session=session)
-        assert not await repo.is_manager(row, author, session=session)
         creator = AuthenticatedMessengerPrincipal(
-            author, "telegram", await repo.recipient(author, session=session)
+            author,
+            "telegram",
+            (await repo.user(author, session=session)).telegram_id,
         )
-        await publication.submit(
-            aid, "https://example.test/clip", principal=creator, session=session
+        result = await work.answer(
+            creator,
+            oid,
+            author,
+            url="https://example.test/clip",
+            session=session,
         )
-        await repo.change(
-            aid, session=session, intro_chat=22, intro_message_id=7
+        assert result["state"] == "worked"
+        assert await repo.claim(
+            oid, author, "creator", work.clock.now(), session=session
         )
-        assert await repo.reply_assignment(22, 7, session=session) == aid
-        assert await repo.reply_assignment(22, 8, session=session) is None
     async with summary.transactions.transaction() as session:
-        views = await publication.list(customer, session=session)
-        assert {r["status"] for r in views} == {"waiting", "review"}
-        result = await publication.review(
-            aid, customer, "accepted", session=session
+        view = await work.answer(
+            customer, oid, author, answer="worked", session=session
         )
-        assert result["status"] == "accepted"
-        assert (await repo.get(aid, session=session))[
-            "order_status"
-        ] == OrderStatus.ACTIVE
+        assert view["state"] == "worked"
+        assert view["url"] == "https://example.test/clip"
+        assert not await repo.claim(
+            oid, author, "creator", work.clock.now(), session=session
+        )
+        count = await session.scalar(
+            select(func.count())
+            .select_from(WORK_RESULT_NOTICES)
+            .where(
+                WORK_RESULT_NOTICES.c.order_id == oid,
+            )
+        )
+        assert count == 1

@@ -766,9 +766,14 @@ class SqlAlchemyInteractionRepository(InteractionRepository):
                 InteractionModel.status.type,
             )
             exec_result = await db_session.execute(
-                select(InteractionModel).where(
+                select(InteractionModel)
+                .join(
+                    OrderModel, OrderModel.order_id == InteractionModel.order_id
+                )
+                .where(
                     InteractionModel.next_check_at <= cutoff,
                     InteractionModel.status == status_param,
+                    OrderModel.work_results_enabled.is_(False),
                 )
             )
             results = exec_result.scalars()

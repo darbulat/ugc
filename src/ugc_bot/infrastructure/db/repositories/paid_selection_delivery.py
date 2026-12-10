@@ -15,7 +15,6 @@ from ugc_bot.application.paid_selection_delivery_ports import (
 from ugc_bot.domain.enums import OrderStatus
 from ugc_bot.domain.publication_results import (
     publication_title,
-    uses_publication_results,
 )
 from ugc_bot.infrastructure.db.base import Base
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
@@ -300,22 +299,10 @@ class SqlAlchemyPaidSelectionDeliveryRepository:
         public_card = order.get("creator_offer_card") or {}
         if public_card.get("title"):
             creator_contact["public_order_title"] = public_card["title"]
-        elif uses_publication_results(order["order_type"]):
-            from ugc_bot.infrastructure.db.publication_result_models import (
-                PILOT_ORDERS,
+        elif order.get("work_results_enabled"):
+            creator_contact["public_order_title"] = publication_title(
+                public_card, order["order_type"]
             )
-
-            order_id = interest["order_id"]
-            pilot = await db.scalar(
-                select(PILOT_ORDERS.c.order_id).where(
-                    PILOT_ORDERS.c.order_id == order_id,
-                    PILOT_ORDERS.c.client_id == interest["client_id"],
-                )
-            )
-            if pilot:
-                creator_contact["public_order_title"] = publication_title(
-                    public_card, order["order_type"]
-                )
         manual = await invitations_available(db) and bool(
             await db.scalar(
                 select(
