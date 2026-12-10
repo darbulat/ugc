@@ -690,15 +690,16 @@ async def test_work_assessment_cannot_be_rewritten_or_removed(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("assign", [False, True])
 async def test_one_sided_result_issues_one_bonus_under_concurrent_processing(
-    capture_env, monkeypatch
+    capture_env, monkeypatch, assign
 ):
     import asyncio
 
     from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
 
     env = capture_env
-    flow = await start_flow(env, monkeypatch, accompaniment=0, assign=False)
+    flow = await start_flow(env, monkeypatch, accompaniment=0, assign=assign)
     transactions = flow["container"].transaction_manager
     async with transactions.transaction() as session:
         await session.execute(
@@ -721,7 +722,7 @@ async def test_one_sided_result_issues_one_bonus_under_concurrent_processing(
     )
     assert first == repeated
     assert first.collaboration.state == "success_final"
-    assert first.collaboration.due_at is None
+    assert (first.collaboration.due_at is not None) == assign
     await process_work_events(env, flow)
     await finalize()
     await process_work_events(env, flow)

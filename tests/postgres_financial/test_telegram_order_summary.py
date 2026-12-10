@@ -615,6 +615,19 @@ async def test_work_results_for_delivered_positions(intake_env):
 
     await env["container"].build_paid_selection_delivery(bot).run_once()
     assert bot.send_message.await_count == 2
+    with Session(env["pg"]) as db, db.begin():
+        db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id == oid)
+            .values(status=OrderStatus.CLOSED, completed_at=work.clock.now())
+        )
+    async with summary.transactions.transaction() as session:
+        assert not await repo.pending(work.clock.now(), session=session)
+        delivered = await repo.for_order(oid, session=session)
+        when = max(row["contact_at"] for row in delivered) + timedelta(days=7)
+        pending = await repo.pending(when, session=session)
+        assert sum(job["audience"] == "client" for job in pending) == 1
+        assert sum(job["audience"] == "creator" for job in pending) == 2
 
     author = interests[0].creator_id
     async with summary.transactions.transaction() as session:
@@ -641,6 +654,18 @@ async def test_work_results_for_delivered_positions(intake_env):
         )
         assert view["state"] == "worked"
         assert view["url"] == "https://example.test/clip"
+        await repo.acknowledge(oid, author, "creator", 123, session=session)
+        assert (
+            await session.scalar(
+                select(WORK_RESULT_NOTICES.c.message_id).where(
+                    WORK_RESULT_NOTICES.c.order_id == oid
+                )
+            )
+            == 123
+        )
+        assert await repo.pending_financial_results(session=session) == [
+            interests[0].assignment_id
+        ]
         assert not await repo.claim(
             oid, author, "creator", work.clock.now(), session=session
         )
