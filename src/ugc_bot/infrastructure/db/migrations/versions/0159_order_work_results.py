@@ -123,6 +123,25 @@ def upgrade() -> None:
         ON CONFLICT (order_id, recipient_id, audience) DO NOTHING
         """
     )
+    op.execute(
+        """
+        INSERT INTO order_work_result_notices
+            (order_id, recipient_id, audience, claimed_at, message_id)
+        SELECT DISTINCT ON (j.order_id)
+               j.order_id, j.recipient_id, 'client',
+               COALESCE(j.delivered_at, j.claimed_at),
+               CASE WHEN j.provider_reference ~ '^[1-9][0-9]{0,17}$'
+                    THEN j.provider_reference::bigint END
+        FROM telegram_order_summary_jobs j
+        JOIN orders o ON o.order_id = j.order_id
+        WHERE o.work_results_enabled AND o.advertiser_id = j.recipient_id
+          AND j.kind IN ('summary', 'reminder') AND NOT j.requested
+          AND j.state IN ('sent', 'sending', 'unknown')
+          AND COALESCE(j.delivered_at, j.claimed_at) IS NOT NULL
+        ORDER BY j.order_id, COALESCE(j.delivered_at, j.claimed_at), j.job_id
+        ON CONFLICT (order_id, recipient_id, audience) DO NOTHING
+        """
+    )
 
 
 def downgrade() -> None:

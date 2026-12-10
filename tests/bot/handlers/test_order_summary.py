@@ -87,7 +87,14 @@ def screen():
 
 
 async def click(
-    screen, payload, *, chat="123", message_id="1", text=None, invites=None
+    screen,
+    payload,
+    *,
+    chat="123",
+    message_id="1",
+    text=None,
+    invites=None,
+    work_results=None,
 ):
     incoming = IncomingCallback(
         callback_id="callback",
@@ -106,6 +113,47 @@ async def click(
         creator_invite_service=invites,
         messenger_client=screen.messenger,
         event_adapter=NS(from_callback=lambda _: incoming),
+        order_work_results_service=work_results,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["open", "remind3", "confirm", "exceptions"])
+async def test_old_order_result_message_opens_the_unified_screen(
+    screen, action
+):
+    results = NS(
+        transactions=screen.service.transactions,
+        list=AsyncMock(return_value=[{"role": "client"}]),
+    )
+    await click(screen, f"{action}:{screen.order.hex}", work_results=results)
+
+    screen.service.view.assert_not_awaited()
+    screen.telegram.send_message.assert_not_awaited()
+    message = screen.messenger.edit_text.await_args.kwargs
+    assert message["message_id"] == "1"
+    button = message["keyboard"].rows[0][0]
+    assert button.callback_data == f"wr:order:{screen.order.hex}"
+
+
+@pytest.mark.asyncio
+async def test_legacy_and_contact_views_still_use_the_existing_summary(screen):
+    results = NS(
+        transactions=screen.service.transactions,
+        list=AsyncMock(return_value=[]),
+    )
+    await click(screen, f"open:{screen.order.hex}", work_results=results)
+    screen.service.view.assert_awaited_once()
+    assert screen.messenger.edit_text.await_args.kwargs["message_id"] == "10"
+
+    results.list.reset_mock()
+    await click(
+        screen, f"contact:{screen.assignment.hex}", work_results=results
+    )
+    results.list.assert_not_awaited()
+    assert (
+        "https://example.test/creator"
+        in screen.messenger.edit_text.await_args.kwargs["text"]
     )
 
 
