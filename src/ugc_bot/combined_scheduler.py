@@ -102,13 +102,17 @@ def _customer_tasks(config, container, bot) -> list[asyncio.Task]:
             )
         )
     order_config = getattr(config, "order", None)
-    from ugc_bot.bot.telegram.order_work_results import run_work_results
+    if getattr(getattr(config, "db", None), "database_url", "").startswith(
+        "postgresql"
+    ):
+        from ugc_bot.bot.telegram.order_work_results import run_work_results
 
-    tasks.append(
-        asyncio.create_task(
-            run_work_results(config, container, bot), name="order-work-results"
+        tasks.append(
+            asyncio.create_task(
+                run_work_results(config, container, bot),
+                name="order-work-results",
+            )
         )
-    )
     if (
         getattr(order_config, "order_review_alerts_start_at", None) is not None
         and getattr(order_config, "order_review_duty_admin_id", None)

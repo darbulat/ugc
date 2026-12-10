@@ -969,8 +969,10 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
         registration_consent_version=REGISTRATION_VERSION
         if requires_consent
         else None,
-        work_results_enabled="order_work_results_service"
-        in request.app.state.dispatcher,
+        work_results_enabled=request.app.state.dispatcher.get(
+            "order_work_results_service"
+        )
+        is not None,
     )
 
 

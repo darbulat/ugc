@@ -13,9 +13,6 @@ from ugc_bot.application.paid_selection_delivery_ports import (
     SelectionDeliverySource,
 )
 from ugc_bot.domain.enums import OrderStatus
-from ugc_bot.domain.publication_results import (
-    publication_title,
-)
 from ugc_bot.infrastructure.db.base import Base
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
 from ugc_bot.infrastructure.db.identity_history_schema import (
@@ -299,10 +296,6 @@ class SqlAlchemyPaidSelectionDeliveryRepository:
         public_card = order.get("creator_offer_card") or {}
         if public_card.get("title"):
             creator_contact["public_order_title"] = public_card["title"]
-        elif order.get("work_results_enabled"):
-            creator_contact["public_order_title"] = publication_title(
-                public_card, order["order_type"]
-            )
         manual = await invitations_available(db) and bool(
             await db.scalar(
                 select(

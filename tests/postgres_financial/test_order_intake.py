@@ -519,7 +519,7 @@ async def test_publication_deadlines_follow_new_orders_for_each_customer(
     intake_env, days
 ):
     from ugc_bot.domain.enums import OrderType
-    from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
+    from ugc_bot.infrastructure.db.models import OrderModel
 
     env = intake_env
     intake = service(env)
@@ -537,9 +537,13 @@ async def test_publication_deadlines_follow_new_orders_for_each_customer(
     assert await intake.create(first) == a
     with env["pg"].connect() as db:
         records = db.execute(
-            select(PILOT_ORDERS.c.order_id, PILOT_ORDERS.c.result_days).where(
-                PILOT_ORDERS.c.client_id == env["user"].user_id
+            select(OrderModel.order_id, OrderModel.deadlines).where(
+                OrderModel.advertiser_id == env["user"].user_id,
+                OrderModel.deadlines.is_not(None),
             )
         ).all()
-    assert dict(records) == {a.order_id: days[0], b.order_id: days[1]}
+    assert dict(records) == {
+        a.order_id: f"Дней на сдачу после передачи контакта: {days[0]}",
+        b.order_id: f"Дней на сдачу после передачи контакта: {days[1]}",
+    }
     assert without_publication.order_id not in dict(records)
