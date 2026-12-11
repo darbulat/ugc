@@ -48,6 +48,7 @@ from ugc_bot.bot.telegram.handlers.profile import (
     _ADVERTISER_AGREEMENTS_STATE,
     _BLOGGER_AGREEMENTS_STATE,
 )
+from ugc_bot.bot.telegram.order_work_results import RESULTS_CALLBACK
 from ugc_bot.bot.texts.defaults import DEFAULT_TEXTS
 from ugc_bot.config import AppConfig
 from ugc_bot.domain.entities import Order
@@ -222,6 +223,7 @@ async def test_show_my_orders_from_profile_callback_agreement_required(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("work_results_enabled", [False, True])
 async def test_show_my_orders_from_profile_callback_advertiser_with_orders(
     fake_tm: object,
     user_repo,
@@ -233,6 +235,7 @@ async def test_show_my_orders_from_profile_callback_advertiser_with_orders(
     event_adapter,
     config,
     bot_texts_service,
+    work_results_enabled,
 ) -> None:
     """Profile 'My orders' with advertiser that has orders shows list."""
     user = await create_test_user(
@@ -242,11 +245,15 @@ async def test_show_my_orders_from_profile_callback_advertiser_with_orders(
         username="adv_ord",
     )
     await create_test_advertiser_profile(advertiser_repo, user.user_id)
-    await create_test_order(
+    order = await create_test_order(
         order_repo,
         user.user_id,
         order_id=UUID("00000000-0000-0000-0000-000000000803"),
         price=1000.0,
+        status=OrderStatus.CLOSED,
+    )
+    await order_repo.save(
+        replace(order, work_results_enabled=work_results_enabled)
     )
     user_service = UserRoleService(user_repo=user_repo)
     profile_service = build_profile_service(
@@ -276,12 +283,23 @@ async def test_show_my_orders_from_profile_callback_advertiser_with_orders(
         bot_texts_service=bot_texts_service,
         messenger_client=messenger_client,
         event_adapter=event_adapter,
+        order_work_results_service=object() if work_results_enabled else None,
     )
     assert messenger_client.sent_text
     assert "Ваши заказы" in messenger_client.sent_text[0]["text"]
+    callbacks = {
+        button.callback_data
+        for row in messenger_client.sent_text[0]["keyboard"].rows
+        for button in row
+    }
+    assert (RESULTS_CALLBACK in callbacks) == work_results_enabled
+    assert (
+        f"wr:order:{order.order_id.hex}" in callbacks
+    ) == work_results_enabled
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("work_results_enabled", [False, True])
 async def test_show_my_orders_from_profile_callback_blogger_with_responses(
     fake_tm: object,
     user_repo,
@@ -293,6 +311,7 @@ async def test_show_my_orders_from_profile_callback_blogger_with_responses(
     event_adapter,
     config,
     bot_texts_service,
+    work_results_enabled,
 ) -> None:
     """Profile 'My orders' with blogger that responded shows list."""
     adv_user = await create_test_user(
@@ -341,9 +360,16 @@ async def test_show_my_orders_from_profile_callback_blogger_with_responses(
         bot_texts_service=bot_texts_service,
         messenger_client=messenger_client,
         event_adapter=event_adapter,
+        order_work_results_service=object() if work_results_enabled else None,
     )
     assert messenger_client.sent_text
     assert "откликнулись" in messenger_client.sent_text[0]["text"]
+    callbacks = {
+        button.callback_data
+        for row in messenger_client.sent_text[0]["keyboard"].rows
+        for button in row
+    }
+    assert (RESULTS_CALLBACK in callbacks) == work_results_enabled
 
 
 @pytest.mark.asyncio
@@ -1859,7 +1885,7 @@ async def test_paginate_orders_blogger(
     button = messenger_client.edited_text[-1]["keyboard"].rows[0][0]
     assert button.callback_data == f"cw:card:{order.order_id.hex}:1:0"
 
-    async def open_view(data):
+    async def open_view(data, *, results=None):
         await open_creator_order(
             FakeCallback(data=data, user=FakeUser(11), message=message),
             user_service,
@@ -1868,6 +1894,7 @@ async def test_paginate_orders_blogger(
             config,
             messenger_client=messenger_client,
             event_adapter=event_adapter,
+            order_work_results_service=results,
         )
         return messenger_client.edited_text[-1]
 
@@ -1875,6 +1902,26 @@ async def test_paginate_orders_blogger(
     actions = [row[0] for row in card["keyboard"].rows]
     assert any(btn.url == "tg://user?id=10" for btn in actions)
     assert any(btn.text == "Поддержка UMC" and btn.url for btn in actions)
+
+    results = SimpleNamespace(transactions=fake_tm, list=AsyncMock())
+    results.list.return_value = []
+    response_only = await open_view(button.callback_data, results=results)
+    assert all(
+        action.text != "Сдать ссылку"
+        for row in response_only["keyboard"].rows
+        for action in row
+    )
+    results.list.return_value = [{"creator_id": blogger_user.user_id}]
+    delivered = await open_view(button.callback_data, results=results)
+    link = next(
+        action.web_app_url
+        for row in delivered["keyboard"].rows
+        for action in row
+        if action.text == "Сдать ссылку"
+    )
+    assert f"work_order={order.order_id.hex}" in link
+    assert f"work_creator={blogger_user.user_id.hex}" in link
+
     brief = await open_view(actions[0].callback_data)
     assert order.offer_text in brief["text"]
     assert any(

@@ -578,13 +578,19 @@
       list.appendChild(row);
     });
     section.appendChild(list);
-    if(authors.length){var rate=node('button',copy[4],'btn btn-secondary');rate.type='button';rate.addEventListener('click',function(){if(window.UMCCustomer)window.UMCCustomer.ratings(data.order_id);});section.appendChild(rate);}
+    if(authors.length&&!data.work_results_enabled){var rate=node('button',copy[4],'btn btn-secondary');rate.type='button';rate.addEventListener('click',function(){if(window.UMCCustomer)window.UMCCustomer.ratings(data.order_id);});section.appendChild(rate);}
     parent.appendChild(section);
   }
   function renderSelection(data) {
     document.dispatchEvent(new CustomEvent('umc:checkout-order',{detail:{order_id:data.combined_checkout?null:data.order_id,target:'screen-selection'}}));
     var c=words(); text('selection-order-id',data.public_number || ''); id('selection-paused').hidden=!data.writes_paused; text('selection-paused',c.readPaused); text('selection-waitlist',c.waitlist+': '+data.waitlist_count);
     var parent=id('selection-positions'); parent.replaceChildren(); var checkout=combinedPayment(data)||consultationPayment(data); if(checkout) parent.appendChild(checkout); renderHandoffs(data,parent); if(!data.positions.length) parent.appendChild(node('p',c.noPositions,'hint'));
+    if (data.work_results_enabled && window.UMCWorkResults) {
+      var results = node('button','Итоги работы','btn btn-secondary');
+      results.type = 'button';
+      results.addEventListener('click',function() { window.UMCWorkResults.open(data.order_id,null,null,'client'); });
+      parent.appendChild(results);
+    }
     data.positions.forEach(function(position) {
       var article=node('article','','umc-selection-position'); article.dataset.position=String(position.ordinal); article.appendChild(node('h2',c.position+' '+position.ordinal));
       article.appendChild(node('p',money(position.selection_minor,position.currency)+' + '+money(position.accompaniment_minor,position.currency),'hint'));
@@ -602,7 +608,7 @@
         var history=node('div','','umc-selection-history'); history.dataset.deliveryHistory=''; history.appendChild(node('h3',c.history));
         position.deliveries.forEach(function(delivery) { var line=node('p',(delivery.current?c.current:c.previous)+': '+date(delivery.accepted_at)+' '); if(delivery.instagram_url) link(line,delivery.instagram_url); history.appendChild(line); }); article.appendChild(history);
       }
-      if(position.assignment_id && position.current && window.UMCCollaboration) { var button=node('button',c.openWork,'btn btn-secondary'); button.type='button'; button.addEventListener('click',function() { window.UMCCollaboration.open(position.assignment_id); }); article.appendChild(button); }
+      if(!data.work_results_enabled && position.assignment_id && position.current && window.UMCCollaboration) { var button=node('button',c.openWork,'btn btn-secondary'); button.type='button'; button.addEventListener('click',function() { window.UMCCollaboration.open(position.assignment_id); }); article.appendChild(button); }
       parent.appendChild(article);
     });
     document.dispatchEvent(new CustomEvent("umc:selection-view",{detail:data}));

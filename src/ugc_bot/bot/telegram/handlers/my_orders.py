@@ -216,6 +216,7 @@ async def _send_my_orders_content(
     order_cancellation_service: OrderCancellationService | None = None,
     order_summary_service=None,
     client_order_view_service: ClientOrderViewService | None = None,
+    order_work_results_service=None,
 ) -> None:
     """Send fill profile, agreement, or order lists depending on user state."""
     if advertiser is None and blogger is None:
@@ -287,6 +288,14 @@ async def _send_my_orders_content(
                 payment_view=client_order_view_service,
                 principal=principal_for(incoming, user.user_id),
             )
+            if order_work_results_service is not None:
+                from ugc_bot.bot.telegram.order_work_results import (
+                    RESULTS_CALLBACK,
+                )
+
+                keyboard.rows.append(
+                    [Button("Результаты работ", callback_data=RESULTS_CALLBACK)]
+                )
             await messenger_client.send_text(
                 chat_id=incoming.chat_id, text=text, keyboard=keyboard
             )
@@ -310,6 +319,14 @@ async def _send_my_orders_content(
                 texts=order_texts,
                 locale=locale,
             )
+            if order_work_results_service is not None:
+                from ugc_bot.bot.telegram.order_work_results import (
+                    RESULTS_CALLBACK,
+                )
+
+                keyboard.rows.append(
+                    [Button("Результаты работ", callback_data=RESULTS_CALLBACK)]
+                )
             await messenger_client.send_text(
                 chat_id=incoming.chat_id, text=text, keyboard=keyboard
             )
@@ -341,6 +358,7 @@ async def show_my_orders(
     order_cancellation_service: OrderCancellationService | None = None,
     order_summary_service=None,
     client_order_view_service: ClientOrderViewService | None = None,
+    order_work_results_service=None,
 ) -> None:
     """Show advertiser and blogger orders in two separate messages."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -385,6 +403,7 @@ async def show_my_orders(
         order_cancellation_service=order_cancellation_service,
         order_summary_service=order_summary_service,
         client_order_view_service=client_order_view_service,
+        order_work_results_service=order_work_results_service,
     )
 
 
@@ -414,6 +433,7 @@ async def show_my_orders_from_profile_callback(
     order_cancellation_service: OrderCancellationService | None = None,
     order_summary_service=None,
     client_order_view_service: ClientOrderViewService | None = None,
+    order_work_results_service=None,
 ) -> None:
     """Show my orders from profile inline menu."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
@@ -465,6 +485,7 @@ async def show_my_orders_from_profile_callback(
         order_cancellation_service=order_cancellation_service,
         order_summary_service=order_summary_service,
         client_order_view_service=client_order_view_service,
+        order_work_results_service=order_work_results_service,
     )
 
 
@@ -704,6 +725,24 @@ def _payment_label(order: Order, state: str | None, locale: str) -> str:
     return customer_text(locale, f"order_payment_{state}") if state else ""
 
 
+def _order_results_button(order, number, summary_enabled, cancelled):
+    if order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED):
+        return None
+    if order.work_results_enabled:
+        return Button(
+            f"Итоги работы №{number}",
+            callback_data=f"wr:order:{order.order_id.hex}",
+        )
+    if (
+        summary_enabled
+        and order.financial_version is not None
+        and not order.complimentary
+        and order.order_id not in cancelled
+    ):
+        return summary_button(order.order_id, number)
+    return None
+
+
 async def _render_page(
     orders,
     page: int,
@@ -795,16 +834,11 @@ async def _render_page(
         if payment_label:
             order_lines.insert(2, payment_label)
         lines.append("\n".join(order_lines))
-        if (
-            summary_enabled
-            and order.financial_version is not None
-            and not order.complimentary
-            and order.status in (OrderStatus.ACTIVE, OrderStatus.CLOSED)
-            and order.order_id not in cancelled
-        ):
-            buttons_rows.append(
-                [summary_button(order.order_id, creation_number)]
-            )
+        result_button = _order_results_button(
+            order, creation_number, summary_enabled, cancelled
+        )
+        if result_button:
+            buttons_rows.append([result_button])
         if order.status == OrderStatus.NEW:
             pay_btn_tpl = t.get(
                 "btn_pay_order", "💳 Оплатить №{creation_number}"
@@ -1029,6 +1063,7 @@ async def open_creator_order(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    order_work_results_service=None,
 ) -> None:
     messenger, adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
@@ -1070,7 +1105,7 @@ async def open_creator_order(
         if user
         else None
     )
-    if view is None:
+    if view is None or user is None:
         await messenger.answer_callback(
             callback_id=incoming.callback_id, text=unavailable
         )
@@ -1078,6 +1113,21 @@ async def open_creator_order(
     text, keyboard = _creator_workspace_page(
         view, order_id, action, page, part, user_locale
     )
+    if order_work_results_service is not None:
+        principal = principal_for(incoming, user.user_id)
+        async with (
+            order_work_results_service.transactions.transaction() as session
+        ):
+            results = await order_work_results_service.list(
+                principal, order_id, session=session
+            )
+        if results:
+            from ugc_bot.bot.telegram.order_work_results import work_url
+
+            url = work_url(
+                config.webhook.webhook_base_url, order_id, user.user_id, "link"
+            )
+            keyboard.rows.insert(-1, [Button("Сдать ссылку", web_app_url=url)])
     await messenger.answer_callback(callback_id=incoming.callback_id)
     if action == "entry":
         # The original offer may be a photo or carry publication actions.

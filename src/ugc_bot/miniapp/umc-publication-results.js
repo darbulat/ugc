@@ -1,4 +1,4 @@
-/* One list for the author and the customer's review, including Telegram deep links. */
+/* A single work result list shared by a customer and the creators. */
 (function () {
   'use strict';
   var bridge = window.__umcAppBridge;
@@ -11,18 +11,21 @@
   var creatorEntry = document.getElementById('btn-publication-work');
   var customerEntry = document.getElementById('btn-publication-review');
   var back = document.getElementById('btn-publication-results-back');
-  var managerEntry = document.getElementById('btn-manager-publications');
   var params = new URLSearchParams(location.search);
-  var deepLink = params.get('publication_result');
-  var deepAction = params.get('result_action');
   var context = null;
   var backScreen = 'screen-role-choice';
-  var requested = 0;
   var deepLinkOpened = false;
-  var labels = {
-    waiting: 'Ждём ссылку', review: 'На проверке',
-    accepted: 'Работа принята', problem: 'Есть проблема'
+  var states = {
+    waiting: 'Итог пока не отмечен',
+    working: 'Ещё работаем',
+    worked: 'Работа состоялась',
+    not_agreed: 'Работа не состоялась',
+    problem: 'Нужен разбор'
   };
+  var reasons = [
+    'Не вышли на связь', 'Не сошлись по условиям', 'Сорвались сроки',
+    'Не устроило качество работы', 'Подозрение на накрутку'
+  ];
 
   function node(tag, value) {
     var element = document.createElement(tag);
@@ -30,66 +33,69 @@
     return element;
   }
 
-  function button(label, type) {
+  function button(label, event) {
     var element = node('button', label);
-    element.type = type || 'button';
+    element.type = 'button';
     element.className = 'btn btn-secondary';
+    element.addEventListener('click', event);
     return element;
   }
 
-  function resultLink(value) {
+  function link(value) {
     try {
       var url = new URL(value);
       if (url.protocol !== 'https:' || url.username || url.password) return null;
-      var link = node('a', 'Открыть публикацию');
-      link.href = url.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      return link;
+      var element = node('a', 'Открыть материал');
+      element.href = url.href;
+      element.target = '_blank';
+      element.rel = 'noopener noreferrer';
+      return element;
     } catch (_) {
       return null;
     }
   }
 
-  async function send(row, action, payload, control, section) {
-    var current = context;
-    if (section.getAttribute('aria-busy') === 'true') return;
-    section.setAttribute('aria-busy', 'true');
-    control.disabled = true;
-    try {
-      var updated = await current.request('/publication-results/' + row.assignment_id + '/' + action, payload);
-      if (current === context && current.isCurrent()) section.replaceWith(card(updated));
-    } catch (_) {
-      if (current === context && current.isCurrent()) {
-        status.textContent = 'Не удалось сохранить. Проверьте данные или обновите список.';
-      }
-    } finally {
-      control.disabled = false;
-      section.removeAttribute('aria-busy');
-    }
+  function uuid(value) {
+    var compact = (value || '').replaceAll('-', '').toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(compact)) return null;
+    return compact.replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
   }
 
-  function formFor(row, section, action) {
+  function reasonForm(answer, row, submit) {
+    var panel = node('div');
+    var select = node('select');
+    select.setAttribute('aria-label', 'Причина');
+    select.append(new Option('Причина по желанию', ''));
+    reasons.forEach(function (reason) { select.append(new Option(reason, reason)); });
+    select.append(new Option('Другое', 'other'));
+    var comment = node('textarea');
+    comment.placeholder = 'Можно добавить комментарий';
+    comment.setAttribute('aria-label', 'Комментарий');
+    comment.maxLength = 400;
+    panel.append(select, comment, button('Сохранить', function () {
+      var reason = [select.value === 'other' ? '' : select.value, comment.value.trim()]
+        .filter(Boolean).join(' · ');
+      submit({answer: answer, reason: reason});
+    }));
+    if (row.reason) comment.value = row.reason;
+    return panel;
+  }
+
+  function linkForm(submit) {
     var form = node('form');
-    var review = action === 'review';
-    var field = node(review ? 'textarea' : 'input');
-    var label = node('label', review ? 'Что случилось?' : 'Ссылка на публикацию');
-    field.id = 'publication-field-' + row.assignment_id;
-    label.htmlFor = field.id;
-    field.required = true;
-    field.maxLength = review ? 500 : 2048;
-    if (!review) field.type = 'url';
-    var submit = button(review ? 'Сохранить' : 'Отправить заказчику', 'submit');
-    form.append(label, field, submit);
+    var input = node('input');
+    input.type = 'url';
+    input.required = true;
+    input.maxLength = 2048;
+    input.placeholder = 'https://…';
+    input.setAttribute('aria-label', 'Ссылка на готовую работу');
+    var save = node('button', 'Сохранить ссылку');
+    save.type = 'submit';
+    save.className = 'btn btn-secondary';
+    form.append(input, save);
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      status.textContent = '';
-      var value = field.value.trim();
-      if (!value) {
-        field.focus();
-        return;
-      }
-      send(row, action, review ? {decision: 'problem', reason: value} : {url: value}, submit, section);
+      submit({answer: 'worked', url: input.value.trim()});
     });
     return form;
   }
@@ -97,107 +103,114 @@
   function card(row, action) {
     var section = node('section');
     section.className = 'umc-order-card';
-    var number = row.order_id.replaceAll('-', '').slice(0, 8).toUpperCase();
-    section.append(node('h2', row.role === 'manager' ? row.creator : row.title));
-    if (row.role === 'customer') section.append(node('p', row.creator));
-    var details = node('details');
-    details.append(node('summary', 'Детали заказа'), node('p', 'Номер заказа · ' + number));
-    var deadline = new Intl.DateTimeFormat('ru-RU', {
-      dateStyle: 'medium', timeZone: 'Europe/Moscow'
-    }).format(new Date(row.deadline));
-    var state = labels[row.status] || '';
-    if (row.status === 'waiting' && Date.parse(row.deadline) < Date.now()) state = 'Срок прошёл · ждём ссылку';
-    if (row.role === 'creator' && row.status === 'review') state = 'Ссылка на проверке у заказчика';
-    section.append(node('p', state), node('p', 'Ссылка до ' + deadline + ' включительно'));
+    section.append(node('h2', row.role === 'client' ? row.creator_name || 'Блогер' : row.title));
+    section.append(node('p', states[row.state]));
     if (row.url) {
-      var link = resultLink(row.url);
-      if (link) section.append(link);
+      var material = link(row.url);
+      if (material) section.append(material);
     }
-    if (row.reason) section.append(node('p', row.reason));
-    if (row.role === 'customer' && row.source === 'admin') {
-      section.append(node('p', 'Ссылку внёс администратор'));
+
+    var panel = node('div');
+    async function submit(payload) {
+      var current = context;
+      if (!current || !current.isCurrent() || section.getAttribute('aria-busy') === 'true') return;
+      section.setAttribute('aria-busy', 'true');
+      section.querySelectorAll('button').forEach(function (control) { control.disabled = true; });
+      status.textContent = '';
+      try {
+        var path = '/work-results/' + row.order_id + '/' + row.creator_id + '/answer';
+        var updated = await current.request(path, payload);
+        if (context === current && current.isCurrent()) section.replaceWith(card(updated));
+      } catch (_) {
+        if (context === current && current.isCurrent()) status.textContent = 'Не удалось сохранить результат. Проверьте данные и попробуйте ещё раз.';
+      } finally {
+        section.removeAttribute('aria-busy');
+        section.querySelectorAll('button').forEach(function (control) { control.disabled = false; });
+      }
     }
-    if (row.source === 'manager') section.append(node('p', 'Ссылку внёс менеджер'));
-    if (!row.active) {
-      section.append(details);
-      return section;
+
+    function choose(action) {
+      if (action === 'link') {
+        panel.replaceChildren(linkForm(submit));
+      } else if (action === 'worked') {
+        var allowWithoutLink = row.role === 'client' ? 'Принять работу' : 'Материал уже у заказчика';
+        panel.replaceChildren(button(allowWithoutLink, function () { submit({answer: 'worked'}); }));
+        if (!row.url) panel.prepend(linkForm(submit));
+      } else if (action === 'not_agreed' || action === 'problem') {
+        panel.replaceChildren(reasonForm(action, row, submit));
+      } else if (action === 'working') {
+        panel.replaceChildren(button('Отметить «Ещё работаем»', function () {
+          submit({answer: 'working'});
+        }));
+      }
     }
-    if (row.role === 'manager' && row.status === 'waiting') section.append(node('p', 'Добавить ссылку за блогера'));
-    if ((row.role === 'creator' || row.role === 'manager') && row.status === 'waiting') section.append(formFor(row, section, 'submit'));
-    if (row.role === 'customer' && row.status === 'review') {
-      var accept = button('Принять работу');
-      var problem = button('Есть проблема');
-      var form = formFor(row, section, 'review');
-      form.hidden = action !== 'problem';
-      accept.addEventListener('click', function () {
-        status.textContent = '';
-        send(row, 'review', {decision: 'accepted'}, accept, section);
-      });
-      problem.addEventListener('click', function () {
-        form.hidden = false;
-        form.querySelector('textarea').focus();
-      });
-      section.append(accept, problem, form);
+    if (!row.url) section.append(button(row.role === 'client' ? 'Добавить ссылку' : 'Сдать ссылку', function () { choose('link'); }));
+    if (row.answer !== 'worked') {
+      section.append(button(row.role === 'client' ? 'Принять работу' : 'Работа состоялась', function () {
+        choose('worked');
+      }));
     }
-    section.append(details);
+    if (!row.answer || row.answer === 'working') {
+      section.append(button('Ещё работаем', function () { submit({answer: 'working'}); }));
+      section.append(button('Не состоялась', function () { choose('not_agreed'); }));
+    }
+    section.append(button('Есть проблема', function () { choose('problem'); }));
+    if (row.answer === 'worked') {
+      var ratings = node('div');
+      ratings.append(node('p', row.rating ? 'Ваша оценка — ' + row.rating : 'Как прошла работа? Оценка по желанию.'));
+      for (var score = 1; score <= 5; score += 1) {
+        (function (rating) {
+          ratings.append(button(String(rating), function () { submit({rating: rating}); }));
+        }(score));
+      }
+      section.append(ratings);
+    }
+    section.append(panel);
+    if (action) choose(action);
     return section;
   }
 
-  async function open(role, assignment, action, orderId) {
+  async function open(order, creator, action, role) {
     var currentScreen = document.querySelector('.screen.active');
     if (currentScreen && currentScreen !== screen) backScreen = currentScreen.id;
-    var request = ++requested;
-    context = bridge.createRequestContext();
-    var current = context;
-    title.textContent = role === 'creator' ? 'Мои работы' : role === 'customer' ? 'На проверке' : role === 'manager' ? 'Публикации по заказу' : 'Результат работы';
+    var request = bridge.createRequestContext();
+    context = request;
+    title.textContent = 'Результаты работ';
     status.textContent = 'Загружаем результаты…';
     list.replaceChildren();
     bridge.showScreen(screen.id);
     try {
-      var rows = await current.request('/publication-results/list', role === 'manager' ? {manager_order_id: orderId} : assignment ? {assignment_id: assignment} : {});
-      if (request !== requested || !current.isCurrent()) return;
-      rows = rows.filter(function (row) { return (!role || row.role === role) && (!orderId || row.order_id.replaceAll('-', '') === orderId.replaceAll('-', '')); });
-      if (role === 'customer') {
-        rows.sort(function (a, b) { return Number(b.status === 'review') - Number(a.status === 'review'); });
-      }
-      if (role === 'manager' && rows.length) title.textContent = rows[0].title;
+      var rows = await request.request('/work-results/list', {order_id: uuid(order)});
+      if (context !== request || !request.isCurrent()) return;
+      rows = rows.filter(function (row) {
+        return (!role || row.role === role) && (!creator || row.creator_id === uuid(creator));
+      });
+      if (order && rows.length) title.textContent = rows[0].title;
       rows.forEach(function (row) { list.append(card(row, action)); });
-      status.textContent = rows.length ? '' : 'Здесь появятся работы по заказам.';
+      status.textContent = rows.length ? '' : 'Здесь появятся результаты после передачи контактов.';
     } catch (_) {
-      if (request === requested && current.isCurrent()) status.textContent = 'Результат недоступен. Откройте список из личного кабинета.';
+      if (context === request && request.isCurrent()) status.textContent = 'Не удалось открыть результаты. Попробуйте открыть их из заказа.';
     }
   }
 
-  var managerRequest = 0;
-  document.addEventListener('umc:manager-order-opened', async function (event) {
-    var orderId = event.detail.orderId;
-    var request = ++managerRequest;
-    managerEntry.hidden = true;
-    if (!(window._me || {}).publication_results_enabled) return;
-    var current = bridge.createRequestContext();
-    try {
-      var rows = await current.request('/publication-results/list', {manager_order_id: orderId});
-      if (request === managerRequest && current.isCurrent() && window._mgrCurrentOrderId === orderId) {
-        managerEntry.hidden = !rows.length;
-      }
-    } catch (_) { /* Existing manager order actions remain available. */ }
-  });
-  managerEntry.addEventListener('click', function () { open('manager', null, null, window._mgrCurrentOrderId); });
-  creatorEntry.addEventListener('click', function () { open('creator'); });
-  customerEntry.addEventListener('click', function () { open('customer'); });
+  window.UMCWorkResults = {open: open};
+  creatorEntry.textContent = 'Результаты работ';
+  customerEntry.textContent = 'Результаты работ';
+  creatorEntry.addEventListener('click', function () { open(null, null, null, 'creator'); });
+  customerEntry.addEventListener('click', function () { open(null, null, null, 'client'); });
   back.addEventListener('click', function () {
-    requested += 1;
     context = null;
     list.replaceChildren();
     bridge.showScreen(backScreen);
   });
   document.addEventListener('umc:screen-change', function () {
     var me = window._me || {};
-    creatorEntry.hidden = !me.publication_results_creator;
-    customerEntry.hidden = !me.publication_results_customer;
-    if (me.publication_results_enabled && /^[a-f0-9-]{32,36}$/i.test(deepLink || '') && !deepLinkOpened) {
+    creatorEntry.hidden = !me.work_results_enabled;
+    customerEntry.hidden = !me.work_results_enabled;
+    var order = uuid(params.get('work_order'));
+    if (me.work_results_enabled && order && !deepLinkOpened) {
       deepLinkOpened = true;
-      open(null, deepLink, deepAction);
+      open(order, params.get('work_creator'), params.get('work_action'));
     }
   });
 }());

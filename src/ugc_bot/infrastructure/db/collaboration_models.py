@@ -71,8 +71,8 @@ class CollaborationModel(Base):
     )
     state: Mapped[str] = mapped_column(sa.String(40), nullable=False)
     version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
-    due_at: Mapped[datetime] = mapped_column(
-        sa.DateTime(timezone=True), nullable=False
+    due_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
     )
     next_transition_at: Mapped[datetime | None] = mapped_column(
         sa.DateTime(timezone=True)

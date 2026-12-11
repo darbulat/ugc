@@ -635,6 +635,13 @@ class WorkEntitlementService:
         *,
         session: object,
     ) -> None:
+        effective_at = (
+            snapshot.record.updated_at
+            if snapshot.record.collaboration.state == "rejected"
+            else snapshot.record.collaboration.first_claim_deadline
+        )
+        if effective_at is None:
+            raise ValueError("work_expiry_deadline_missing")
         repo = self.ledger.repository
         for ground in grounds:
             if ground.kind == "client_referral":
@@ -668,11 +675,7 @@ class WorkEntitlementService:
                     movement_type="reversal",
                     amount_minor=balances[source],
                     currency="RUB",
-                    effective_at=(
-                        snapshot.record.updated_at
-                        if snapshot.record.collaboration.state == "rejected"
-                        else snapshot.record.collaboration.first_claim_deadline
-                    ),
+                    effective_at=effective_at,
                     recorded_at=utc(self.clock.now()),
                     actor_kind="system",
                     actor_id=None,

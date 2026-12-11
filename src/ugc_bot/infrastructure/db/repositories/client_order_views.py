@@ -118,6 +118,7 @@ class SqlAlchemyClientOrderViewRepository:
             "public_number": public_order_number(order.order_id),
             "status": status,
             "customer_status": customer_status,
+            "work_results_enabled": order.work_results_enabled,
             "public_title": order.offer_text.strip().splitlines()[0][:120]
             if order.offer_text.strip()
             else order.product_link,

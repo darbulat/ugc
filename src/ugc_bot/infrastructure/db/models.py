@@ -401,6 +401,10 @@ class OrderModel(Base):
 
     __tablename__ = "orders"
 
+    work_results_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+
     offer_reserve_until: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -1552,6 +1556,9 @@ from ugc_bot.infrastructure.db import (  # noqa: E402
 )
 from ugc_bot.infrastructure.db import (  # noqa: E402
     order_intake_models as _order_intake_models,  # noqa: F401
+)
+from ugc_bot.infrastructure.db import (  # noqa: E402
+    order_result_models as _order_result_models,  # noqa: F401
 )
 from ugc_bot.infrastructure.db import (  # noqa: E402
     override_models as _override_models,  # noqa: F401

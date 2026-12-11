@@ -321,6 +321,56 @@ class SqlAlchemyCollaborationRepository:
             selection_funded=bool(funded),
         )
 
+    async def direct_work_result(self, scope, *, session):
+        from ugc_bot.application.services.order_work_results import result_state
+        from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
+
+        result = WORK_RESULTS
+        row = (
+            (
+                await _session(session).execute(
+                    select(result)
+                    .where(
+                        result.c.order_id == scope.order_id,
+                        result.c.creator_id == scope.creator_id,
+                    )
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if (
+            row is None
+            or row["financial_assignment_id"] is not None
+            or result_state(row) != "worked"
+        ):
+            return None
+        confirmations = [
+            (row[f"{side}_answered_at"], actor)
+            for side, actor in (
+                ("creator", scope.creator_id),
+                ("client", scope.client_id),
+            )
+            if row[f"{side}_answer"] == "worked"
+        ]
+        if not confirmations:
+            return None
+        at, actor = min(confirmations)
+        return {"answered_at": at, "actor": actor}
+
+    async def mark_direct_work_result(self, scope, *, session):
+        from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
+
+        await _session(session).execute(
+            update(WORK_RESULTS)
+            .where(
+                WORK_RESULTS.c.order_id == scope.order_id,
+                WORK_RESULTS.c.creator_id == scope.creator_id,
+            )
+            .values(financial_assignment_id=scope.assignment_id)
+        )
+
     async def load_actor(self, actor_id, *, session):
         db = _session(session)
         row = await db.get(UserModel, actor_id, populate_existing=True)

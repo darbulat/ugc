@@ -202,6 +202,7 @@ class SqlAlchemySelectionViewRepository:
         )
         return dict(
             order_id=order_id,
+            work_results_enabled=order["work_results_enabled"],
             **(
                 {"image_token": order["product_photo_file_id"].split(":", 1)[1]}
                 if (order["product_photo_file_id"] or "").startswith(

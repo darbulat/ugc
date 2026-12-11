@@ -137,7 +137,7 @@ from ugc_bot.miniapp.principal import (
     with_recent_init_data,
 )
 from ugc_bot.miniapp.publication_results_api import (
-    create_publication_results_router,
+    create_order_work_results_router,
 )
 from ugc_bot.miniapp.replacement_api import create_replacement_router
 from ugc_bot.miniapp.selection_api import create_selection_router
@@ -188,9 +188,7 @@ class MeResponse(BaseModel):
     is_manager: bool = False
     explicit_registration: bool = False
     registration_consent_version: str | None = None
-    publication_results_customer: bool = False
-    publication_results_enabled: bool = False
-    publication_results_creator: bool = False
+    work_results_enabled: bool = False
 
 
 # Content usage options for order form (same as bot order_creation_states).
@@ -303,6 +301,7 @@ class OrderListItem(BaseModel):
     brand_name: str = ""
     financial_version: str | None = None
     public_title: str = ""
+    work_results_enabled: bool = False
     bloggers_needed: int | None = None
     deadlines: str | None = None
     selection_due_at: str | None = None
@@ -733,7 +732,7 @@ router.include_router(create_checkout_router(_checkout_actor))
 router.include_router(browser_payment_router)
 router.include_router(create_order_intake_router(resolve_financial_principal))
 router.include_router(
-    create_publication_results_router(resolve_financial_principal)
+    create_order_work_results_router(resolve_financial_principal)
 )
 router.include_router(create_order_image_router(resolve_financial_principal))
 router.include_router(business_order_prompt_router)
@@ -953,9 +952,6 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
             is_manager = await manager_service.is_manager(user_id)
     if not is_manager and dispatcher.get("manager_applications") is not None:
         is_manager = await dispatcher["manager_applications"].approved(user_id)
-    publication = await _publication_capabilities(
-        request, user_id, blogger is not None, advertiser is not None
-    )
     return MeResponse(
         user_id=str(user_id),
         external_id=user.telegram_id or user.max_id or "",
@@ -973,27 +969,11 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
         registration_consent_version=REGISTRATION_VERSION
         if requires_consent
         else None,
-        **publication,
+        work_results_enabled=request.app.state.dispatcher.get(
+            "order_work_results_service"
+        )
+        is not None,
     )
-
-
-async def _publication_capabilities(
-    request, user_id, is_blogger, is_advertiser
-):
-    service = request.app.state.dispatcher.get("publication_results_service")
-    if service is None:
-        return {}
-    creator = False
-    if is_blogger:
-        async with service.transactions.transaction() as session:
-            creator = await service.repository.creator_has_results(
-                user_id, session=session
-            )
-    return {
-        "publication_results_enabled": True,
-        "publication_results_creator": creator,
-        "publication_results_customer": is_advertiser,
-    }
 
 
 @router.post("/config", response_model=ConfigResponse)
@@ -1873,6 +1853,7 @@ async def list_orders(
             order_type=o.order_type.value,
             created_at=o.created_at.isoformat(),
             financial_version=None if o.complimentary else o.financial_version,
+            work_results_enabled=o.work_results_enabled,
             payment_state="complimentary" if o.complimentary else "unknown",
             payment_link=_payment_link_for_order(str(o.order_id), bot_username)
             if o.status == OrderStatus.NEW
@@ -1959,6 +1940,13 @@ async def get_creator_order(
             request.app.state.config.market.support_contact,
         )
         if view:
+            work = dispatcher.get("order_work_results_service")
+            if work is not None:
+                async with work.transactions.transaction() as session:
+                    row = await work.repository.get(
+                        order_id, viewer.user_id, session=session
+                    )
+                view = replace(view, has_work_result=row is not None)
             return view
     raise HTTPException(404, "Order not found")
 

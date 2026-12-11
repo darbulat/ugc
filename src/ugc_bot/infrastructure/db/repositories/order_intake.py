@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, insert, select, text
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ugc_bot.application.errors import OrderGeographyUnavailableError
@@ -27,6 +27,7 @@ from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     CountryModel,
     FinancialPolicyVersionModel,
+    OrderModel,
     UserModel,
 )
 from ugc_bot.infrastructure.db.order_funnel_models import FUNNEL
@@ -37,7 +38,6 @@ from ugc_bot.infrastructure.db.order_intake_models import (
     ORDER_DISPATCH_CITY_OVERRIDES,
     ORDER_DISPATCH_GEOGRAPHY_EDITS,
 )
-from ugc_bot.infrastructure.db.publication_result_models import PILOT_ORDERS
 from ugc_bot.infrastructure.db.repositories.consultation_checkout import (
     consultation_notices,
 )
@@ -94,9 +94,12 @@ class SqlAlchemyOrderIntakeRepository:
         self, order_id: UUID, client_id: UUID, days: int, *, session: object
     ) -> None:
         await _session(session).execute(
-            PILOT_ORDERS.insert().values(
-                order_id=order_id, client_id=client_id, result_days=days
+            update(OrderModel)
+            .where(
+                OrderModel.order_id == order_id,
+                OrderModel.advertiser_id == client_id,
             )
+            .values(deadlines=f"Дней на сдачу после передачи контакта: {days}")
         )
 
     async def _dispatch_targeting(self, order_id, session, *, for_update=False):

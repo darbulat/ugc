@@ -35,6 +35,7 @@ class CreatorOrderView:
     contact: str | None
     contact_label: str
     support: str
+    has_work_result: bool = False
 
 
 async def read_creator_order(

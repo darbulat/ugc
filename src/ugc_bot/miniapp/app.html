@@ -2137,6 +2137,16 @@
               verifiedProfileRequest('/orders/creator/get', {order_id:o.order_id}).then(function(data) {
                 if (!li.isConnected) return;
                 renderCreatorOrder(detail, data);
+                if (window.UMCWorkResults && data.has_work_result) {
+                  var result = document.createElement('button');
+                  result.type = 'button';
+                  result.className = 'btn btn-secondary';
+                  result.textContent = 'Результат работы';
+                  result.addEventListener('click', function() {
+                    window.UMCWorkResults.open(o.order_id, null, null, 'creator');
+                  });
+                  detail.appendChild(result);
+                }
                 var back = document.createElement('button');
                 back.type = 'button';
                 back.className = 'btn btn-secondary';

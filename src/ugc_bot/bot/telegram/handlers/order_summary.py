@@ -23,6 +23,17 @@ router.message.middleware(_navigation)
 router.callback_query.middleware(_navigation)
 PREFIX = "os:"
 PAGE_SIZE = 5
+OLD_RESULT_ACTIONS = frozenset(
+    (
+        "exceptions",
+        "confirm",
+        "apply",
+        "remind",
+        "remind1",
+        "remind3",
+        "remind7",
+    )
+)
 REASONS = (
     ("no_answer", "Не отвечает"),
     ("refused", "Отказался"),
@@ -281,6 +292,7 @@ async def order_summary_callback(  # noqa: C901, PLR0912
     creator_invite_service=None,
     messenger_client=None,
     event_adapter=None,
+    order_work_results_service=None,
 ):
     messenger, adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
@@ -305,6 +317,22 @@ async def order_summary_callback(  # noqa: C901, PLR0912
             if action in {"pick", "save", "discard"}
             else UUID(key)
         )
+        if (
+            order_work_results_service is not None
+            and incoming.message_id
+            and (
+                action in OLD_RESULT_ACTIONS or (action == "open" and not args)
+            )
+            and await _show_unified_results(
+                order_work_results_service,
+                principal,
+                identity,
+                incoming,
+                messenger,
+            )
+        ):
+            await messenger.answer_callback(callback_id=incoming.callback_id)
+            return
         service = order_summary_service
         if action in {"manual", "staff", "staffok"}:
             if creator_invite_service is None or not incoming.message_id:
@@ -398,6 +426,32 @@ async def order_summary_callback(  # noqa: C901, PLR0912
         )
         return
     await messenger.answer_callback(callback_id=incoming.callback_id)
+
+
+async def _show_unified_results(
+    service, principal, order_id, incoming, messenger
+):
+    async with service.transactions.transaction() as session:
+        rows = await service.list(principal, order_id, session=session)
+    if not any(row["role"] == "client" for row in rows):
+        return False
+    await messenger.edit_text(
+        chat_id=incoming.chat_id,
+        message_id=incoming.message_id,
+        text="Результаты работ по заказу доступны в общей карточке.",
+        keyboard=Keyboard(
+            KeyboardKind.INLINE,
+            [
+                [
+                    Button(
+                        "Открыть итоги заказа",
+                        callback_data=f"wr:order:{order_id.hex}",
+                    )
+                ]
+            ],
+        ),
+    )
+    return True
 
 
 async def update_card(

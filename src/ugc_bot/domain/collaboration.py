@@ -30,7 +30,7 @@ class Collaboration:
     client_id: UUID
     creator_id: UUID
     manager_id: UUID | None
-    due_at: datetime
+    due_at: datetime | None
     agreed_at: datetime
     state: CollaborationState = CollaborationState.ASSIGNED
     due_version: int = 1
@@ -64,16 +64,25 @@ class Collaboration:
             value = getattr(self, field)
             if value is not None:
                 object.__setattr__(self, field, utc(value))
-        if self.due_at is None or self.agreed_at is None:
-            raise ValueError("agreed_due_at_required")
-        if self.due_at <= self.agreed_at:
+        direct_result = (
+            self.state
+            in (CollaborationState.SUCCESS_FINAL, CollaborationState.AVAILABLE)
+            and self.success_final_at is not None
+            and self.claimant_id in (self.client_id, self.creator_id)
+            and bool(self.evidence)
+        )
+        if (
+            self.agreed_at is None
+            or (self.due_at is None and not direct_result)
+            or (self.due_at is not None and self.due_at <= self.agreed_at)
+        ):
             raise ValueError("agreed_due_at_required")
         if type(self.due_version) is not int or self.due_version < 1:
             raise ValueError("due_version_required")
 
     @property
-    def first_claim_deadline(self) -> datetime:
-        return self.due_at + timedelta(days=14)
+    def first_claim_deadline(self) -> datetime | None:
+        return self.due_at + timedelta(days=14) if self.due_at else None
 
     @property
     def objection_deadline(self) -> datetime | None:
@@ -123,7 +132,8 @@ class Collaboration:
         self._require_state(CollaborationState.IN_PROGRESS)
         if actor_id not in (self.client_id, self.creator_id):
             raise ValueError("collaboration_party_required")
-        if at >= self.first_claim_deadline:
+        deadline = self.first_claim_deadline
+        if deadline is None or at >= deadline:
             raise ValueError("claim_window_closed")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("evidence_required")
@@ -180,13 +190,15 @@ class Collaboration:
 
     def advance(self, *, at: datetime) -> "Collaboration":
         at = self._time(at)
+        claim_deadline = self.first_claim_deadline
         if (
             self.state
             in (
                 CollaborationState.ASSIGNED,
                 CollaborationState.IN_PROGRESS,
             )
-            and at >= self.first_claim_deadline
+            and claim_deadline is not None
+            and at >= claim_deadline
         ):
             return replace(self, state=CollaborationState.UNCONFIRMED_EXPIRED)
         deadline = self.objection_deadline
@@ -249,8 +261,14 @@ class Collaboration:
             or expected_due_version != self.due_version
         ):
             raise ValueError("due_version_conflict")
-        if due_at <= self.due_at or due_at <= at:
+        claim_deadline = self.first_claim_deadline
+        if (
+            self.due_at is None
+            or claim_deadline is None
+            or due_at <= self.due_at
+            or due_at <= at
+        ):
             raise ValueError("agreed_due_at_required")
-        if self.claimed_at is None and at >= self.first_claim_deadline:
+        if self.claimed_at is None and at >= claim_deadline:
             raise ValueError("claim_window_closed")
         return replace(self, due_at=due_at, due_version=self.due_version + 1)

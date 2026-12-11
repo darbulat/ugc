@@ -59,6 +59,10 @@ def test_verification_code_copies_and_recovers_in_messenger_webview(
     page.context.grant_permissions(
         ["clipboard-read", "clipboard-write"], origin="https://miniapp.test"
     )
+    page.wait_for_function("""() => {
+      var button = window.__host.wa.MainButton;
+      return button.visible && button.params.text === 'Подтвердить Instagram';
+    }""")
     page.evaluate("window.__host.wa.MainButton.click()")
     code = page.get_by_role("textbox", name="Ваш код")
     copy = page.get_by_role("button", name="Скопировать код", exact=True)

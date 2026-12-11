@@ -297,6 +297,103 @@ class CollaborationService:
         self._authorize(command, scope, actor)
         return await self.repository.get(assignment_id, session=session)
 
+    async def record_direct_work_result(self, assignment_id, *, session):
+        """Finalize captured work from an authenticated party result."""
+        repo = self.repository
+        scope = await repo.lock_scope(assignment_id, session=session)
+        if scope.valid_to is not None or not scope.selection_funded:
+            return None
+        current = await repo.get(assignment_id, session=session)
+        if current is not None and current.collaboration.state in (
+            CollaborationState.SUCCESS_FINAL,
+            CollaborationState.AVAILABLE,
+            CollaborationState.DISPUTED,
+            CollaborationState.REJECTED,
+        ):
+            return current
+        evidence = await repo.direct_work_result(scope, session=session)
+        if evidence is None:
+            return None
+        self._require_current_paid_scope(scope)
+        at = utc(self.clock.now())
+        if at < max(
+            scope.valid_from, scope.captured_at, evidence["answered_at"]
+        ):
+            raise ValueError("collaboration_time_conflict")
+        return await self._save_direct_result(
+            scope, current, evidence, at, session
+        )
+
+    async def _save_direct_result(self, scope, current, evidence, at, session):
+        source = f"work-result:{scope.order_id}:{scope.creator_id}"
+        actor = evidence["actor"]
+        recorded = evidence["answered_at"]
+        if current is None:
+            work = Collaboration(
+                assignment_id=scope.assignment_id,
+                client_id=scope.client_id,
+                creator_id=scope.creator_id,
+                manager_id=scope.manager_id,
+                due_at=None,
+                agreed_at=recorded,
+                claimant_id=actor,
+                claimed_at=recorded,
+                evidence=source,
+                state=CollaborationState.SUCCESS_FINAL,
+                success_final_at=at,
+            )
+        else:
+            work = replace(
+                current.collaboration,
+                claimant_id=actor,
+                claimed_at=max(current.collaboration.agreed_at, recorded),
+                evidence=source,
+                state=CollaborationState.SUCCESS_FINAL,
+                success_final_at=at,
+            )
+        version = current.version + 1 if current else 1
+        record = CollaborationRecord(
+            work,
+            scope.paid_item_id,
+            scope.order_id,
+            scope.policy_version,
+            current.terms_reference if current else source,
+            version,
+            at,
+        )
+        key = f"direct-work-result:{scope.assignment_id}"
+        command = CollaborationCommand(
+            assignment_id=scope.assignment_id,
+            action="record_direct_work_result",
+            operation_key=key,
+            expected_version=version - 1,
+            actor_id=actor,
+            evidence=source,
+        )
+        event = CollaborationEvent(
+            uuid5(
+                NAMESPACE_URL, f"ugc:collaboration:{scope.assignment_id}:{key}"
+            ),
+            scope.assignment_id,
+            key,
+            command_hash(command),
+            "financial.collaboration.success_final",
+            actor,
+            None,
+            canonical(asdict(command))
+            | {"result_answered_at": recorded.isoformat()},
+            record,
+            at,
+        )
+        await self.repository.persist(
+            event,
+            notices=(),
+            schedule=self._schedule(event, current),
+            session=session,
+        )
+        await self.repository.mark_direct_work_result(scope, session=session)
+        return record
+
     async def execute(
         self,
         command: CollaborationCommand,
@@ -680,9 +777,9 @@ class CollaborationService:
     @staticmethod
     def _schedule(event, current):
         work = event.result.collaboration
-        if (
-            work.state != CollaborationState.SUCCESS_FINAL
-            or current.collaboration.state == CollaborationState.SUCCESS_FINAL
+        if work.state != CollaborationState.SUCCESS_FINAL or (
+            current is not None
+            and current.collaboration.state == CollaborationState.SUCCESS_FINAL
         ):
             return None
         return CollaborationReleaseSchedule(
