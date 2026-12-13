@@ -15,6 +15,7 @@ from ugc_bot.infrastructure.db.instagram_maintenance_models import (
 )
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
+    InteractionModel,
     ItemAssignmentModel,
     OfferDispatchModel,
     OrderItemModel,
@@ -39,6 +40,44 @@ async def _table_available(db, name):
 
 async def transfers_installed(db):
     return await _table_available(db, TRANSFERS.name)
+
+
+async def can_transfer_from_order(db, order):
+    if order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED):
+        return False
+    if order.complimentary:
+        return True
+    return bool(order.financial_version) and await db.scalar(
+        select(
+            exists().where(
+                OrderItemModel.order_id == order.order_id,
+                OrderItemModel.captured_at.is_not(None),
+            )
+        )
+    )
+
+
+def transfer_candidate(order):
+    """Use the same dispatch rules in the admin list and under the send lock."""
+    offer = OfferDispatchModel
+    reserve = offer.accepted.is_(True)
+    if order.complimentary:
+        # A manager can move a previously introduced creator back to reserve.
+        eligible = reserve & ~exists().where(
+            InteractionModel.order_id == offer.order_id,
+            InteractionModel.blogger_id == offer.blogger_id,
+            InteractionModel.advertiser_id == order.advertiser_id,
+        )
+    else:
+        eligible = reserve | (
+            offer.accepted.is_(False) & offer.desired_price.is_not(None)
+        )
+    return (
+        (offer.order_id == order.order_id)
+        & (offer.blogger_id != order.advertiser_id)
+        & offer.in_offer.is_(False)
+        & eligible
+    )
 
 
 def delivered_authors(order_id):
@@ -248,48 +287,25 @@ class SqlCreatorTransfers:
         if (
             order is None
             or order.advertiser_id != client_id
-            or not order.financial_version
-            or order.complimentary
-            or order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED)
-        ):
-            raise ValueError("transfer_order_unavailable")
-        if not await db.scalar(
-            select(
-                exists().where(
-                    OrderItemModel.order_id == order_id,
-                    OrderItemModel.captured_at.is_not(None),
-                )
-            )
+            or not await can_transfer_from_order(db, order)
         ):
             raise ValueError("transfer_order_unavailable")
         if not await transfers_installed(db):
             raise ValueError("transfer_history_unavailable")
         return order, client_id
 
-    async def _source(self, db, order, creator_id, client_id):  # noqa: C901
+    async def _source(self, db, order, creator_id, client_id):
         order_id = order.order_id
         offer = await db.scalar(
             select(OfferDispatchModel)
             .where(
-                OfferDispatchModel.order_id == order_id,
+                transfer_candidate(order),
                 OfferDispatchModel.blogger_id == creator_id,
             )
             .with_for_update()
         )
-        interest = (
-            (
-                await db.execute(
-                    select(INTERESTS).where(
-                        INTERESTS.c.order_id == order_id,
-                        INTERESTS.c.creator_id == creator_id,
-                        INTERESTS.c.client_id == client_id,
-                        INTERESTS.c.accepted.is_(False),
-                    )
-                )
-            )
-            .mappings()
-            .one_or_none()
-        )
+        if offer is None:
+            raise ValueError("transfer_candidate_required")
         profile = await db.scalar(
             select(BloggerProfileModel)
             .where(BloggerProfileModel.user_id == creator_id)
@@ -321,21 +337,8 @@ class SqlCreatorTransfers:
             or not str(client.telegram_id).isdigit()
         ):
             raise ValueError("transfer_customer_unavailable")
-        reserve = bool(
-            offer
-            and offer.accepted is True
-            and not offer.in_offer
-            and interest
-            and interest["instagram_user_id"] == profile.instagram_user_id
-        )
-        counteroffer = bool(
-            offer
-            and offer.accepted is False
-            and offer.desired_price is not None
-        )
-        if not reserve and not counteroffer:
-            raise ValueError("transfer_candidate_required")
-        if reserve:
+        counteroffer = offer.accepted is False
+        if not counteroffer:
             available = await db.scalar(
                 select(BloggerProfileModel.user_id).where(
                     BloggerProfileModel.user_id == creator_id,
@@ -344,19 +347,11 @@ class SqlCreatorTransfers:
             )
             if available is None:
                 raise ValueError("transfer_instagram_review_required")
-            if interest and interest["instagram_url"] != profile.instagram_url:
-                observed = await db.scalar(
-                    select(HEALTH.c.handle).where(
-                        HEALTH.c.user_id == creator_id,
-                        HEALTH.c.meta_id == profile.instagram_user_id,
-                        HEALTH.c.status == "healthy",
-                        HEALTH.c.last_success_at >= interest["confirmed_at"],
-                    )
+            # Only paid selection records an identity snapshot in INTERESTS.
+            if not order.complimentary:
+                await self._check_paid_interest(
+                    db, order_id, client_id, profile
                 )
-                if observed is None or observed != instagram_handle(
-                    profile.instagram_url
-                ):
-                    raise ValueError("transfer_candidate_required")
         try:
             handle = instagram_handle(profile.instagram_url)
         except ValueError as exc:
@@ -369,6 +364,37 @@ class SqlCreatorTransfers:
         )
         price = offer.desired_price if counteroffer else order.price
         return contact, price, counteroffer, client
+
+    @staticmethod
+    async def _check_paid_interest(db, order_id, client_id, profile):
+        interest = (
+            await db.execute(
+                select(
+                    INTERESTS.c.instagram_url, INTERESTS.c.confirmed_at
+                ).where(
+                    INTERESTS.c.order_id == order_id,
+                    INTERESTS.c.creator_id == profile.user_id,
+                    INTERESTS.c.client_id == client_id,
+                    INTERESTS.c.accepted.is_(False),
+                    INTERESTS.c.instagram_user_id == profile.instagram_user_id,
+                )
+            )
+        ).one_or_none()
+        if interest is None:
+            raise ValueError("transfer_candidate_required")
+        if interest.instagram_url != profile.instagram_url:
+            observed = await db.scalar(
+                select(HEALTH.c.handle).where(
+                    HEALTH.c.user_id == profile.user_id,
+                    HEALTH.c.meta_id == profile.instagram_user_id,
+                    HEALTH.c.status == "healthy",
+                    HEALTH.c.last_success_at >= interest.confirmed_at,
+                )
+            )
+            if observed is None or observed != instagram_handle(
+                profile.instagram_url
+            ):
+                raise ValueError("transfer_candidate_required")
 
     async def prepare(self, db, order_id, creator_id, operator, at):
         order, client_id = await self._order(db, order_id, creator_id)

@@ -134,10 +134,24 @@ def snapshot():
     return card, activity, transfers
 
 
-def open_workspace(page, monkeypatch, *, payment_state="paid", picked=10):
+def open_workspace(
+    page, monkeypatch, *, payment_state="paid", picked=10, complimentary=False
+):
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     monkeypatch.setenv("USE_REDIS_STORAGE", "false")
     card, activity, transfers = snapshot()
+    if complimentary:
+        card.update(complimentary=True, financial_selection=False)
+        transfers.update(
+            reserve_only=True,
+            count=0,
+            history=[],
+            candidates=[
+                row
+                for row in transfers["candidates"]
+                if row["source"] == "Резерв"
+            ],
+        )
     card.update(picked_count=picked, progress=picked / card["bloggers_needed"])
 
     async def get_card(self, order_id, *, include_responses=True):
@@ -168,6 +182,8 @@ def open_workspace(page, monkeypatch, *, payment_state="paid", picked=10):
     app = admin_app.create_admin_app()
 
     async def payment_view(order_id):
+        if complimentary:
+            return None
         return SimpleNamespace(
             state=payment_state,
             url="https://example.test/payment"
@@ -208,9 +224,28 @@ def open_workspace(page, monkeypatch, *, payment_state="paid", picked=10):
     assert response is not None and response.ok
     assert "data-creator-row" not in response.text()
     assert "Загружаем отклики…" in response.text()
-    expect(page.locator("#order-transferred-value")).to_have_text("15")
+    if complimentary:
+        expect(page.locator("[data-creator-workspace]")).to_be_visible()
+    else:
+        expect(page.locator("#order-transferred-value")).to_have_text("15")
     assert requests.count(f"/admin/orders/{ORDER_ID}/offer-activity") == 1
     return activity, requests, transfers
+
+
+def test_closed_complimentary_order_offers_only_reserve_handoffs(
+    page, monkeypatch
+):
+    open_workspace(page, monkeypatch, complimentary=True)
+    expect(page.locator("#order-transferred-counter")).to_be_hidden()
+    expect(page.get_by_text("Ждёт передачи контактов")).to_have_count(0)
+    expect(page.locator("[data-creator-transfer-form]")).to_have_count(6)
+    page.locator('[data-creator-filter="reserve"]').click()
+    expect(
+        page.get_by_role("button", name="Отправить заказчице", exact=True)
+    ).to_have_count(6)
+    expect(
+        page.get_by_role("progressbar", name="Подобрано по плану")
+    ).to_have_attribute("aria-valuetext", "10 из 10")
 
 
 def test_one_creator_table_preserves_filters_and_contacts_during_refresh(
