@@ -14,7 +14,7 @@
     <article>
       <h3>Согласились</h3>
       <strong>{{ activity.accepted }}</strong>
-      {% if activity.reserved %}<small>Из них в резерве · {{ activity.reserved }}</small>{% endif %}
+      {% if workspace.reserve_count %}<small>Из них в резерве · {{ workspace.reserve_count }}</small>{% endif %}
     </article>
     <article>
       <h3>Отказ / новая цена</h3>

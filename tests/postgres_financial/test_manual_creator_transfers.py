@@ -48,6 +48,9 @@ from ugc_bot.infrastructure.db.models import (
     OrderModel,
     UserModel,
 )
+from ugc_bot.infrastructure.db.repositories.client_order_views import (
+    SqlAlchemyClientOrderViewRepository,
+)
 from ugc_bot.infrastructure.db.repositories.creator_transfers import (
     SqlCreatorTransfers,
     delivered_count,
@@ -154,6 +157,14 @@ async def test_complimentary_reserve_only_with_full_roster(
         db.add(
             InteractionModel(
                 order_id=oid,
+                blogger_id=main,
+                advertiser_id=client,
+                status="pending",
+            )
+        )
+        db.add(
+            InteractionModel(
+                order_id=oid,
                 blogger_id=returned,
                 advertiser_id=client,
                 status="no_deal",
@@ -174,7 +185,8 @@ async def test_complimentary_reserve_only_with_full_roster(
         str(first),
         str(second),
     }
-    assert before["workspace"]["transfer_count"] is None
+    assert before["workspace"]["transfer_count"] == 1
+    assert before["workspace"]["picked_count"] == 1
     for cid in (main, refused, returned):
         with pytest.raises(ValueError, match="transfer_candidate_required"):
             await service.send(oid, cid, operator="admin:test")
@@ -195,10 +207,27 @@ async def test_complimentary_reserve_only_with_full_roster(
         assert "Оплачивайте" not in message.text
     assert {
         r["creator_id"] for r in after["workspace"]["rows"] if r["delivered"]
-    } == {str(first), str(second)}
+    } == {str(main), str(first), str(second)}
+    assert after["workspace"]["transfer_count"] == 3
+    assert after["workspace"]["picked_count"] == 1
+    assert after["workspace"]["reserve_count"] == 1
+    assert after["transfers"]["count"] == 3
+    async with service.transactions.transaction() as db:
+        assert await delivered_count(db, oid) == 3
+        page = await SqlAlchemyClientOrderViewRepository().page(
+            client, 0, 10, None, session=db
+        )
+        assert page["orders"][0]["progress"]["delivered"] == 3
+    card = await dashboard.get_order_card(oid, include_responses=False)
+    assert (card["picked_count"], card["transferred_count"]) == (1, 3)
     assert not any(r["can_send"] for r in after["workspace"]["rows"])
     with Session(env["pg"]) as db:
         assert db.get(OrderModel, oid).status == status
+        assert load_order_progress(db, [oid])[oid] == OrderProgress(1, 3)
+        details = worklist_row_details(
+            db, [oid], DelayThresholds(7, 24, 48, 30)
+        )[oid]
+        assert (details["picked"], details["transferred_count"]) == (1, 3)
         assert db.get(OfferDispatchModel, (oid, main)).in_offer
         assert not db.get(OfferDispatchModel, (oid, first)).in_offer
         assert not db.get(OfferDispatchModel, (oid, second)).in_offer

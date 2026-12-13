@@ -22,8 +22,12 @@ from ugc_bot.infrastructure.db.models import (
     OrderModel,
     UserModel,
 )
+from ugc_bot.infrastructure.db.order_selection import use_financial_positions
 from ugc_bot.infrastructure.db.paid_selection_models import INTERESTS
 from ugc_bot.infrastructure.db.replacement_models import TABLES as REPLACEMENTS
+from ugc_bot.infrastructure.db.repositories.order_result_contacts import (
+    interaction_contacts,
+)
 from ugc_bot.infrastructure.db.selection_delivery_models import (
     ACCEPTED,
     ATTEMPTS,
@@ -85,13 +89,32 @@ def delivered_authors(order_id):
     return select(rows.c.creator_id).subquery()
 
 
-def delivered_author_rows(order_ids):
+def main_contact_rows(order_ids):
+    """Main contacts for orders that do not use paid positions."""
+    events = interaction_contacts(order_ids).subquery()
+    return (
+        select(
+            events.c.order_id,
+            events.c.creator_id,
+            func.min(events.c.contact_at).label("sent_at"),
+        )
+        .join(OrderModel, OrderModel.order_id == events.c.order_id)
+        .where(
+            ~use_financial_positions(),
+            events.c.client_id == OrderModel.advertiser_id,
+            events.c.creator_id != events.c.client_id,
+        )
+        .group_by(events.c.order_id, events.c.creator_id)
+    )
+
+
+def delivered_author_rows(order_ids, *, include_interactions=False):
     """Unique delivered people for a bounded set of orders."""
     allocations, contacts = (
         REPLACEMENTS["allocations"],
         REPLACEMENTS["contacts"],
     )
-    return union(
+    sources = [
         select(ACCEPTED.c.order_id, ACCEPTED.c.creator_id)
         .join(OrderModel, OrderModel.order_id == ACCEPTED.c.order_id)
         .where(
@@ -122,18 +145,28 @@ def delivered_author_rows(order_ids):
             TRANSFERS.c.state == "sent",
             TRANSFERS.c.client_id == OrderModel.advertiser_id,
         ),
-    ).subquery()
+    ]
+    if include_interactions:
+        main = main_contact_rows(order_ids).subquery()
+        sources.append(select(main.c.order_id, main.c.creator_id))
+    return union(*sources).subquery()
+
+
+async def delivered_counts(db, order_ids):
+    """Fetch one count per order on the current customer page."""
+    if not order_ids:
+        return {}
+    if not await transfers_installed(db):
+        return {oid: len(await delivery_history(db, oid)) for oid in order_ids}
+    rows = delivered_author_rows(order_ids, include_interactions=True)
+    result = await db.execute(
+        select(rows.c.order_id, func.count()).group_by(rows.c.order_id)
+    )
+    return dict(result.all())
 
 
 async def delivered_count(db, order_id):
-    if not await transfers_installed(db):
-        return len(await delivery_history(db, order_id))
-    return (
-        await db.scalar(
-            select(func.count()).select_from(delivered_authors(order_id))
-        )
-        or 0
-    )
+    return (await delivered_counts(db, [order_id])).get(order_id, 0)
 
 
 async def delivery_history(db, order_id):

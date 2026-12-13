@@ -12,6 +12,7 @@ from ugc_bot.admin.dashboard_service import (
     AdminDashboardService,
     DelayThresholds,
 )
+from ugc_bot.admin.order_progress import load_order_progress
 from ugc_bot.domain.enums import (
     OrderStatus,
     OrderType,
@@ -98,6 +99,11 @@ class _FakeSession:
 
     def get_bind(self):
         return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+    async def run_sync(self, operation, order_ids):
+        assert operation is load_order_progress
+        assert order_ids
+        return {}
 
     async def scalar(self, statement):
         return (await self.execute(statement)).scalar()
@@ -1945,7 +1951,7 @@ async def test_list_orders_sort_picked_count(service, monkeypatch) -> None:
     from ugc_bot.admin.dashboard_service import admin_picked_order_sort
     from ugc_bot.admin.order_summary import picked_order_count
 
-    run_sync = AsyncMock(return_value=picked_order_count())
+    run_sync = AsyncMock(side_effect=[picked_order_count(), {}])
     monkeypatch.setattr(_FakeSession, "run_sync", run_sync, raising=False)
     order = _make_order()
     rows = [(order, 2, 0, "Ad", "ad", 2, 2)]
@@ -1958,7 +1964,9 @@ async def test_list_orders_sort_picked_count(service, monkeypatch) -> None:
         "today", status_filter=None, sort="picked_count", order="desc"
     )
     assert result["items"][0]["picked_count"] == 2
-    run_sync.assert_awaited_once_with(admin_picked_order_sort)
+    assert run_sync.await_count == 2
+    run_sync.assert_any_await(admin_picked_order_sort)
+    run_sync.assert_any_await(load_order_progress, [order.order_id])
 
 
 @pytest.mark.asyncio
