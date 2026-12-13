@@ -49,21 +49,27 @@ class CreatorTransferService:
             return state
         try:
             contact = attempt["contact"]
+            barter = (
+                attempt["source"] == "reserve"
+                and attempt["requested_price"] == 0
+            )
             text = client_contact_text(
                 order_title=attempt["title"],
                 name=contact["name"],
                 phone=contact["phone"],
                 locale="ru",
+                barter=barter,
             )
-            price = (
-                f"{attempt['requested_price']:,.2f}".replace(",", " ")
-                .replace(".", ",")
-                .removesuffix(",00")
-            )
-            symbol = (
-                "₽" if attempt["currency"] == "RUB" else attempt["currency"]
-            )
-            text += f"\nПредложенная цена: {price} {symbol}."
+            if not barter:
+                price = (
+                    f"{attempt['requested_price']:,.2f}".replace(",", " ")
+                    .replace(".", ",")
+                    .removesuffix(",00")
+                )
+                symbol = (
+                    "₽" if attempt["currency"] == "RUB" else attempt["currency"]
+                )
+                text += f"\nПредложенная цена: {price} {symbol}."
             if attempt["source"] == "counteroffer":
                 text += "\nЦена требует согласования с вами."
             links = client_contact_links(

@@ -64,6 +64,16 @@ async def test_send_uses_contact_card_and_explicit_price(fake_tm, source):
 
 
 @pytest.mark.asyncio
+async def test_reserve_barter_has_no_payment_prompt(fake_tm):
+    service, repo, transport = flow(fake_tm)
+    repo.prepare.return_value[1]["requested_price"] = Decimal("0.00")
+    assert await service.send(uuid4(), uuid4(), operator="admin:test") == "sent"
+    text = transport.send.call_args.args[0].text
+    assert "условия бартера" in text
+    assert "Оплачивайте" not in text and "Предложенная цена" not in text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("state", ["sending", "sent", "unknown"])
 async def test_existing_send_is_not_repeated(fake_tm, state):
     service, repo, transport = flow(fake_tm)

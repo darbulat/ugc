@@ -485,7 +485,12 @@ def client_contact_links(
 
 
 def client_contact_text(
-    *, order_title: str, name: str, phone: str | None, locale: str
+    *,
+    order_title: str,
+    name: str,
+    phone: str | None,
+    locale: str,
+    barter: bool = False,
 ) -> str:
     ru = _ru(locale)
     lines = [
@@ -496,6 +501,16 @@ def client_contact_text(
     ]
     if phone:
         lines.append(("Телефон" if ru else "Phone") + " · " + phone)
+    if barter:
+        lines.extend(
+            [
+                "",
+                "Напишите креатору, чтобы согласовать съёмку и условия бартера."
+                if ru
+                else "Agree on the shoot and barter terms with the creator.",
+            ]
+        )
+        return "\n".join(lines)
     lines.extend(
         [
             "",

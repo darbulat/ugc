@@ -211,7 +211,10 @@ def creator_workspace(
             )
             for key, label in FILTERS
         ],
-        transfer_count=transfers["count"] if transfers else None,
+        # Complimentary orders record only extras here, not the main contacts.
+        transfer_count=transfers["count"]
+        if transfers and not transfers.get("reserve_only")
+        else None,
         manual_count=transfers.get("manual_count", 0) if transfers else 0,
         needed=transfers["needed"] if transfers else None,
         currency=(activity or {}).get("currency", "RUB"),

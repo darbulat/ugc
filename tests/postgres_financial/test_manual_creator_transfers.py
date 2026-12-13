@@ -1,4 +1,4 @@
-"""Real paid 10 + reserve handoffs, without new paid positions or movements."""
+"""Supplemental handoffs without new paid positions or movements."""
 
 import asyncio
 from datetime import timedelta
@@ -42,6 +42,7 @@ from ugc_bot.infrastructure.db.creator_transfer_models import TRANSFERS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     FinancialMovementModel,
+    InteractionModel,
     OfferDispatchModel,
     OrderItemModel,
     OrderModel,
@@ -88,6 +89,11 @@ async def setup(env, *, size=10, reserve=1, closed=False):
         baseline = db.scalar(
             select(func.count()).select_from(FinancialMovementModel)
         )
+    service, transport = transfer_service(env)
+    return service, transport, oid, candidates, summary, principal, baseline
+
+
+def transfer_service(env):
     receipts = iter(range(1, 100))
     transport = SimpleNamespace(
         send=AsyncMock(
@@ -102,7 +108,152 @@ async def setup(env, *, size=10, reserve=1, closed=False):
         transport,
         env["clock"],
     )
-    return service, transport, oid, candidates, summary, principal, baseline
+    return service, transport
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "versioned"),
+    [(OrderStatus.ACTIVE, False), (OrderStatus.CLOSED, True)],
+)
+async def test_complimentary_reserve_only_with_full_roster(
+    intake_env, status, versioned
+):
+    env = intake_env
+    service, transport = transfer_service(env)
+    oid, client = uuid4(), env["user"].user_id
+    with Session(env["pg"]) as db, db.begin():
+        db.add(
+            OrderModel(
+                order_id=oid,
+                advertiser_id=client,
+                status=status,
+                complimentary=True,
+                financial_version=env["policy"] if versioned else None,
+                product_link="https://example.test/",
+                offer_text="Ресторан",
+                price=0,
+                bloggers_needed=1,
+                offer_reserve_until=env["clock"].now() - timedelta(days=1),
+            )
+        )
+        db.flush()
+        main, first, second, refused, returned = [
+            contact_profile(db, stable_id=uuid4().hex) for _ in range(5)
+        ]
+        for cid in (main, first, second, refused, returned):
+            db.add(
+                OfferDispatchModel(
+                    order_id=oid,
+                    blogger_id=cid,
+                    accepted=cid != refused,
+                    in_offer=cid == main,
+                    desired_price=500 if cid == refused else None,
+                )
+            )
+        db.add(
+            InteractionModel(
+                order_id=oid,
+                blogger_id=returned,
+                advertiser_id=client,
+                status="no_deal",
+            )
+        )
+        baseline = db.scalar(
+            select(func.count()).select_from(FinancialMovementModel)
+        )
+
+    dashboard = AdminDashboardService(
+        env["container"].session_factory,
+        "Europe/Moscow",
+        DelayThresholds(7, 24, 48, 30),
+    )
+    before = await dashboard.get_order_workspace_activity(oid, can_send=True)
+    rows = before["workspace"]["rows"]
+    assert {r["creator_id"] for r in rows if r["can_send"]} == {
+        str(first),
+        str(second),
+    }
+    assert before["workspace"]["transfer_count"] is None
+    for cid in (main, refused, returned):
+        with pytest.raises(ValueError, match="transfer_candidate_required"):
+            await service.send(oid, cid, operator="admin:test")
+    transport.send.assert_not_awaited()
+
+    await asyncio.gather(
+        *(service.send(oid, first, operator="admin:test") for _ in range(2))
+    )
+    assert await service.send(oid, second, operator="admin:test") == "sent"
+    after = await dashboard.get_order_workspace_activity(oid, can_send=True)
+    assert transport.send.await_count == 2
+    for call in transport.send.await_args_list:
+        message = call.args[0]
+        assert message.address == str(env["user"].telegram_id)
+        assert "Ресторан" in message.text and message.card.links
+        assert "бартера" in message.text
+        assert "Предложенная цена" not in message.text
+        assert "Оплачивайте" not in message.text
+    assert {
+        r["creator_id"] for r in after["workspace"]["rows"] if r["delivered"]
+    } == {str(first), str(second)}
+    assert not any(r["can_send"] for r in after["workspace"]["rows"])
+    with Session(env["pg"]) as db:
+        assert db.get(OrderModel, oid).status == status
+        assert db.get(OfferDispatchModel, (oid, main)).in_offer
+        assert not db.get(OfferDispatchModel, (oid, first)).in_offer
+        assert not db.get(OfferDispatchModel, (oid, second)).in_offer
+        assert not db.scalar(
+            select(OrderItemModel).where(OrderItemModel.order_id == oid)
+        )
+        assert (
+            db.scalar(select(func.count()).select_from(FinancialMovementModel))
+            == baseline
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "complimentary"),
+    [
+        (OrderStatus.NEW, True),
+        (OrderStatus.PENDING_MODERATION, True),
+        (OrderStatus.DELETED, True),
+        (OrderStatus.CLOSED, False),
+    ],
+)
+async def test_reserve_cannot_bypass_status_or_missing_payment(
+    intake_env, status, complimentary
+):
+    env = intake_env
+    service, transport = transfer_service(env)
+    oid = uuid4()
+    with Session(env["pg"]) as db, db.begin():
+        db.add(
+            OrderModel(
+                order_id=oid,
+                advertiser_id=env["user"].user_id,
+                status=status,
+                complimentary=complimentary,
+                financial_version=env["policy"],
+                product_link="https://example.test/",
+                offer_text="Test",
+                price=0,
+                bloggers_needed=1,
+            )
+        )
+        db.flush()
+        cid = contact_profile(db, stable_id=uuid4().hex)
+        db.add(
+            OfferDispatchModel(
+                order_id=oid, blogger_id=cid, accepted=True, in_offer=False
+            )
+        )
+    async with service.transactions.transaction() as db:
+        activity = await transfer_activity(db, oid)
+        assert not activity["can_send"]
+    with pytest.raises(ValueError, match="transfer_order_unavailable"):
+        await service.send(oid, cid, operator="admin:test")
+    transport.send.assert_not_awaited()
 
 
 @pytest.mark.asyncio

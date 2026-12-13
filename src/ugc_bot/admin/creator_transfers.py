@@ -27,7 +27,9 @@ from ugc_bot.infrastructure.db.models import (
 )
 from ugc_bot.infrastructure.db.repositories.creator_transfers import (
     SqlCreatorTransfers,
+    can_transfer_from_order,
     delivery_history,
+    transfer_candidate,
     transfers_installed,
 )
 from ugc_bot.infrastructure.messenger.notice_receipts import (
@@ -64,13 +66,14 @@ ERRORS = {
 
 async def transfer_activity(db, order_id):
     order = await db.get(OrderModel, order_id)
-    if not order or not order.financial_version or order.complimentary:
+    if not order or not (order.complimentary or order.financial_version):
         return None
     if not await transfers_installed(db):
         return None
     history = await delivery_history(db, order_id)
-    manual = await db.run_sync(load_manual_history, [order_id])
-    history = merge_manual_history(history, manual)
+    if not order.complimentary:
+        manual = await db.run_sync(load_manual_history, [order_id])
+        history = merge_manual_history(history, manual)
     states = {
         row.creator_id: (
             "unknown"
@@ -99,17 +102,13 @@ async def transfer_activity(db, order_id):
                 OfferDispatchModel.desired_price,
             )
             .join(UserModel, UserModel.user_id == OfferDispatchModel.blogger_id)
-            .where(
-                OfferDispatchModel.order_id == order_id,
-                OfferDispatchModel.in_offer.is_(False),
-                (OfferDispatchModel.accepted.is_(True))
-                | (OfferDispatchModel.desired_price.is_not(None)),
-            )
+            .where(transfer_candidate(order))
             .order_by(UserModel.username, OfferDispatchModel.blogger_id)
         )
     ).all()
     return dict(
         count=len(history),
+        reserve_only=order.complimentary,
         manual_count=sum(bool(row.get("manual")) for row in history),
         needed=order.bloggers_needed,
         history=history,
@@ -126,7 +125,7 @@ async def transfer_activity(db, order_id):
             for row in candidates
         ],
         labels=STATES,
-        can_send=order.status in {"active", "closed"},
+        can_send=await can_transfer_from_order(db, order),
     )
 
 
