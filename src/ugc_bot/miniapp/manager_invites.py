@@ -1,4 +1,4 @@
-"""Order-scoped access to manual creator contacts for Telegram managers."""
+"""Order-scoped access to manual creator contacts for assigned managers."""
 
 import asyncio
 import re
@@ -23,10 +23,12 @@ from ugc_bot.infrastructure.db.repositories.creator_invites import (
     order_for_invite,
     team,
 )
+from ugc_bot.miniapp.principal import Platform
 
 
 class InviteRequest(BaseModel):
     init_data: str
+    platform: Platform = "telegram"
     item_id: UUID | None = None
     operation: Literal["lookup", "create", "send"] | None = None
     instagram: str = Field(default="", max_length=250)
@@ -125,7 +127,9 @@ def register_manager_invites(router, authenticate):
         response: Response,
     ):
         response.headers["Cache-Control"] = "no-store"
-        actor = await authenticate(request, body.init_data, platform="telegram")
+        actor = await authenticate(
+            request, body.init_data, platform=body.platform
+        )
         config = request.app.state.config
         bot = config.bot.bot_username.strip().lstrip("@")
         if (

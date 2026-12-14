@@ -12,6 +12,7 @@ from ugc_bot.application.services.advertiser_registration_service import (
 from ugc_bot.application.services.bot_texts_service import BotTextsService
 from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
+from ugc_bot.bot.max.miniapp import open_registration_if_needed
 from ugc_bot.bot.max.router import MaxRouter
 from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_ADV_AGREE,
@@ -261,6 +262,11 @@ async def handle_advertiser_start_callback(
             text=texts.get("msg_choose_action", ADVERTISER_CHOOSE_ACTION_TEXT),
             keyboard=advertiser_menu_inline_keyboard(texts),
         )
+        return
+
+    if await open_registration_if_needed(
+        deps, user, incoming.chat_id, "advertiser"
+    ):
         return
 
     await state_store.update_data(

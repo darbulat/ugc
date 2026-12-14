@@ -24,7 +24,7 @@
 
   async function render(event) {
     clear();
-    if ((window.__miniapp_platform || 'telegram') !== 'telegram') return;
+    if (!['telegram', 'max'].includes(window.__miniapp_platform || 'telegram')) return;
     const order = event.detail && event.detail.order_id;
     const parent = document.getElementById('selection-positions');
     if (!order || !parent || !window.__umcAppBridge) return;

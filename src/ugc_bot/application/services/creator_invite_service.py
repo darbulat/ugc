@@ -87,16 +87,25 @@ class CreatorInviteService:
             )
 
     @staticmethod
-    async def _owner(db, principal):
+    async def _verified_user(db, principal):
         user = await db.get(UserModel, principal.user_id)
         require_current_principal(
             principal,
             principal.user_id,
             user.user_id if user else None,
             user.telegram_id if user else None,
-            None,
+            user.max_id if user and principal.platform == "max" else None,
         )
-        if user is None or user.status != "active":
+        if user is None or (
+            principal.platform == "max" and user.status != "active"
+        ):
+            raise PermissionError("invite_order_unavailable")
+        return user
+
+    @classmethod
+    async def _owner(cls, db, principal):
+        user = await cls._verified_user(db, principal)
+        if user.status != "active":
             raise PermissionError("invite_order_unavailable")
         return user
 
@@ -106,6 +115,10 @@ class CreatorInviteService:
             if not await handoff_installed(db):
                 raise ValueError("invite_handoff_unavailable")
             user = await self._owner(db, principal)
+            # A MAX username alone is not a verified Telegram identity.
+            linked = principal.platform == "telegram" or bool(user.telegram_id)
+            if enabled and not linked:
+                raise ValueError("invite_client_telegram_required")
             if enabled is not None:
                 await save_sharing(db, order_id, user, enabled)
             shared = await sharing_state(db, order_id, user)
@@ -138,8 +151,8 @@ class CreatorInviteService:
                 .all()
             )
             return {
-                "enabled": shared,
-                "telegram": public_telegram(user.telegram),
+                "enabled": shared and linked,
+                "telegram": public_telegram(user.telegram) if linked else None,
                 "staff": [dict(row) for row in staff],
             }
 
@@ -334,14 +347,7 @@ class CreatorInviteService:
 
         async with self.transactions.transaction() as session:
             db = _session(session)
-            user = await db.get(UserModel, principal.user_id)
-            require_current_principal(
-                principal,
-                principal.user_id,
-                user.user_id if user else None,
-                user.telegram_id if user else None,
-                None,
-            )
+            await self._verified_user(db, principal)
             row = (
                 (
                     await db.execute(

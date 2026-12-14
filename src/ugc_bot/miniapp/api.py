@@ -559,9 +559,10 @@ def _get_external_id(
 def _get_username_from_init_data(
     request: Request, init_data: str, *, platform: Platform = "telegram"
 ) -> str | None:
-    """Return username from validated init_data, or None."""
-    tg_token, max_token = _get_bot_tokens(request)
-    token = tg_token if platform == "telegram" else max_token
+    """Never use a MAX handle as the user's Telegram contact."""
+    if platform != "telegram":
+        return None
+    token, _ = _get_bot_tokens(request)
     try:
         _, username = get_telegram_user_id_and_username(init_data, token)
         return username
@@ -601,7 +602,11 @@ async def _ensure_user_and_get_id(
     external_id = _get_external_id(request, init_data, platform=platform)
     messenger_type = _get_messenger_type(platform)
     # Extract username from already-validated init_data without re-running HMAC
-    username = _extract_username_from_init_data(init_data)
+    username = (
+        _extract_username_from_init_data(init_data)
+        if platform == "telegram"
+        else None
+    )
     dispatcher = request.app.state.dispatcher
     user_role_service = dispatcher["user_role_service"]
     user = await user_role_service.get_user(
@@ -646,16 +651,18 @@ _ensure_recent_user_and_get_id = with_recent_init_data(_ensure_user_and_get_id)
 async def _registration_gate(
     request, user_id, external_id, platform, *, enforce=True
 ):
-    from ugc_bot.legal import explicit_for, registration_allowed
+    from ugc_bot.legal import explicit_registration_for, registration_allowed
 
     config = request.app.state.config
     dispatcher = request.app.state.dispatcher
-    if not explicit_for(config, None, platform):
+    if not explicit_registration_for(config, None, platform):
         return False, False
     user = await dispatcher["user_role_service"].get_user(
         external_id, _get_messenger_type(platform)
     )
-    if not explicit_for(config, getattr(user, "country", None), platform):
+    if not explicit_registration_for(
+        config, getattr(user, "country", None), platform
+    ):
         return False, False
     allowed = await registration_allowed(
         dispatcher["legal_evidence"],
@@ -900,9 +907,9 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
     from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
-    from ugc_bot.legal import explicit_for, registration_allowed
+    from ugc_bot.legal import explicit_registration_for, registration_allowed
 
-    explicit_registration = explicit_for(
+    explicit_registration = explicit_registration_for(
         request.app.state.config, getattr(user, "country", None), body.platform
     )
     requires_consent = explicit_registration and not await registration_allowed(
@@ -1026,8 +1033,7 @@ async def config(request: Request, body: InitDataBody) -> ConfigResponse:
         content_usage_options=options,
         bot_username=bot_username,
         manager_application_enabled=(
-            body.platform == "telegram"
-            and dispatcher.get("manager_applications") is not None
+            dispatcher.get("manager_applications") is not None
         ),
         docs_offer_url=docs_offer_url,
         docs_privacy_url=docs_privacy_url,

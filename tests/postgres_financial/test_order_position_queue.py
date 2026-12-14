@@ -147,17 +147,23 @@ async def test_preview_stages_and_order_scoped_manager_endpoint(
         )
         assert (
             web.post(
-                path,
-                json={
-                    "init_data": "manager",
-                    "platform": "max",
-                },
+                path, json={"init_data": "customer", "platform": "max"}
             ).status_code
             == 404
+        )
+        max_result = web.post(
+            path,
+            json={
+                "init_data": "manager",
+                "platform": "max",
+                "stage": "waiting",
+            },
         )
         result = web.post(
             path, json={"init_data": "manager", "stage": "waiting"}
         )
+        assert max_result.status_code == 200
+        assert max_result.json() == result.json()
         assert result.headers["cache-control"] == "no-store"
         assert result.json() == {
             "positions": [

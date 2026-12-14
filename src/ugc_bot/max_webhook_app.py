@@ -113,7 +113,19 @@ async def _lifespan(app: FastAPI):
     http_session = aiohttp.ClientSession()
 
     container = Container(config)
-    bot_services = container.build_bot_services()
+    bot_services: dict = dict(container.build_bot_services())
+    transactions = bot_services.get("transaction_manager")
+    if transactions is not None:
+        from ugc_bot.infrastructure.db.legal_evidence import (
+            LegalEvidence,
+        )
+        from ugc_bot.infrastructure.db.repositories import manager_applications
+
+        bot_services["legal_evidence"] = LegalEvidence(transactions)
+        if config.db.database_url.startswith("postgresql"):
+            bot_services["manager_applications"] = (
+                manager_applications.ManagerApplications(transactions, None)
+            )
 
     messenger_client = MaxMessengerClient(
         token=config.max_bot.token, session=http_session

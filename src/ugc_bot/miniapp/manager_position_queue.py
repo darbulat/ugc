@@ -50,9 +50,9 @@ def create_manager_position_queue_router(resolve):
         request: Request, response: Response, order_id: UUID, body: QueueRequest
     ):
         response.headers.update(headers)
-        if body.platform != "telegram":
-            raise HTTPException(404, headers=headers)
-        principal = await resolve(request, body.init_data, platform="telegram")
+        principal = await resolve(
+            request, body.init_data, platform=body.platform
+        )
         container = request.app.state.dispatcher["container"]
         try:
             rows = await asyncio.to_thread(

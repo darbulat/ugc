@@ -276,28 +276,6 @@ async def _update_order_location_geometry_after_geography_change(
         )
 
 
-async def _publish_order_activation(order_id: UUID) -> None:
-    """Publish order activation event via outbox."""
-    try:
-        container = _get_admin_container()
-        if not container:
-            return
-        _, outbox_publisher, order_repo = _get_order_moderation_deps(container)
-        tm = container.transaction_manager
-        if tm:
-            async with tm.transaction() as session:
-                order = await order_repo.get_by_id(order_id, session=session)
-                if order:
-                    await outbox_publisher.publish_order_activation(
-                        order, session=session
-                    )
-    except Exception:
-        logger.exception(
-            "Failed to publish order activation after admin approval",
-            extra={"order_id": str(order_id)},
-        )
-
-
 async def _resolve_order_location_geometry(geography_raw: Any) -> str | None:
     """Resolve edited geography before locking the order for activation."""
     spec = parse_geography((geography_raw or "").strip() or None)

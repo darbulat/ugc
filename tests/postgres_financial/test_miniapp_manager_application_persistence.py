@@ -14,8 +14,9 @@ from tests.postgres_financial.test_telegram_order_summary import (
     financial_pg_engine,
     intake_env,
 )
+from ugc_bot.config import MaxBotConfig
 from ugc_bot.domain.manager_application import MANAGER_SUBMITTED
-from ugc_bot.infrastructure.db.models import OutboxEventModel
+from ugc_bot.infrastructure.db.models import OutboxEventModel, UserModel
 from ugc_bot.infrastructure.db.repositories.manager_applications import (
     ManagerApplications,
 )
@@ -30,6 +31,9 @@ async def test_native_application_resumes_bot_draft_and_submits_to_review(
 ):
     env = intake_env
     user = env["user"]
+    env["config"].max_bot = MaxBotConfig(MAX_BOT_TOKEN="max-test-token")
+    with Session(env["pg"]) as db, db.begin():
+        db.get(UserModel, user.user_id).max_id = "12001201"
     service = ManagerApplications(env["container"].transaction_manager, None)
     await service.open(user.user_id)
     await service.answer(user.user_id, "name", "Анна")
@@ -51,6 +55,12 @@ async def test_native_application_resumes_bot_draft_and_submits_to_review(
         ),
         "platform": "telegram",
     }
+    max_auth = {
+        "platform": "max",
+        "init_data": generate_init_data(
+            "max-test-token", 12001201, "max_candidate"
+        ),
+    }
     base = "/miniapp/api/manager/application"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -59,6 +69,8 @@ async def test_native_application_resumes_bot_draft_and_submits_to_review(
         assert response.status_code == 200
         assert response.json()["answers"] == {"name": "Анна"}
         assert response.json()["next_field"] == "rate"
+        resumed = await client.post(base + "/view", json=max_auth)
+        assert resumed.status_code == 200 and resumed.json() == response.json()
         values = {
             "rate": "1500–2000",
             "work_format": "Фрилансер",
@@ -70,9 +82,11 @@ async def test_native_application_resumes_bot_draft_and_submits_to_review(
             "case": "Согласовала съёмку и публикации с десятью авторами.",
             "shortfall_plan": "Найду авторов по геометкам и проверю аудиторию.",
         }
-        for field, value in values.items():
+        for index, (field, value) in enumerate(values.items()):
+            # Resume the same draft across linked messengers.
+            signed = auth if index % 2 else max_auth
             response = await client.post(
-                base + "/answer", json=auth | {"field": field, "value": value}
+                base + "/answer", json=signed | {"field": field, "value": value}
             )
             assert response.status_code == 200, response.text
         assert response.json()["state"] == "submitted"
@@ -81,6 +95,8 @@ async def test_native_application_resumes_bot_draft_and_submits_to_review(
         assert response.json()["instagram_verified"] is False
         reopened = await client.post(base + "/view", json=auth)
         assert reopened.json()["instagram_code"] == code
+        from_max = await client.post(base + "/view", json=max_auth)
+        assert from_max.json()["instagram_code"] == code
         duplicate = await client.post(
             base + "/answer",
             json=auth

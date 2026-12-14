@@ -4,13 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from ugc_bot.miniapp.invite_handoff_api import create_invite_handoff_router
 
 
-def test_contact_cannot_be_opened_or_acknowledged_from_another_order():
+@pytest.mark.parametrize("host", ["telegram", "max"])
+def test_contact_cannot_be_opened_or_acknowledged_from_another_order(host):
     order, invitation = uuid4(), uuid4()
     service = SimpleNamespace(
         reported_contact=AsyncMock(return_value=order),
@@ -21,9 +23,8 @@ def test_contact_cannot_be_opened_or_acknowledged_from_another_order():
     principal = object()
 
     async def resolve(request, init_data, *, platform):
-        if init_data != "owner":
+        if init_data != "owner" or platform != host:
             raise HTTPException(401, "financial_session_invalid")
-        assert platform == "telegram"
         return principal
 
     app = FastAPI()
@@ -35,7 +36,12 @@ def test_contact_cannot_be_opened_or_acknowledged_from_another_order():
         def invoke(action, order_id=order, actor="owner", **options):
             response = client.post(
                 f"/financial/orders/{order_id}/invite-handoff",
-                json={"init_data": actor, "action": action, **options},
+                json={
+                    "init_data": actor,
+                    "platform": host,
+                    "action": action,
+                    **options,
+                },
             )
             assert response.headers["cache-control"] == "no-store"
             return response
@@ -44,7 +50,8 @@ def test_contact_cannot_be_opened_or_acknowledged_from_another_order():
         assert invoke("open", actor="wrong", **selector).status_code == 401
         assert invoke("open", uuid4(), **selector).status_code == 404
         assert invoke("ack", uuid4(), **selector).status_code == 404
-        assert invoke("open", platform="max", **selector).status_code == 404
+        other = "telegram" if host == "max" else "max"
+        assert invoke("open", platform=other, **selector).status_code == 401
         assert invoke("ack").status_code == 422
         service.reported_contact_text.assert_not_awaited()
         service.acknowledge_staff_contact.assert_not_awaited()

@@ -107,22 +107,20 @@ async def _view(request, service, row):
 async def _context(request, body, resolve_principal):
     if request.query_params:
         raise HTTPException(422, "Проверьте данные анкеты.")
-    if body.platform != "telegram":
-        raise HTTPException(403, "Анкета доступна в Telegram Mini App.")
     actor = await resolve_principal(
         request, body.init_data, platform=body.platform
     )
     if (
         not isinstance(actor, AuthenticatedMessengerPrincipal)
-        or actor.platform != "telegram"
+        or actor.platform != body.platform
     ):
         raise HTTPException(401, "financial_session_invalid")
     service = request.app.state.dispatcher.get("manager_applications")
     if service is None:
         raise HTTPException(503, "Анкета временно недоступна.")
-    from ugc_bot.legal import explicit_for
+    from ugc_bot.legal import explicit_registration_for
 
-    if explicit_for(request.app.state.config, None, body.platform):
+    if explicit_registration_for(request.app.state.config, None, body.platform):
         from ugc_bot.miniapp.api import _get_external_id, _registration_gate
 
         external_id = _get_external_id(

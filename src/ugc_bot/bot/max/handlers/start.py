@@ -4,8 +4,6 @@ Max messenger is Russia-only: country is always "RU", language "ru".
 Country/language selection screens are skipped.
 """
 
-from urllib.parse import urlparse
-
 from ugc_bot.application.errors import UserNotFoundError
 from ugc_bot.application.messenger.dto import (
     Button,
@@ -16,6 +14,7 @@ from ugc_bot.application.messenger.dto import (
 )
 from ugc_bot.bot.max.handlers.support_chat import CALLBACK_SUPPORT_START_CHAT
 from ugc_bot.bot.max.middleware import resolve_locale
+from ugc_bot.bot.max.miniapp import app_keyboard, max_bot_name
 from ugc_bot.bot.max.router import MaxRouter
 from ugc_bot.bot.partner_entry import CALLBACK_PARTNER_OPEN, send_partner_entry
 from ugc_bot.bot.telegram.handlers.keyboards import (
@@ -27,7 +26,6 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     country_change_inline_keyboard,
     country_inline_keyboard,
     language_inline_keyboard,
-    miniapp_open_inline_keyboard,
     role_inline_keyboard,
 )
 from ugc_bot.bot.telegram.handlers.start import (
@@ -405,18 +403,18 @@ async def app_miniapp_command(incoming: IncomingMessage, deps: dict) -> None:
     config = deps["config"]
 
     webhook_url = config.max_bot.webhook_url if config.max_bot else ""
-    if not webhook_url:
+    if not webhook_url or not max_bot_name(config):
         await messenger_client.send_text(
             chat_id=incoming.chat_id,
             text="Mini App временно недоступен.",
         )
         return
 
-    parsed = urlparse(webhook_url)
-    base_url = f"{parsed.scheme}://{parsed.netloc}"
     subscriptions = (incoming.text or "").split()[1:] == ["subscriptions"]
-    keyboard = miniapp_open_inline_keyboard(
-        base_url, platform="max", subscriptions=subscriptions
+    keyboard = app_keyboard(
+        config,
+        "Управление подпиской" if subscriptions else "Открыть приложение",
+        "subscriptions" if subscriptions else None,
     )
     await messenger_client.send_text(
         chat_id=incoming.chat_id,

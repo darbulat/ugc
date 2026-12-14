@@ -130,7 +130,10 @@ def test_legacy_summary_and_refresh_failure_do_not_keep_old_counts(
 
 
 @pytest.mark.browser_context_args(viewport={"width": 390, "height": 844})
-def test_preview_customer_sees_contacts_in_summary_after_confirmation(page):
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_preview_customer_sees_contacts_in_summary_after_confirmation(
+    page, platform
+):
     order_id = "e0828ce4-f2c3-429e-afb1-f97e27fdb3b8"
     network = SummaryNetwork()
     network.order.update(order_id=order_id, financial_version=None, price=0)
@@ -145,7 +148,7 @@ def test_preview_customer_sees_contacts_in_summary_after_confirmation(page):
             for ordinal in (1, 2)
         ],
     )
-    errors = open_app(page, network, native=True, init_data=SIGNED)
+    errors = open_app(page, network, platform, native=True, init_data=SIGNED)
     page.locator("#btn-show-orders-list").click()
     page.locator("#orders-list [data-summary-open]").click()
     expect(page.locator("#summary-order")).to_have_text("UMC-E0828CE4")
@@ -178,7 +181,10 @@ def test_preview_customer_sees_contacts_in_summary_after_confirmation(page):
     )
     assert (
         page.evaluate("window.__host.calls").count(
-            ["telegram-link", "https://t.me/umc_e0828ce4_demo"]
+            [
+                "telegram-link" if platform == "telegram" else "link",
+                "https://t.me/umc_e0828ce4_demo",
+            ]
         )
         == 1
     )
@@ -191,7 +197,8 @@ def test_preview_customer_sees_contacts_in_summary_after_confirmation(page):
     assert not errors
 
 
-def test_contact_links_use_only_the_expected_social_domains(page):
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_contact_links_use_only_the_expected_social_domains(page, platform):
     network = SummaryNetwork()
     network.summary["creator_contacts"] = [
         {
@@ -206,7 +213,7 @@ def test_contact_links_use_only_the_expected_social_domains(page):
         },
     ]
     errors = open_app(
-        page, network, init_data=SIGNED, query=f"?summary={ORDER}"
+        page, network, platform, init_data=SIGNED, query=f"?summary={ORDER}"
     )
     contacts = page.get_by_role("region", name="Контакты креаторов")
     expect(contacts.get_by_role("link")).to_have_count(2)

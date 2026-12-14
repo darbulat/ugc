@@ -55,3 +55,64 @@ def test_max_services_back_returns_to_actual_home(page, creator, expected):
     services.locator("[data-umc-back]").first.click()
     expect(page.locator("#" + expected)).to_be_visible()
     assert not errors
+
+
+@pytest.mark.parametrize("view", ["register-advertiser", "register-blogger"])
+def test_max_signed_registration_launch(page, view):
+    from tests.e2e.test_miniapp_registration_entry import ExplicitConsentNetwork
+
+    network = ExplicitConsentNetwork()
+    errors = open_app(
+        page, network, "max", init_data=SIGNED + "&start_param=" + view
+    )
+    expect(
+        page.locator("#screen-explicit-registration-consent")
+    ).to_be_visible()
+    page.locator("#accept-registration-consent").click()
+    expect(page.locator("#screen-" + view)).to_be_visible()
+    assert network.accepted
+    assert not errors
+
+
+@pytest.mark.parametrize("view", ["partner", "subscriptions"])
+def test_max_cabinet_payload(page, view):
+    from tests.e2e.test_miniapp_partner_ui import PartnerNetwork
+
+    errors = open_app(
+        page,
+        PartnerNetwork("client"),
+        "max",
+        init_data=SIGNED + "&start_param=" + view,
+    )
+    expect(page.locator("#screen-" + view)).to_be_visible()
+    assert not errors
+
+
+def test_max_rating_uses_signed_order_read(page):
+    from tests.e2e.test_customer_workflows_ui import ORDER, DeepLinkNetwork
+
+    network = DeepLinkNetwork()
+    signed = SIGNED + "&start_param=ratings_" + ORDER
+    errors = open_app(page, network, "max", init_data=signed)
+    expect(page.locator("#screen-customer-ratings")).to_be_visible()
+    assert network.owner_reads[0]["order_id"] == ORDER
+    assert network.owner_reads[0]["platform"] == "max"
+    assert network.owner_reads[0]["init_data"] == signed
+    assert not errors
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["partner&start_param=register-blogger", "ratings_invalid", "unknown"],
+)
+def test_max_ignores_invalid_launch(page, start):
+    from tests.e2e.test_miniapp_design_system import MiniAppNetwork
+
+    errors = open_app(
+        page,
+        MiniAppNetwork(),
+        "max",
+        init_data=SIGNED + "&start_param=" + start,
+    )
+    expect(page.locator("#screen-role-choice")).to_be_visible()
+    assert not errors

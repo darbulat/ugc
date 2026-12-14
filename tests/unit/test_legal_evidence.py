@@ -524,7 +524,8 @@ async def test_concurrent_retries_keep_one_record_and_withdrawal_keeps_history(
 
 
 @pytest.mark.asyncio
-async def test_registration_gate_preserves_legacy_and_active_consent():
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+async def test_registration_gate_preserves_legacy_and_active_consent(platform):
     store = SimpleNamespace(
         has=AsyncMock(return_value=False),
         legacy_confirmed=AsyncMock(return_value=False),
@@ -543,19 +544,18 @@ async def test_registration_gate_preserves_legacy_and_active_consent():
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     user = uuid4()
     with pytest.raises(HTTPException, match="registration_consent_required"):
-        await _registration_gate(request, user, "9", "telegram")
+        await _registration_gate(request, user, "9", platform)
     store.legacy_confirmed.return_value = True
-    assert await _registration_gate(request, user, "9", "telegram") == (
+    assert await _registration_gate(request, user, "9", platform) == (
         True,
         False,
     )
     store.legacy_confirmed.return_value = False
     store.has.return_value = True
-    assert await _registration_gate(request, user, "9", "telegram") == (
+    assert await _registration_gate(request, user, "9", platform) == (
         True,
         False,
     )
-    assert await _registration_gate(request, user, "9", "max") == (False, False)
 
 
 @pytest.mark.asyncio

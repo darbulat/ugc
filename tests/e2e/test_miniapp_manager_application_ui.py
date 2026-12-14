@@ -27,7 +27,7 @@ ACTOR = UUID("10000000-0000-4000-8000-000000000002")
 
 
 class ApplicationNetwork(PartnerNetwork):
-    def __init__(self):
+    def __init__(self, expected_platform="telegram"):
         super().__init__(role="unregistered")
         self.manager_app_enabled = True
         self.row = {
@@ -40,7 +40,7 @@ class ApplicationNetwork(PartnerNetwork):
         self.saves = []
 
         async def resolve(request, init_data, *, platform):
-            assert init_data == SIGNED and platform == "telegram"
+            assert init_data == SIGNED and platform == expected_platform
             return AuthenticatedMessengerPrincipal(ACTOR, platform, "101")
 
         async def city(query):
@@ -96,7 +96,7 @@ class ApplicationNetwork(PartnerNetwork):
 @pytest.mark.parametrize("platform", ["telegram", "max"])
 @pytest.mark.parametrize("size", [(320, 568), (390, 667)])
 def test_small_home_starts_with_visible_role_buttons(page, platform, size):
-    network = ApplicationNetwork()
+    network = ApplicationNetwork(platform)
     page.set_viewport_size({"width": size[0], "height": size[1]})
     errors = open_app(page, network, platform, native=True, init_data=SIGNED)
     expect(page.locator("#screen-role-choice")).to_be_visible()
@@ -112,8 +112,11 @@ def test_small_home_starts_with_visible_role_buttons(page, platform, size):
     assert not errors
 
 
-def test_native_application_saves_resumes_and_submits_without_bot_chat(page):
-    network = ApplicationNetwork()
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_native_application_saves_resumes_and_submits_without_bot_chat(
+    page, platform
+):
+    network = ApplicationNetwork(platform)
     page.set_viewport_size({"width": 320, "height": 568})
     page.add_init_script("""
         window.managerCopies = [];
@@ -124,7 +127,7 @@ def test_native_application_saves_resumes_and_submits_without_bot_chat(page):
           }
         }});
     """)
-    errors = open_app(page, network, native=True, init_data=SIGNED)
+    errors = open_app(page, network, platform, native=True, init_data=SIGNED)
     page.locator("#link-manager-application").click()
     screen = page.locator("#screen-manager-application")
     expect(screen).to_be_visible()
@@ -195,10 +198,13 @@ def test_native_application_saves_resumes_and_submits_without_bot_chat(page):
     assert not errors
 
 
-def test_application_clears_private_answers_when_signed_session_changes(page):
-    network = ApplicationNetwork()
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_application_clears_private_answers_when_signed_session_changes(
+    page, platform
+):
+    network = ApplicationNetwork(platform)
     network.row["answers"]["name"] = "Private name"
-    errors = open_app(page, network, init_data=SIGNED)
+    errors = open_app(page, network, platform, init_data=SIGNED)
     page.locator("#link-manager-application").click()
     expect(page.locator("#manager-answer")).to_have_attribute("name", "rate")
     page.get_by_role("button", name="Предыдущий вопрос").click()

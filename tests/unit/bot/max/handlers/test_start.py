@@ -61,6 +61,7 @@ def _incoming_cb(data: str) -> IncomingCallback:
 def _deps(*, user=None, start_text="", support_response="", support_chat_id=""):
     mock_config = MagicMock()
     mock_config.market.default_locale = "ru"
+    mock_config.referral.max_referral_bot_username = "example_bot"
     mock_config.market.start_text = start_text
     mock_config.market.support_response_text = ""
     mock_config.market.support_chat_id = support_chat_id
