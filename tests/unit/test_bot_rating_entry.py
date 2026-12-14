@@ -257,11 +257,12 @@ async def test_registered_max_rating_router_opens_verified_specific_order(
         blogger_rating_service=flow.service,
         messenger_client=messenger,
         config=NS(
+            referral=NS(max_referral_bot_username="example_bot"),
             webhook=NS(
                 webhook_base_url=""
                 if case == "no_base"
                 else "https://umc.example"
-            )
+            ),
         ),
         locale="en",
     )
@@ -290,11 +291,9 @@ async def test_registered_max_rating_router_opens_verified_specific_order(
         deps,
     )
     if case == "owned":
-        url = messenger.sent_text[-1]["keyboard"].rows[0][0].web_app_url
-        assert (
-            url
-            == f"https://umc.example/miniapp/max_app.html?screen=ratings&order_id={flow.order_id}"
-        )
+        button = messenger.sent_text[-1]["keyboard"].rows[0][0]
+        assert button.web_app_url == "example_bot"
+        assert button.max_app_payload == f"ratings_{flow.order_id}"
     else:
         assert messenger.sent_text[-1]["keyboard"] is None
 

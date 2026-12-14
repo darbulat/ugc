@@ -21,6 +21,7 @@ def config():
         {
             "BOT_TOKEN": "test-token",
             "MAX_BOT_TOKEN": "test-token",
+            "MAX_REFERRAL_BOT_USERNAME": "example_bot",
             "WEBHOOK_BASE_URL": "https://tg.example.test",
             "MAX_BOT_WEBHOOK_URL": "https://max.example.test/max/webhook",
         }
@@ -59,9 +60,9 @@ async def test_app_command_launches_native_subscription_screen_on_request(
     else:
         button = _build_inline_keyboard(keyboard)["payload"]["buttons"][0][0]
         assert button["type"] == "open_app"
-        assert (
-            button["web_app"]
-            == "https://max.example.test/miniapp/max_app.html" + suffix
+        assert button["web_app"] == "example_bot"
+        assert button.get("payload") == (
+            "subscriptions" if subscriptions else None
         )
 
 
@@ -127,10 +128,10 @@ async def test_partner_command_uses_real_platform_shell_and_native_markup(
     request = messenger.sent_text[0]
     button = request["keyboard"].rows[0][0]
     expected = (
-        "https://tg.example.test/miniapp/app.html"
+        "https://tg.example.test/miniapp/app.html?view=partner"
         if platform == "telegram"
-        else "https://max.example.test/miniapp/max_app.html"
-    ) + "?view=partner"
+        else "example_bot"
+    )
     assert button.text == (
         DEFAULT_TEXTS[locale]["btn_partner_cabinet"]
         if platform == "telegram"
@@ -147,7 +148,12 @@ async def test_partner_command_uses_real_platform_shell_and_native_markup(
     else:
         assert _build_inline_keyboard(request["keyboard"])["payload"][
             "buttons"
-        ][0][0] == {"type": "open_app", "text": label, "web_app": expected}
+        ][0][0] == {
+            "type": "open_app",
+            "text": label,
+            "web_app": expected,
+            "payload": "partner",
+        }
 
 
 @pytest.mark.parametrize(
@@ -200,11 +206,14 @@ async def test_partner_menu_callback_is_answered_and_opens_own_native_screen(
             {"config": config(), "messenger_client": messenger, "locale": "en"},
         )
     assert len(messenger.answered_callbacks) == 1
-    assert (
-        messenger.sent_text[0]["keyboard"]
-        .rows[0][0]
-        .web_app_url.endswith("?view=partner")
-    )
+    button = messenger.sent_text[0]["keyboard"].rows[0][0]
+    if platform == "telegram":
+        assert button.web_app_url.endswith("?view=partner")
+    else:
+        assert (button.web_app_url, button.max_app_payload) == (
+            "example_bot",
+            "partner",
+        )
 
 
 @pytest.mark.asyncio

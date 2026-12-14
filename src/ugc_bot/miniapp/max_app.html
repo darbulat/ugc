@@ -14,6 +14,34 @@
       script.onload = function() {
         var wa = window.WebApp;
         if (wa) {
+          // A launch parameter selects a screen, never a user.
+          var params = new URLSearchParams(wa.initData || '');
+          var launch = params.getAll('start_param');
+          var target = launch.length === 1 ? launch[0] : '';
+          var dest = new URL(location.href);
+          var routes = [
+            'view', 'order_id', 'screen', 'assignment', 'assignment_id',
+            'checkout', 'selection', 'summary', 'campaign'
+          ];
+          var views = [
+            'subscriptions', 'partner',
+            'register-blogger', 'register-advertiser'
+          ];
+          var rating = /^ratings_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+          var routed = routes.some(function(k) {
+            return dest.searchParams.has(k);
+          });
+          if (!routed && !dest.hash) {
+            if (views.includes(target)) {
+              dest.searchParams.set('view', target);
+            } else if (rating.test(target)) {
+              dest.searchParams.set('screen', 'ratings');
+              dest.searchParams.set('order_id', target.slice(8));
+            }
+            if (dest.href !== location.href) {
+              history.replaceState(null, '', dest.href);
+            }
+          }
           if (typeof wa.ready === 'function') wa.ready();
           if (typeof wa.expand === 'function') wa.expand();
         }
@@ -42,10 +70,13 @@
   <script src="/miniapp/umc-collaborations.js" defer></script>
   <script src="/miniapp/umc-partner.js" defer></script>
   <script src="/miniapp/umc-manager-directory.js" defer></script>
+  <script src="/miniapp/umc-manager-application.js" defer></script>
   <script src="/miniapp/umc-leads.js" defer></script>
   <script src="/miniapp/umc-replacements.js" defer></script>
   <script src="/miniapp/umc-intake-store.js" defer></script>
   <script src="/miniapp/umc-selection.js" defer></script>
+  <script src="/miniapp/umc-invite-handoff.js" defer></script>
+  <script src="/miniapp/umc-manager-position-queue.js" defer></script>
   <script src="/miniapp/umc-intake-progress.js" defer></script>
   <script src="/miniapp/umc-order-images.js" defer></script>
   <script src="/miniapp/umc-subscriptions.js" defer></script>
@@ -87,6 +118,7 @@
       <button type="button" class="btn" data-role="advertiser">Рекламодатель</button>
       <button type="button" class="btn" data-role="blogger">Креатор</button>
       <button type="button" class="btn" id="btn-manager-role" data-role="manager" style="display:none;">Менеджер</button>
+      <button type="button" id="link-manager-application" class="btn" style="display:none;">Подать заявку менеджера</button>
     </div>
   </div>
 
@@ -180,6 +212,17 @@
     </form>
     <button type="button" class="btn btn-secondary" id="btn-edit-profile-socials" style="display:none;">Соцсети</button>
     <button type="button" class="btn btn-secondary" id="back-from-blogger" data-umc-back>Назад</button>
+  </div>
+
+  <div id="screen-explicit-registration-consent" class="screen" data-umc-section="lavender">
+    <h1>Перед заполнением анкеты</h1>
+    <div class="agreements-links">
+      <a id="registration-privacy-link" href="https://usemycontent.ru/privacy" target="_blank" rel="noopener">Политика конфиденциальности</a>
+      <a id="registration-consent-link" href="https://usemycontent.ru/consent" target="_blank" rel="noopener">Согласие на обработку персональных данных</a>
+    </div>
+    <p id="registration-consent-error" class="error" role="alert"></p>
+    <button id="accept-registration-consent" type="button" class="btn">Даю согласие на обработку персональных данных</button>
+    <button id="back-registration-consent" type="button" class="btn btn-secondary">Назад</button>
   </div>
 
   <div id="screen-agreements-advertiser" class="screen" data-umc-section="lavender">
@@ -377,6 +420,42 @@
     <button type="button" class="btn" id="btn-mgr-creators-in-offer" data-umc-primary="10">В заказе</button>
     <button type="button" class="btn btn-secondary" id="btn-mgr-creators-reserve">В резерве</button>
     <button type="button" class="btn btn-secondary" id="btn-mgr-creators-expensive">Дороже</button>
+    <button type="button" class="btn btn-secondary" id="mgr-queue-toggle" aria-expanded="false" aria-controls="mgr-position-queue">Очередь по позициям</button>
+    <section id="mgr-position-queue" hidden aria-label="Очередь по позициям">
+      <div role="group" aria-label="Этап подбора">
+        <button type="button" class="btn btn-secondary" data-stage="all">Все</button>
+        <button type="button" class="btn btn-secondary" data-stage="waiting">Ждём ответа</button>
+        <button type="button" class="btn btn-secondary" data-stage="manual">Ручной подбор</button>
+        <button type="button" class="btn btn-secondary" data-stage="received">Контакт получен</button>
+      </div>
+      <button type="button" class="btn btn-secondary" id="mgr-queue-refresh">Обновить очередь</button>
+      <p id="mgr-queue-status" class="hint" role="status"></p>
+      <ul id="mgr-queue-positions"></ul>
+    </section>
+    <button type="button" class="btn btn-secondary" id="mgr-invite-toggle">Добавить креатора</button>
+    <section id="mgr-invite-box" hidden>
+      <form id="mgr-invite-form">
+        <label>Позиция в заказе <select name="item_id"></select></label>
+        <label>Instagram <input name="instagram" required maxlength="250" placeholder="@username"></label>
+        <label>Telegram <input name="telegram" maxlength="100" placeholder="@username"></label>
+        <label>Имя <input name="name" maxlength="80"></label>
+        <label>Согласие на участие и передачу контакта
+          <select name="consent_source">
+            <option value="">Запросить по ссылке</option>
+            <option value="instagram">Получено в Instagram Direct</option>
+            <option value="telegram">Получено в Telegram</option>
+            <option value="other">Получено в другой переписке</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-secondary" id="mgr-invite-lookup">Проверить в базе</button>
+        <button type="submit" class="btn" hidden>Создать ссылку</button>
+      </form>
+      <input id="mgr-invite-link" aria-label="Ссылка для креатора" readonly hidden>
+      <button type="button" class="btn btn-secondary" id="mgr-copy-invite" hidden>Скопировать ссылку</button>
+      <p id="mgr-invite-status" role="status"></p>
+      <p id="mgr-invite-profile" role="status"></p>
+      <ul id="mgr-invite-history"></ul>
+    </section>
     <button type="button" class="btn btn-secondary" id="mgr-order-detail-back" data-umc-back>Назад</button>
   </div>
 
@@ -593,7 +672,13 @@
       <p id="summary-role" class="hint"></p><h2 id="summary-source"></h2>
       <div class="umc-summary-total"><span id="summary-total-label"></span><strong id="summary-total"></strong></div>
       <p id="summary-contacts"></p><dl id="summary-states"></dl>
-      <p id="summary-empty" class="hint"></p><p id="summary-asof" class="hint"></p>
+      <p id="summary-empty" class="hint"></p>
+      <section id="summary-creator-contacts" aria-labelledby="summary-creator-contacts-title" hidden>
+        <h2 id="summary-creator-contacts-title"></h2>
+        <p id="summary-creator-contacts-empty" class="hint" hidden></p>
+        <ul id="summary-creator-contacts-list" class="umc-summary-contact-list"></ul>
+      </section>
+      <p id="summary-asof" class="hint"></p>
     </div>
     <button id="btn-summary-refresh" type="button" class="btn btn-secondary" data-umc-primary="1"></button>
     <button id="btn-summary-back" type="button" class="btn btn-secondary" data-umc-back></button>
@@ -636,7 +721,55 @@
         return (wa && wa.initData) ? wa.initData : '';
       }
 
+      var registrationConsentContinuation = null;
+      function requireRegistrationConsent(continuation) {
+        var me = window._me;
+        if (!me || !me.registration_consent_version) return false;
+        registrationConsentContinuation = continuation;
+        var cfg = window._config || {};
+        if (cfg.docs_privacy_url) document.getElementById('registration-privacy-link').href = cfg.docs_privacy_url;
+        if (cfg.docs_consent_url) document.getElementById('registration-consent-link').href = cfg.docs_consent_url;
+        document.getElementById('registration-consent-error').textContent = '';
+        showScreen('screen-explicit-registration-consent');
+        return true;
+      }
+
+      document.getElementById('back-registration-consent').addEventListener('click', function () {
+        registrationConsentContinuation = null;
+        showScreen('screen-role-choice');
+      });
+
+      document.getElementById('accept-registration-consent').addEventListener('click', function () {
+        var me = window._me;
+        var continuation = registrationConsentContinuation;
+        if (!me || !me.registration_consent_version || !continuation) return;
+        var button = this;
+        var error = document.getElementById('registration-consent-error');
+        var account = me.user_id;
+        button.disabled = true;
+        error.textContent = '';
+        verifiedProfileRequest('/legal/registration', {version: me.registration_consent_version}, {refreshProfile: true})
+          .then(function () {
+            if (!window._me || window._me.user_id !== account || continuation !== registrationConsentContinuation) return;
+            registrationConsentContinuation = null;
+            continuation();
+          }).catch(function (err) {
+            if (continuation === registrationConsentContinuation) error.textContent = err.message || 'Не удалось сохранить согласие.';
+          }).finally(function () { button.disabled = false; });
+      });
+
       function showScreen(id) {
+        var me = window._me;
+        if (me && me.explicit_registration) {
+          var role = id === 'screen-advertiser-dashboard' ? 'advertiser' : id === 'screen-blogger-dashboard' ? 'blogger' : null;
+          if (role && me[role + '_profile']?.agreement_confirmed === false) {
+            if (role === 'advertiser') fillAdvertiserForm(me.advertiser_profile);
+            else fillBloggerForm(me.blogger_profile);
+            id = 'screen-register-' + role;
+          }
+          if ((id === 'screen-register-advertiser' || id === 'screen-register-blogger') &&
+              requireRegistrationConsent(function () { showScreen(id); })) return;
+        }
         if (id === 'screen-advertiser-dashboard' && resumeAgreement('advertiser')) return;
         if (id === 'screen-blogger-dashboard' && resumeAgreement('blogger')) return;
         document.querySelectorAll('.screen').forEach(function(el) { el.classList.remove('active'); });
@@ -1058,8 +1191,10 @@
           ph_ord_detail_geography: 'Москва, РФ',
           ph_ord_detail_deadlines: '7 дней',
           btn_manager: 'Менеджер',
+          btn_apply_manager: 'Подать заявку менеджера',
           mgr_orders_h1: 'Мои заказы',
           mgr_order_detail_title: 'Заказ',
+          mgr_open_order: 'Открыть заказ',
           btn_mgr_creators_in_offer: 'Креаторы в заказе',
           btn_mgr_creators_reserve: 'Креаторы в резерве',
           mgr_creators_h1: 'Креаторы',
@@ -1210,8 +1345,10 @@
           ph_ord_detail_geography: 'Moscow, Russia',
           ph_ord_detail_deadlines: '7 days',
           btn_manager: 'Manager',
+          btn_apply_manager: 'Apply as a manager',
           mgr_orders_h1: 'My orders',
           mgr_order_detail_title: 'Order',
+          mgr_open_order: 'Open order',
           btn_mgr_creators_in_offer: 'Creators in order',
           btn_mgr_creators_reserve: 'Creators in reserve',
           mgr_creators_h1: 'Creators',
@@ -1358,8 +1495,10 @@
           ph_ord_detail_geography: 'Астана, ҚР',
           ph_ord_detail_deadlines: '7 күн',
           btn_manager: 'Менеджер',
+          btn_apply_manager: 'Менеджер болуға өтінім беру',
           mgr_orders_h1: 'Менің тапсырыстарым',
           mgr_order_detail_title: 'Тапсырыс',
+          mgr_open_order: 'Тапсырысты ашу',
           btn_mgr_creators_in_offer: 'Тапсырыстағы креаторлар',
           btn_mgr_creators_reserve: 'Резервтегі креаторлар',
           mgr_creators_h1: 'Креаторлар',
@@ -1503,8 +1642,10 @@
           ph_ord_detail_geography: 'Мінск, РБ',
           ph_ord_detail_deadlines: '7 дзён',
           btn_manager: 'Менеджар',
+          btn_apply_manager: 'Падаць заяўку на ролю менеджара',
           mgr_orders_h1: 'Мае заказы',
           mgr_order_detail_title: 'Заказ',
+          mgr_open_order: 'Адкрыць заказ',
           btn_mgr_creators_in_offer: 'Крэатары ў заказе',
           btn_mgr_creators_reserve: 'Крэатары ў рэзерве',
           mgr_creators_h1: 'Крэатары',
@@ -1648,8 +1789,10 @@
           ph_ord_detail_geography: 'Toshkent, O\'zbekiston',
           ph_ord_detail_deadlines: '7 kun',
           btn_manager: 'Menejer',
+          btn_apply_manager: 'Menejerlikka ariza berish',
           mgr_orders_h1: 'Mening buyurtmalarim',
           mgr_order_detail_title: 'Buyurtma',
+          mgr_open_order: 'Buyurtmani ochish',
           btn_mgr_creators_in_offer: 'Buyurtmadagi kreatorlar',
           btn_mgr_creators_reserve: 'Rezervdagi kreatorlar',
           mgr_creators_h1: 'Kreatorlar',
@@ -1836,6 +1979,7 @@
         // Manager screens
         var mgrBtn = document.getElementById('btn-manager-role');
         if (mgrBtn) mgrBtn.textContent = L.btn_manager || L.btn_advertiser;
+        setText('link-manager-application', L.btn_apply_manager);
         setQ('#screen-manager-orders h1', L.mgr_orders_h1);
         setText('mgr-orders-prev', L.mgr_prev);
         setText('mgr-orders-next', L.mgr_next);
@@ -1897,26 +2041,23 @@
         document.dispatchEvent(new CustomEvent('umc:creator-state', { detail: me }));
       }
 
+      function openProfileRole(role, me) {
+        if (me && me['has_' + role + '_profile']) {
+          showScreen('screen-' + role + '-dashboard');
+        } else {
+          if (role === 'advertiser') fillAdvertiserForm(me && me.advertiser_profile);
+          else fillBloggerForm(me && me.blogger_profile);
+          updateRegisterButtonLabels();
+          showScreen('screen-register-' + role);
+        }
+      }
+
       document.getElementById('screen-role-choice').querySelectorAll('[data-role]').forEach(function(btn) {
         btn.addEventListener('click', function() {
           var role = this.getAttribute('data-role');
           var me = window._me;
-          if (role === 'advertiser') {
-            if (me && me.has_advertiser_profile) {
-              showScreen('screen-advertiser-dashboard');
-            } else {
-              fillAdvertiserForm(me && me.advertiser_profile);
-              updateRegisterButtonLabels();
-              showScreen('screen-register-advertiser');
-            }
-          } else if (role === 'blogger') {
-            if (me && me.has_blogger_profile) {
-              showScreen('screen-blogger-dashboard');
-            } else {
-              fillBloggerForm(me && me.blogger_profile);
-              updateRegisterButtonLabels();
-              showScreen('screen-register-blogger');
-            }
+          if (role === 'advertiser' || role === 'blogger') {
+            openProfileRole(role, me);
           } else if (role === 'manager') {
             loadManagerOrders(0);
           }
@@ -1954,16 +2095,92 @@
         updateRegisterButtonLabels();
         showScreen('screen-register-blogger');
       });
+      function creatorOrderCopy() {
+        var ru = ((window._me && window._me.locale) || 'ru').startsWith('ru');
+        return ru
+          ? {selected:'Отклик принят в подборку', barter:'Бартер', stories:'Сторис', brief:'Открыть полное ТЗ', document:'Документ с ТЗ', product:'Карточка товара', support:'Поддержка UMC'}
+          : {selected:'Response selected', barter:'Barter', stories:'Stories', brief:'Open full brief', document:'Brief document', product:'Product page', support:'UMC support'};
+      }
+
+      function renderCreatorOrder(container, order) {
+        var copy = creatorOrderCopy();
+        var title = document.createElement('h2');
+        title.textContent = order.title;
+        var summary = document.createElement('p');
+        summary.style.whiteSpace = 'pre-line';
+        summary.textContent = order.summary;
+        var brief = document.createElement('details');
+        var toggle = document.createElement('summary');
+        toggle.className = 'btn btn-primary';
+        toggle.textContent = copy.brief;
+        var body = document.createElement('p');
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = order.brief;
+        brief.append(toggle, body);
+        container.replaceChildren(title, summary, brief);
+
+        function link(parent, text, url) {
+          if (!url) return;
+          var anchor = document.createElement('a');
+          anchor.className = 'btn btn-secondary';
+          anchor.textContent = text;
+          anchor.href = url;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          parent.appendChild(anchor);
+        }
+        link(brief, copy.document, order.document);
+        link(brief, copy.product, order.product);
+        link(container, order.contact_label, order.contact);
+        link(container, copy.support, order.support);
+      }
+
       function loadBloggerOrders(ul) {
         ul.replaceChildren();
         return verifiedProfileRequest('/orders/list/creator', {}).then(function(data) {
           (data.orders || []).forEach(function(o) {
             var li = document.createElement('li');
             var strong = document.createElement('strong');
-            strong.textContent = o.product_link || o.order_id;
-            li.appendChild(strong);
-            var datePart = fmtDate(o.created_at);
-            li.appendChild(document.createTextNode(' ' + o.status + ' \u00b7 ' + fmtPrice(o.price, o.currency_symbol) + (datePart ? ' \u00b7 ' + datePart : '')));
+            strong.textContent = o.public_title || o.order_id;
+            var copy = creatorOrderCopy();
+            var format = o.order_type === 'stories' ? copy.stories :
+              tx(o.order_type === 'ugc_plus_placement' ? 'opt_order_type_ugc_plus' : 'opt_order_type_ugc');
+            var info = document.createElement('p');
+            info.textContent = [format, o.price > 0 ? fmtPrice(o.price, o.currency_symbol) : copy.barter, copy.selected].join(' · ');
+            var open = document.createElement('button');
+            open.type = 'button';
+            open.className = 'btn btn-secondary';
+            open.textContent = tx('mgr_open_order');
+            var detail = document.createElement('div');
+            open.addEventListener('click', function() {
+              open.disabled = true;
+              verifiedProfileRequest('/orders/creator/get', {order_id:o.order_id}).then(function(data) {
+                if (!li.isConnected) return;
+                renderCreatorOrder(detail, data);
+                if (window.UMCWorkResults && data.has_work_result) {
+                  var result = document.createElement('button');
+                  result.type = 'button';
+                  result.className = 'btn btn-secondary';
+                  result.textContent = 'Результат работы';
+                  result.addEventListener('click', function() {
+                    window.UMCWorkResults.open(o.order_id, null, null, 'creator');
+                  });
+                  detail.appendChild(result);
+                }
+                var back = document.createElement('button');
+                back.type = 'button';
+                back.className = 'btn btn-secondary';
+                back.textContent = '← ' + tx('btn_blogger_orders');
+                back.addEventListener('click', function() { loadBloggerOrders(ul); });
+                detail.appendChild(back);
+                ul.replaceChildren(li);
+                li.replaceChildren(detail);
+                detail.scrollIntoView({block:'nearest'});
+              }).catch(function() {
+                detail.textContent = tx('orders_error');
+              }).finally(function() { open.disabled = false; });
+            });
+            li.append(strong, info, open, detail);
             ul.appendChild(li);
           });
           if (!data.orders || data.orders.length === 0) {
@@ -2562,6 +2779,11 @@
               li.appendChild(strong);
               var datePart = fmtDate(o.created_at);
               li.appendChild(document.createTextNode(' ' + o.status + ' \u00b7 ' + fmtPrice(o.price, o.currency_symbol) + (datePart ? ' \u00b7 ' + datePart : '')));
+              var openButton = document.createElement('button');
+              openButton.type = 'button';
+              openButton.className = 'btn';
+              openButton.textContent = tx('mgr_open_order');
+              li.appendChild(openButton);
               li.addEventListener('click', function() {
                 openManagerOrder(o.order_id, o.product_link || o.order_id, o.currency_symbol);
               });
@@ -2587,12 +2809,142 @@
 
       function openManagerOrder(orderId, title, currencySymbol) {
         window._mgrCurrentOrderId = orderId;
+        document.getElementById('mgr-invite-box').hidden = true;
+        document.getElementById('mgr-invite-link').hidden = true;
+        document.getElementById('mgr-copy-invite').hidden = true;
+        document.getElementById('mgr-invite-history').replaceChildren();
+        const inviteForm = document.getElementById('mgr-invite-form');
+        inviteForm.reset();
+        inviteForm.querySelector('[type=submit]').hidden = true;
+        document.getElementById('mgr-invite-profile').textContent = '';
         if (currencySymbol) window._mgrCurrentCurrencySymbol = currencySymbol;
         var titleEl = document.getElementById('mgr-order-detail-title');
         if (titleEl) titleEl.textContent = tx('mgr_order_detail_title') + ' ' + title;
         showScreen('screen-manager-order-detail');
         document.dispatchEvent(new CustomEvent('umc:manager-order-opened', { detail: { orderId } }));
       }
+
+      function managerInviteAction(form) {
+        const button = form.querySelector('[type=submit]');
+        const manual = Boolean(form.elements.consent_source.value);
+        button.value = form.dataset.availability === 'ready' && !manual ? 'send' : 'create';
+        button.textContent = manual ? 'Сохранить контакт и получить ссылку' :
+          button.value === 'send' ? 'Отправить приглашение в бот' : 'Создать ссылку';
+      }
+
+      async function managerInvite(fields) {
+        const orderId = window._mgrCurrentOrderId;
+        const identity = window._me && window._me.user_id;
+        const form = document.getElementById('mgr-invite-form');
+        const status = document.getElementById('mgr-invite-status');
+        const link = document.getElementById('mgr-invite-link');
+        const history = document.getElementById('mgr-invite-history');
+        const copy = document.getElementById('mgr-copy-invite');
+        const button = form.querySelector('[type=submit]');
+        button.disabled = true;
+        status.textContent = '';
+        try {
+          const data = await api('/manager/orders/' + orderId + '/creator-invites', fields);
+          if (window._mgrCurrentOrderId !== orderId || (window._me && window._me.user_id) !== identity) return;
+          const previousPosition = form.elements.item_id.value;
+          form.elements.item_id.replaceChildren();
+          data.positions.forEach(function (item) {
+            form.elements.item_id.add(new Option('№' + item.ordinal, item.id));
+          });
+          if (data.positions.length) {
+            form.elements.item_id.add(new Option('Первая свободная · №' + data.positions[0].ordinal, ''), 0);
+            form.elements.item_id.value = fields.operation === 'lookup' &&
+              data.positions.some(item => item.id === previousPosition) ? previousPosition : '';
+          }
+          if (data.availability) {
+            const names = {
+              ready: 'Подтверждённый профиль из базы · бот доступен',
+              external: 'Профиль не найден',
+              unverified: 'Анкета в базе · нужно подтвердить Instagram',
+              blocked: 'Профиль из базы · бот заблокирован',
+              unavailable: 'Профиль из базы · отправка в бот недоступна'
+            };
+            document.getElementById('mgr-invite-profile').textContent = names[data.availability] || '';
+            form.dataset.availability = data.availability;
+            managerInviteAction(form);
+            button.hidden = false;
+          }
+          history.replaceChildren();
+          data.invites.forEach(function (item) {
+            const row = document.createElement('li');
+            const state = item.consented_at ? 'Подтверждено в боте' :
+              Date.parse(item.expires_at) <= Date.now() ? 'Срок ссылки истёк' :
+              item.reported_at ? 'Согласие в переписке' :
+              item.opened ? 'Открыто в боте' : 'Ждём согласия';
+            row.textContent = '№' + item.ordinal + ' · @' + item.instagram + ' · ' + state;
+            history.append(row);
+          });
+          if (data.notice_state === 'sent') {
+            button.hidden = true;
+            link.hidden = true;
+            copy.hidden = true;
+            status.textContent = 'Приглашение отправлено в Telegram.';
+          } else if (data.link) {
+            button.hidden = true;
+            link.hidden = false;
+            copy.hidden = false;
+            link.value = data.link;
+            link.focus();
+            link.select();
+            status.textContent = data.notice_state === 'unknown'
+              ? 'Telegram не подтвердил отправку. Ссылку можно скопировать.'
+              : fields.consent_source ? 'Контакт сохранён. Ссылка действует до 30 дней.'
+              : 'Скопируйте ссылку. Она действует до 30 дней.';
+          } else if (!data.positions.length) {
+            status.textContent = 'Свободных оплаченных позиций нет.';
+          }
+        } catch (_) {
+          status.textContent = 'Проверьте контакты и доступность позиции.';
+        } finally {
+          button.disabled = !form.elements.item_id.options.length;
+        }
+      }
+      document.getElementById('mgr-invite-toggle').addEventListener('click', function () {
+        const box = document.getElementById('mgr-invite-box');
+        box.hidden = !box.hidden;
+        if (!box.hidden) managerInvite({});
+      });
+      document.getElementById('mgr-copy-invite').addEventListener('click', async function () {
+        const link = document.getElementById('mgr-invite-link');
+        const status = document.getElementById('mgr-invite-status');
+        try {
+          await navigator.clipboard.writeText(link.value);
+          status.textContent = 'Ссылка скопирована.';
+        } catch (_) {
+          link.focus();
+          link.select();
+        }
+      });
+      document.getElementById('mgr-invite-lookup').addEventListener('click', function () {
+        const form = document.getElementById('mgr-invite-form');
+        if (!form.reportValidity()) return;
+        managerInvite({operation: 'lookup', instagram: form.elements.instagram.value, telegram: form.elements.telegram.value});
+      });
+      document.getElementById('mgr-invite-form').addEventListener('input', function (event) {
+        if (['instagram', 'telegram'].includes(event.target.name)) {
+          event.currentTarget.querySelector('[type=submit]').hidden = true;
+          document.getElementById('mgr-invite-profile').textContent = '';
+          document.getElementById('mgr-invite-link').hidden = true;
+          document.getElementById('mgr-copy-invite').hidden = true;
+        }
+      });
+      document.getElementById('mgr-invite-form').elements.consent_source.addEventListener('change', function (event) {
+        managerInviteAction(event.currentTarget.form);
+      });
+      document.getElementById('mgr-invite-form').addEventListener('submit', function (event) {
+        event.preventDefault();
+        const fields = Object.fromEntries(new FormData(event.currentTarget));
+        const action = event.currentTarget.querySelector('[type=submit]');
+        if (action.hidden) return;
+        fields.operation = action.value;
+        if (!fields.item_id) delete fields.item_id;
+        managerInvite(fields);
+      });
 
       function loadManagerCreators(orderId, filterType, offset) {
         var ul = document.getElementById('manager-creators-list');
@@ -3237,30 +3589,40 @@
 
       function showRoleOrDashboard(me) {
         assertVerifiedMe();
-        updateRoleChoiceHint();
         updateRegisterButtonLabels();
         var managerBtn = document.getElementById('btn-manager-role');
         if (managerBtn) managerBtn.style.display = (me && me.is_manager) ? '' : 'none';
+        var managerLink = document.getElementById('link-manager-application');
+        var config = window._config || {};
+        var canApply = !me.is_manager && config.manager_application_enabled === true;
+        managerLink.style.display = canApply ? '' : 'none';
+        updateRoleChoiceHint();
         var view = new URLSearchParams(location.search).get('view');
+        var registrationRole = view === 'register-blogger' ? 'blogger' : view === 'register-advertiser' ? 'advertiser' : null;
         var creator = me.blogger_profile;
         var advertiser = me.advertiser_profile;
         var openCreator = creator && (
           (view === 'socials' && (creator.confirmed || creator.agreement_confirmed === false)) ||
           (!view && creator.agreement_confirmed === false && advertiser && advertiser.agreement_confirmed !== false)
         );
-        if (me.is_manager && view === 'manager') {
-          loadManagerOrders(0);
-        } else if (me.has_advertiser_profile && !me.has_blogger_profile) {
-          showScreen('screen-advertiser-dashboard');
-        } else if (me.has_blogger_profile && (!me.has_advertiser_profile || openCreator)) {
-          showScreen('screen-blogger-dashboard');
-        } else if (me.has_advertiser_profile && me.has_blogger_profile) {
-          showScreen('screen-advertiser-dashboard');
-        } else {
-          showScreen('screen-role-choice');
+        if (!registrationRole) {
+          if (me.is_manager && view === 'manager') {
+            loadManagerOrders(0);
+          } else if (me.has_advertiser_profile && !me.has_blogger_profile) {
+            showScreen('screen-advertiser-dashboard');
+          } else if (me.has_blogger_profile && (!me.has_advertiser_profile || openCreator)) {
+            showScreen('screen-blogger-dashboard');
+          } else if (me.has_advertiser_profile && me.has_blogger_profile) {
+            showScreen('screen-advertiser-dashboard');
+          } else {
+            showScreen('screen-role-choice');
+          }
         }
         window.__umcAppReady = true;
         document.dispatchEvent(new CustomEvent('umc:app-ready'));
+        // Draft controllers initialize their account on app-ready. Enter the
+        // requested form afterwards so that its input context stays valid.
+        if (registrationRole) openProfileRole(registrationRole, me);
       }
 
       function showCountrySelector(countries, onSelected) {
@@ -3341,7 +3703,7 @@
         },
         cityPending: function() { return bloggerLocation.pending || bloggerLocation.needsConfirmation; }
       };
-      window.__umcAppBridge = { profileForms: profileForms, setInstagramCode: setVerificationCode, request: api, showScreen: showScreen, resumeAgreement: resumeAgreement, createRequestContext: createRequestContext, openOrder: openOrderDetail };
+      window.__umcAppBridge = { profileForms: profileForms, setInstagramCode: setVerificationCode, request: api, showScreen: showScreen, resumeAgreement: resumeAgreement, createRequestContext: createRequestContext, openOrder: openOrderDetail, requireRegistrationConsent: requireRegistrationConsent };
       window.__umcSocialBridge = window.__umcAppBridge;
       fillBirthDateSelects();
       // Deferred modules subscribe to app-ready and selection events.

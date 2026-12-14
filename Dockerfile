@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.19
 FROM python:3.13-slim
 
 WORKDIR /app
@@ -31,11 +32,13 @@ RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r re
 COPY pyproject.toml alembic.ini /app/
 COPY src /app/src
 COPY config /app/config
-COPY scripts /app/scripts
-RUN rm -f /app/scripts/clean_e2e_users.py \
-    /app/scripts/telegram_e2e_auth.py \
-    /app/scripts/run_local_tests.sh \
-    /app/scripts/run_umc_synthetic_e2e.sh
+# Keep test-only tools out of every production layer. E2E uses Dockerfile.e2e.
+COPY --exclude=clean_e2e_users.py \
+     --exclude=telegram_e2e_auth.py \
+     --exclude=run_local_tests.sh \
+     --exclude=run_umc_synthetic_e2e.sh \
+     --exclude=rehearse_test_residual_purge.py \
+     scripts/ /app/scripts/
 
 # Named volume shared by both Telegram replicas, MAX and cleanup/delivery.
 ENV ORDER_IMAGE_DIRECTORY=/app/var/order-images

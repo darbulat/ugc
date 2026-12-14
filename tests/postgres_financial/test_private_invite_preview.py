@@ -172,6 +172,7 @@ async def test_preview_uses_private_card_without_capture_or_real_delivery(
     service = build_creator_invites(env["container"].transaction_manager)
     with Session(env["pg"]) as db, db.begin():
         db.get(UserModel, owner.user_id).telegram = "preview_owner"
+        db.get(UserModel, owner.user_id).max_id = str(owner.telegram_id)
         provision(db, order_id, "preview_owner")
         assert order_for_invite(db, order_id).complimentary
         db.add(
@@ -277,7 +278,12 @@ async def test_preview_uses_private_card_without_capture_or_real_delivery(
     assert await service.creator_contact(link, creator_id) is None
     with pytest.raises(PermissionError):
         await service.client_sharing(outsider, order_id, True)
+    linked = AuthenticatedMessengerPrincipal(
+        owner.user_id, "max", str(owner.telegram_id)
+    )
+    assert not (await service.client_sharing(linked, order_id))["enabled"]
     await service.client_sharing(client, order_id, True)
+    assert (await service.client_sharing(linked, order_id))["enabled"]
     assert await dispatch_invite(env["config"], service, link) == outcome
     mock_bot.send_message.side_effect = None
     assert await dispatch_invite(env["config"], service, link) == outcome

@@ -30,6 +30,7 @@ from ugc_bot.bot.creator_registration import (
     resume_creator_registration,
     show_creator_agreements,
 )
+from ugc_bot.bot.max.miniapp import open_registration_if_needed
 from ugc_bot.bot.max.router import MaxRouter
 from ugc_bot.bot.telegram.handlers.blogger_registration import (
     _get_location_from_incoming,
@@ -448,6 +449,11 @@ async def handle_creator_create_callback(
 
     user_id = getattr(user, "user_id", None)
     if not isinstance(user_id, UUID):
+        return
+
+    if await open_registration_if_needed(
+        deps, user, incoming.chat_id, "blogger"
+    ):
         return
 
     await state_store.update_data(

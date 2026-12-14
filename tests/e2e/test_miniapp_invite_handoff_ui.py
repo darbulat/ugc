@@ -75,10 +75,13 @@ class InviteNetwork(MiniAppNetwork):
             super().route(route)
 
 
-def test_manager_action_follows_lookup_and_defaults_to_next_position(page):
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_manager_action_follows_lookup_and_defaults_to_next_position(
+    page, platform
+):
     network = InviteNetwork()
     network.registered = False
-    errors = open_app(page, network)
+    errors = open_app(page, network, platform)
     page.get_by_role("button", name="Менеджер", exact=True).click()
     page.get_by_text("Тест приглашений", exact=True).click()
     page.get_by_role("button", name="Добавить креатора").click()
@@ -111,12 +114,16 @@ def test_manager_action_follows_lookup_and_defaults_to_next_position(page):
     expect(page.get_by_label("Ссылка для креатора")).to_have_value(
         "https://t.me/test_bot?start=oi_test"
     )
+    assert all(body["platform"] == platform for _, body in network.requests)
     assert not errors
 
 
-def test_client_can_share_and_acknowledge_contact_without_leaving_miniapp(page):
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_client_can_share_and_acknowledge_contact_without_leaving_miniapp(
+    page, platform
+):
     network = InviteNetwork()
-    errors = open_app(page, network, query=f"?selection={ORDER}")
+    errors = open_app(page, network, platform, query=f"?selection={ORDER}")
     page.get_by_role("button", name="Разрешить передачу моего Telegram").click()
     expect(
         page.get_by_text("Подтвердившие участие креаторы увидят @order_owner.")
@@ -131,4 +138,5 @@ def test_client_can_share_and_acknowledge_contact_without_leaving_miniapp(page):
         page.get_by_role("button", name="Подтвердить получение контакта")
     ).to_be_hidden()
     assert network.requests[-1][1]["invitation"] == INVITE
+    assert all(body["platform"] == platform for _, body in network.requests)
     assert not errors

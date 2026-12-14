@@ -616,7 +616,8 @@ def test_native_payment_mirrors_existing_link_without_simulating_success(
     assert not errors
 
 
-def test_creator_opens_work_card_and_brief(page: Page) -> None:
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_creator_opens_work_card_and_brief(page: Page, platform) -> None:
     network = MiniAppNetwork()
     network.blogger_registered = True
     network.blogger_agreement_confirmed = True
@@ -629,7 +630,7 @@ def test_creator_opens_work_card_and_brief(page: Page) -> None:
             "price": 0,
         }
     ]
-    errors = open_app(page, network)
+    errors = open_app(page, network, platform)
     view = {
         "title": title,
         "summary": "Отклик принят в подборку\n\nUGC + размещение · Бартер",
@@ -656,7 +657,7 @@ def test_creator_opens_work_card_and_brief(page: Page) -> None:
     ):
         workspace.get_by_role("link", name=label).click()
         assert page.evaluate("window.__host.calls.at(-1)") == [
-            "telegram-link",
+            "telegram-link" if platform == "telegram" else "link",
             url,
         ]
     workspace.get_by_role("button", name="← Мои заказы").click()

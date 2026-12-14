@@ -16,11 +16,20 @@ ACCEPT_OFFER_LABEL = "Принять оферту и перейти к опла�
 def explicit_for(
     config: AppConfig | None, country: str | None, platform: str = "telegram"
 ) -> bool:
+    # Checkout still uses Telegram's offer and payment flow.
+    return platform == "telegram" and explicit_registration_for(
+        config, country, platform
+    )
+
+
+def explicit_registration_for(
+    config: AppConfig | None, country: str | None, platform: str
+) -> bool:
     docs = getattr(config, "docs", None)
     starts_at = getattr(docs, "explicit_consent_from", None)
     return (
         getattr(docs, "explicit_consent", False) is True
-        and platform == "telegram"
+        and platform in ("telegram", "max")
         and (country is None or country.lower() == "ru")
         and (starts_at is None or datetime.now(timezone.utc) >= starts_at)
     )

@@ -39,11 +39,14 @@ def test_one_partner_context_on_start(page, platform, role):
 
 def test_context_retry_switch_disposal_and_mutations(page, platform):
     errors = open_app(page, CustomerNetwork(), platform, init_data=SIGNED)
-    page.wait_for_load_state("networkidle")
+    page.wait_for_function("() => window.__umcAppReady === true")
     result = page.evaluate(
         """async () => {
           const endpoint = '/admin/partners/context';
           const context = window.__umcAppBridge.createRequestContext;
+          // Finish any startup read before counting the controlled fetches.
+          // The separate startup test verifies deduplication on initial load.
+          await context().request(endpoint, {});
           const original = window.fetch;
           const pending = [];
           window.fetch = () => new Promise(resolve => pending.push(resolve));

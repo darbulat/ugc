@@ -51,9 +51,10 @@ class ExplicitConsentNetwork(MiniAppNetwork):
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_new_profile_gets_one_consent_before_form(page, role):
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_new_profile_gets_one_consent_before_form(page, role, platform):
     network = ExplicitConsentNetwork()
-    errors = open_app(page, network, query=f"?view=register-{role}")
+    errors = open_app(page, network, platform, query=f"?view=register-{role}")
     form = page.locator(f"#screen-register-{role}")
     expect(form).not_to_be_visible()
     consent = page.locator("#screen-explicit-registration-consent")
@@ -67,6 +68,7 @@ def test_new_profile_gets_one_consent_before_form(page, role):
     assert (
         sum(path == "/legal/registration" for path, _ in network.requests) == 1
     )
+    assert all(body["platform"] == platform for _, body in network.requests)
     assert not errors
 
 

@@ -3,6 +3,7 @@
 from urllib.parse import urlsplit
 
 from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
+from ugc_bot.bot.max.miniapp import max_bot_name
 from ugc_bot.bot.texts.defaults import DEFAULT_TEXTS
 
 CALLBACK_PARTNER_OPEN = "partner:open"
@@ -56,13 +57,9 @@ def _url(config, platform):
             or parsed.password
         ):
             return None
-        base = (
-            f"{parsed.scheme}://{parsed.netloc}"
-            if platform == "max"
-            else value.strip().rstrip("/")
-        )
-        path = "max_app.html" if platform == "max" else "app.html"
-        return f"{base}/miniapp/{path}?view=partner"
+        if platform == "max":
+            return max_bot_name(config) or None
+        return value.strip().rstrip("/") + "/miniapp/app.html?view=partner"
     except ValueError:
         return None
 
@@ -73,7 +70,17 @@ async def send_partner_entry(client, chat_id, config, platform, locale):
     keyboard = (
         Keyboard(
             kind=KeyboardKind.INLINE,
-            rows=[[Button(text=_label(locale), web_app_url=url)]],
+            rows=[
+                [
+                    Button(
+                        text=_label(locale),
+                        web_app_url=url,
+                        max_app_payload="partner"
+                        if platform == "max"
+                        else None,
+                    )
+                ]
+            ],
         )
         if url
         else None

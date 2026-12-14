@@ -1,4 +1,4 @@
-"""Private contact controls for the owner of a Telegram order."""
+"""Private contact controls for the authenticated order owner."""
 
 from typing import Literal
 from uuid import UUID
@@ -35,8 +35,6 @@ def create_invite_handoff_router(resolve):
 
     @router.post("/{order_id}/invite-handoff")
     async def handoff(order_id: UUID, request: Request, body: HandoffRequest):
-        if body.platform != "telegram":
-            raise HTTPException(404, "invite_order_unavailable")
         service = request.app.state.dispatcher.get("creator_invite_service")
         if service is None:
             raise HTTPException(503, "invite_handoff_unavailable")

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
+from ugc_bot.bot.max.miniapp import app_keyboard
 from ugc_bot.bot.max.router import MaxRouter
 from ugc_bot.bot.rating_entry import (
     RATING_MENU,
@@ -61,7 +61,12 @@ async def rating_order_callback(incoming, deps: dict[str, Any]) -> None:
             )
             return
         base = deps["config"].webhook.webhook_base_url.strip().rstrip("/")
-        if not base:
+        keyboard = app_keyboard(
+            deps["config"],
+            rating_text(locale, "rating_open_app"),
+            f"ratings_{order_id}",
+        )
+        if not base or not keyboard:
             raise ValueError("rating_app_unavailable")
     except (ValueError, PermissionError):
         await messenger.send_text(
@@ -69,19 +74,8 @@ async def rating_order_callback(incoming, deps: dict[str, Any]) -> None:
             text=rating_text(locale, "msg_rating_work_required"),
         )
         return
-    url = f"{base}/miniapp/max_app.html?screen=ratings&order_id={order_id}"
     await messenger.send_text(
         chat_id=incoming.chat_id,
         text=rating_text(locale, "rating_open_app_prompt"),
-        keyboard=Keyboard(
-            kind=KeyboardKind.INLINE,
-            rows=[
-                [
-                    Button(
-                        text=rating_text(locale, "rating_open_app"),
-                        web_app_url=url,
-                    )
-                ]
-            ],
-        ),
+        keyboard=keyboard,
     )
