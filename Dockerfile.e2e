@@ -30,5 +30,6 @@ COPY conftest.py alembic.ini ./
 COPY src ./src
 COPY config ./config
 COPY scripts ./scripts
+COPY ops ./ops
 COPY tests ./tests
 RUN uv sync --locked --all-extras

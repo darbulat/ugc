@@ -539,7 +539,7 @@ def test_bound_bridge_rejects_body_auth_overrides_and_permanent_identity_change(
       return {keys,changed,denied,current:bound.isCurrent()};
     }""")
     assert result == {
-        "keys": ["dispose", "isCurrent", "request"],
+        "keys": ["bodySize", "dispose", "isCurrent", "request"],
         "changed": False,
         "denied": True,
         "current": False,
