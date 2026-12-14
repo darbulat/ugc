@@ -1,14 +1,10 @@
-"""Create a private two-position invitation rehearsal by explicit order ID."""
+"""Seed a two-position invitation rehearsal in an isolated test transaction."""
 
-import argparse
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid5
+from uuid import uuid5
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from ugc_bot.config import load_config
-from ugc_bot.container import Container
 from ugc_bot.domain.enums import AuditAction, OrderStatus
 from ugc_bot.infrastructure.db.models import (
     AdvertiserProfileModel,
@@ -126,26 +122,3 @@ def provision(db, order_id, telegram):
         if db.scalar(query.exists().select()):
             raise ValueError("Unexpected payment, offer or event")
     return ready.order_id
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--order-id", required=True, type=UUID)
-    parser.add_argument(
-        "--owner", required=True, help="Existing advertiser Telegram handle"
-    )
-    parser.add_argument("--commit", action="store_true")
-    args = parser.parse_args()
-    engine = Container(load_config()).get_admin_engine()
-    with Session(engine) as db:
-        identity = provision(db, args.order_id, args.owner.lstrip("@").lower())
-        if args.commit:
-            db.commit()
-            print(f"{identity} active, 2 positions, no payment or offers")
-        else:
-            db.rollback()
-            print(f"{identity} verified inside a rolled-back transaction")
-
-
-if __name__ == "__main__":
-    main()

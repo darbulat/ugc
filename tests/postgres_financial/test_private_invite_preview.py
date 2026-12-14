@@ -10,7 +10,7 @@ from aiogram.exceptions import TelegramForbiddenError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from scripts.prepare_invite_preview_order import provision
+from tests.helpers.invite_preview_order import provision
 from tests.postgres_financial.test_creator_social import seed_profile
 from tests.postgres_financial.test_telegram_order_summary import (
     financial_pg_engine,
