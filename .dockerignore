@@ -16,3 +16,6 @@ build/
 coverage.xml
 *.md
 .cursor
+
+# Keep historical Instagram identity exports out of the project.
+scripts/users.csv

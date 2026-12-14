@@ -828,6 +828,11 @@ def test_creator_base_opens_filtered_directory(
     expect(section).to_be_visible()
 
     def check_counts(links):
+        # The first render may still contain the snapshot from before seeding.
+        expect(page.locator("#dashboard-panel")).to_have_attribute(
+            "aria-busy", "false", timeout=15000
+        )
+        expect(page.locator("#dashboard-retry")).to_be_hidden()
         for link in links.all():
             count = link.locator(".metric__value").inner_text()
             formatted = r"\s*".join(count)

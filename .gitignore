@@ -35,3 +35,6 @@ tests/e2e/.telethon_session/
 test.db
 # Temporary Superdesign authoring/export files.
 .superdesign/tmp/
+
+# Keep historical Instagram identity exports out of the project.
+/scripts/users.csv

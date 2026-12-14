@@ -148,6 +148,7 @@ def test_database(
         dispatch_control,
         manager_application_models,
         models,
+        order_bank_transfers,
         order_review_models,
         paid_selection_models,
     )
