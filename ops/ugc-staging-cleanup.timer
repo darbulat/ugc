@@ -1,0 +1,10 @@
+[Unit]
+Description=Check old UMC staging archives weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 04:40:00 Europe/Moscow
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

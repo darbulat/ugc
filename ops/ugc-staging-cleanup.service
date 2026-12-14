@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify and discard duplicate UMC staging archives
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/myapp/ugc-ops/cleanup_release_staging.py --apply
+Nice=16
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=45min

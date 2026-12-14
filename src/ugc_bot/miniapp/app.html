@@ -3653,7 +3653,12 @@
             if (!current()) return Promise.reject(changed());
             // Dispatch uses this exact checked value; body cannot override auth.
             var checked = {initData: initial, platform: platform};
-            return api(path, body, checked, options).then(function (result) {
+            function send() { return api(path, body, checked, options); }
+            var share = window.__umcAppBridge.readPartnerContext;
+            var canShare = path === '/admin/partners/context' && share && !options &&
+              body && Object.getPrototypeOf(body) === Object.prototype && !Object.keys(body).length;
+            var response = canShare ? share(current, send) : send();
+            return response.then(function (result) {
               if (!current()) throw changed();
               return result;
             }, function (error) { if (!current()) throw changed(); throw error; });
