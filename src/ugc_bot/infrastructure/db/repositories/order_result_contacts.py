@@ -18,13 +18,36 @@ from ugc_bot.infrastructure.db.replacement_models import TABLES as REPLACEMENTS
 from ugc_bot.infrastructure.db.selection_delivery_models import ACCEPTED
 
 
+def interaction_contacts(order_ids):
+    """A dispatch alone does not establish a main-roster introduction."""
+    interactions = InteractionModel.__table__
+    dispatches = OfferDispatchModel.__table__
+    return (
+        select(
+            interactions.c.order_id,
+            interactions.c.blogger_id.label("creator_id"),
+            interactions.c.advertiser_id.label("client_id"),
+            interactions.c.created_at.label("contact_at"),
+        )
+        .join(
+            dispatches,
+            (dispatches.c.order_id == interactions.c.order_id)
+            & (dispatches.c.blogger_id == interactions.c.blogger_id),
+        )
+        .where(
+            interactions.c.order_id.in_(order_ids),
+            interactions.c.status != InteractionStatus.DELETED,
+            dispatches.c.accepted.is_(True),
+            dispatches.c.in_offer.is_(True),
+        )
+    )
+
+
 def confirmed_order_contacts(order_ids):
     """Use recorded handoffs as evidence of contact delivery."""
     orders = OrderModel.__table__
     assignments = ItemAssignmentModel.__table__
     items = OrderItemModel.__table__
-    interactions = InteractionModel.__table__
-    dispatches = OfferDispatchModel.__table__
     replacements = REPLACEMENTS["allocations"]
     replacement_contacts = REPLACEMENTS["contacts"]
 
@@ -82,27 +105,9 @@ def confirmed_order_contacts(order_ids):
         TRANSFERS.c.sent_at.label("contact_at"),
     ).where(TRANSFERS.c.order_id.in_(order_ids), TRANSFERS.c.state == "sent")
 
-    legacy = (
-        select(
-            interactions.c.order_id,
-            interactions.c.blogger_id.label("creator_id"),
-            interactions.c.advertiser_id.label("client_id"),
-            interactions.c.created_at.label("contact_at"),
-        )
-        .join(
-            dispatches,
-            (dispatches.c.order_id == interactions.c.order_id)
-            & (dispatches.c.blogger_id == interactions.c.blogger_id),
-        )
-        .where(
-            interactions.c.order_id.in_(order_ids),
-            interactions.c.status != InteractionStatus.DELETED,
-            dispatches.c.accepted.is_(True),
-            dispatches.c.in_offer.is_(True),
-        )
-    )
-
-    evidence = union_all(paid, staff, replacement, manual, legacy).subquery()
+    evidence = union_all(
+        paid, staff, replacement, manual, interaction_contacts(order_ids)
+    ).subquery()
     return (
         select(
             evidence.c.order_id,

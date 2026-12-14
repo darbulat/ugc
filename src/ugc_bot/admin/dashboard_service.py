@@ -2451,6 +2451,12 @@ class AdminDashboardService:
             "filter_by_placement": getattr(order, "filter_by_placement", False),
             "filter_by_barter": getattr(order, "filter_by_barter", False),
             "picked_count": int(responses_count),
+            "transferred_count": progress.transferred_count
+            if progress
+            else None,
+            "manual_transferred_count": progress.manual_count
+            if progress
+            else 0,
             "dispatched_count": int(dispatched_count),
             "accepted_count": int(accepted_count),
             "remaining_count": max(

@@ -1,5 +1,6 @@
 """Delivery counts stay unique and batched, without inflating paid positions."""
 
+from datetime import datetime
 from uuid import uuid4
 
 import pytest
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Session
 from ugc_bot.admin.order_progress import OrderProgress, load_order_progress
 from ugc_bot.infrastructure.db.creator_transfer_models import TRANSFERS
 from ugc_bot.infrastructure.db.models import (
+    InteractionModel,
     ItemAssignmentModel,
     OfferDispatchModel,
     OrderItemModel,
@@ -47,6 +49,7 @@ def delivery_db():
             order_id=Uuid,
             blogger_id=Uuid,
             in_offer=Boolean,
+            accepted=Boolean,
         ),
         orders=table(
             OrderModel.__tablename__,
@@ -203,6 +206,70 @@ def test_missing_history_schema_keeps_legacy_fallback(delivery_db):
     order, _ = add_order(session, t)
     t["transfers"].drop(session.connection())
     assert load_order_progress(session, [order]) == {}
+
+
+def test_contact_sources_are_owner_scoped_unique_and_independent_of_plan(
+    delivery_db,
+):
+    session, t = delivery_db
+    interactions = Table(
+        InteractionModel.__tablename__,
+        t["orders"].metadata,
+        Column("order_id", Uuid),
+        Column("blogger_id", Uuid),
+        Column("advertiser_id", Uuid),
+        Column("status", String),
+        Column("created_at", DateTime),
+    )
+    interactions.create(session.connection())
+    old, customer = add_order(session, t, financial=False)
+    free, other = add_order(session, t)
+    paid, payer = add_order(session, t)
+    session.execute(
+        t["orders"]
+        .update()
+        .where(t["orders"].c.order_id == free)
+        .values(complimentary=True)
+    )
+    for order, client in [(old, customer), (free, other), (paid, payer)]:
+        primary, deleted, wrong, reserve = [uuid4() for _ in range(4)]
+        for cid in (primary, deleted, wrong, reserve):
+            session.execute(
+                t["offers"]
+                .insert()
+                .values(
+                    order_id=order,
+                    blogger_id=cid,
+                    accepted=True,
+                    in_offer=cid != reserve,
+                )
+            )
+            session.execute(
+                interactions.insert().values(
+                    order_id=order,
+                    blogger_id=cid,
+                    advertiser_id=uuid4() if cid == wrong else client,
+                    status="deleted" if cid == deleted else "pending",
+                    created_at=datetime(2026, 1, 1),
+                )
+            )
+        if order == free:
+            for cid in (primary, reserve):
+                session.execute(
+                    t["transfers"]
+                    .insert()
+                    .values(
+                        order_id=order,
+                        creator_id=cid,
+                        client_id=client,
+                        state="sent",
+                    )
+                )
+    assert load_order_progress(session, [old, free, paid]) == {
+        old: OrderProgress(3, 1),
+        free: OrderProgress(3, 2),
+        paid: OrderProgress(0, 0),
+    }
 
 
 def test_visible_order_batch_uses_constant_query_count(delivery_db):

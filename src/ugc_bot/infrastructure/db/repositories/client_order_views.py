@@ -15,6 +15,7 @@ from ugc_bot.infrastructure.db.models import (
 )
 from ugc_bot.infrastructure.db.repositories.creator_transfers import (
     delivered_count,
+    delivered_counts,
 )
 from ugc_bot.infrastructure.db.repositories.customer_workflows import (
     SqlAlchemyCustomerWorkflowRepository,
@@ -29,7 +30,7 @@ class SqlAlchemyClientOrderViewRepository:
             order_id, session=session
         )
 
-    async def _progress(self, order, session):
+    async def _progress(self, order, session, delivered):
         db = _session(session)
         if order.financial_version and not order.complimentary:
             active = (
@@ -77,16 +78,12 @@ class SqlAlchemyClientOrderViewRepository:
             )
         return {
             "assigned": assigned or 0,
-            **(
-                {"delivered": await delivered_count(db, order.order_id)}
-                if order.financial_version and not order.complimentary
-                else {}
-            ),
+            "delivered": delivered,
             "completed": completed or 0,
             "total": order.bloggers_needed,
         }
 
-    async def _summary(self, order, session):
+    async def _summary(self, order, session, *, delivered=None):
         db = _session(session)
         payment = (
             "complimentary"
@@ -106,7 +103,9 @@ class SqlAlchemyClientOrderViewRepository:
         ).one()
         if order.complimentary:
             totals = (0, 0, None)
-        progress = await self._progress(order, session)
+        if delivered is None:
+            delivered = await delivered_count(db, order.order_id)
+        progress = await self._progress(order, session, delivered)
         status = order.status.value
         customer_status = (
             "selecting"
@@ -164,7 +163,13 @@ class SqlAlchemyClientOrderViewRepository:
                 .limit(limit)
             )
         ).all()
-        items = [await self._summary(order, session) for order in rows]
+        counts = await delivered_counts(db, [order.order_id for order in rows])
+        items = [
+            await self._summary(
+                order, session, delivered=counts.get(order.order_id, 0)
+            )
+            for order in rows
+        ]
         return {
             "orders": items,
             "total": count,

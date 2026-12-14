@@ -142,10 +142,21 @@ def open_workspace(
     card, activity, transfers = snapshot()
     if complimentary:
         card.update(complimentary=True, financial_selection=False)
+        main = [
+            dict(item, source="interaction")
+            for item in transfers["history"][:10]
+        ]
+        extras = [
+            dict(
+                creator_id=UUID(int=i),
+                contact=dict(name=f"Резерв {i}"),
+                source="reserve",
+            )
+            for i in (16, 17)
+        ]
         transfers.update(
-            reserve_only=True,
-            count=0,
-            history=[],
+            count=len(main) + len(extras),
+            history=main + extras,
             candidates=[
                 row
                 for row in transfers["candidates"]
@@ -236,13 +247,20 @@ def test_closed_complimentary_order_offers_only_reserve_handoffs(
     page, monkeypatch
 ):
     open_workspace(page, monkeypatch, complimentary=True)
-    expect(page.locator("#order-transferred-counter")).to_be_hidden()
+    expect(page.locator("#order-transferred-value")).to_have_text("12")
+    expect(page.locator("#order-transferred-extra")).to_have_text(
+        "+2 сверх плана"
+    )
+    expect(page.locator('[data-creator-filter="delivered"]')).to_contain_text(
+        "12"
+    )
+    expect(page.get_by_text("Из них в резерве · 4")).to_be_visible()
     expect(page.get_by_text("Ждёт передачи контактов")).to_have_count(0)
-    expect(page.locator("[data-creator-transfer-form]")).to_have_count(6)
+    expect(page.locator("[data-creator-transfer-form]")).to_have_count(4)
     page.locator('[data-creator-filter="reserve"]').click()
     expect(
         page.get_by_role("button", name="Отправить заказчице", exact=True)
-    ).to_have_count(6)
+    ).to_have_count(4)
     expect(
         page.get_by_role("progressbar", name="Подобрано по плану")
     ).to_have_attribute("aria-valuetext", "10 из 10")

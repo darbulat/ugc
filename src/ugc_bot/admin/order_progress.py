@@ -10,6 +10,7 @@ from ugc_bot.admin.manual_deliveries import (
 )
 from ugc_bot.infrastructure.db.creator_transfer_models import TRANSFERS
 from ugc_bot.infrastructure.db.models import (
+    InteractionModel,
     ItemAssignmentModel,
     OrderItemModel,
     OrderModel,
@@ -32,16 +33,8 @@ class OrderProgress:
     manual_count: int = 0
 
 
-def financial_order_ids(orders):
-    return [
-        order.order_id
-        for order in orders
-        if order.financial_version is not None and not order.complimentary
-    ]
-
-
 async def load_async_order_progress(session, orders):
-    order_ids = financial_order_ids(orders)
+    order_ids = [order.order_id for order in orders]
     if not order_ids:
         return {}
     return await session.run_sync(load_order_progress, order_ids)
@@ -94,10 +87,15 @@ def load_order_progress(session, order_ids):
         REPLACEMENTS["allocations"].name,
         REPLACEMENTS["contacts"].name,
     }
-    installed, manual_available = delivery_schema(session, tables)
+    interactions = InteractionModel.__tablename__
+    installed, manual_available = delivery_schema(
+        session, tables | {interactions}
+    )
     if not tables <= installed:
         return {}
-    authors = delivered_author_rows(order_ids)
+    authors = delivered_author_rows(
+        order_ids, include_interactions=interactions in installed
+    )
     sources = [
         select(
             authors.c.order_id,
@@ -127,6 +125,9 @@ def load_order_progress(session, order_ids):
         .group_by(combined.c.order_id, combined.c.creator_key)
         .subquery()
     )
+    scope = OrderModel.order_id.in_(order_ids)
+    if interactions not in installed:
+        scope &= use_financial_positions()
     rows = session.execute(
         select(
             OrderModel.order_id,
@@ -135,7 +136,7 @@ def load_order_progress(session, order_ids):
             func.coalesce(func.sum(unique.c.manual), 0),
         )
         .outerjoin(unique, unique.c.order_id == OrderModel.order_id)
-        .where(OrderModel.order_id.in_(order_ids), use_financial_positions())
+        .where(scope)
         .group_by(OrderModel.order_id)
     )
     return {

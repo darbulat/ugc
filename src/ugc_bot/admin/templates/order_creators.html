@@ -73,7 +73,7 @@
               <span class="badge {{ 'order-creators__manual' if row.manual else 'badge--ok' }}">{{ 'Передан вручную' if row.manual else 'Передан' }}</span>
               {% if row.sent_at %}<small>{{ row.sent_at|admin_date }}</small>{% endif %}
               {% if row.manual and row.ordinal %}<small>Позиция №{{ row.ordinal }}</small>{% endif %}
-              <small>{{ {'selection':'Основной подбор','replacement':'Ранее переданная замена','reserve':'Дополнительно из резерва','counteroffer':'Дополнительно · новая цена','manual':'Ручной контакт команды'}.get(row.source, '') }}</small>
+              <small>{{ {'selection':'Основной подбор','interaction':'Основной подбор · текущие контакты','replacement':'Ранее переданная замена','reserve':'Дополнительно из резерва','counteroffer':'Дополнительно · новая цена','manual':'Ручной контакт команды'}.get(row.source, '') }}</small>
             {% elif row.state %}
               <span class="order-creators__delivery-state" role="status">{{ {'sent':'Отправлено заказчице','sending':'Отправка началась','failed':'Не доставлено','unknown':'Результат неизвестен'}.get(row.state, row.state) }}</span>
               {% if row.state == 'unknown' %}<small>Проверьте Telegram перед повтором</small>{% endif %}

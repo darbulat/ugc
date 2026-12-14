@@ -23,10 +23,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql import ColumnElement
 
 from ugc_bot.admin.complaints import OPEN_COMPLAINT_STATUSES
-from ugc_bot.admin.order_progress import (
-    financial_order_ids,
-    load_order_progress,
-)
+from ugc_bot.admin.order_progress import load_order_progress
 from ugc_bot.admin.order_summary import (
     DelayThresholds,
     active_pick_reasons,
@@ -565,9 +562,7 @@ def worklist_row_details(
         )
         .where(OrderModel.order_id.in_(order_ids))
     ).all()
-    progress = load_order_progress(
-        session, financial_order_ids(row[0] for row in rows)
-    )
+    progress = load_order_progress(session, order_ids)
     now = datetime.now(timezone.utc)
     details = {}
     for row in rows:

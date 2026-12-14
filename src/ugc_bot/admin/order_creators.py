@@ -211,10 +211,8 @@ def creator_workspace(
             )
             for key, label in FILTERS
         ],
-        # Complimentary orders record only extras here, not the main contacts.
-        transfer_count=transfers["count"]
-        if transfers and not transfers.get("reserve_only")
-        else None,
+        transfer_count=transfers["count"] if transfers else None,
+        reserve_count=counts["reserve"],
         manual_count=transfers.get("manual_count", 0) if transfers else 0,
         needed=transfers["needed"] if transfers else None,
         currency=(activity or {}).get("currency", "RUB"),
@@ -223,7 +221,11 @@ def creator_workspace(
 
 
 def _apply_history(row, item):
-    snapshot = item["contact"]
+    snapshot = (
+        row["contact"]
+        if item.get("source") == "interaction"
+        else item["contact"]
+    )
     current = dict(row["contact"])
     saved_name = snapshot.get("name") or snapshot.get("username")
     if row["name"] != "Профиль креатора":
@@ -306,5 +308,7 @@ async def load_creator_workspace(session, order_id, activity, transfers):
     progress = (await load_async_order_progress(session, [order])).get(order_id)
     if progress is not None:
         workspace["picked_count"] = progress.picked_count
+        workspace["transfer_count"] = progress.transferred_count
+        workspace["manual_count"] = progress.manual_count
         workspace["needed"] = order.bloggers_needed
     return workspace

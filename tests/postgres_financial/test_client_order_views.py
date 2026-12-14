@@ -159,6 +159,7 @@ async def test_order_pages_are_owned_and_have_actual_progress(intake_env):
     assert first["orders"][0]["public_number"].startswith("UMC-")
     assert first["orders"][0]["progress"] == {
         "assigned": 1,
+        "delivered": 0,
         "completed": 1,
         "total": 10,
     }

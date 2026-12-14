@@ -29,6 +29,7 @@ from ugc_bot.infrastructure.db.repositories.creator_transfers import (
     SqlCreatorTransfers,
     can_transfer_from_order,
     delivery_history,
+    main_contact_rows,
     transfer_candidate,
     transfers_installed,
 )
@@ -66,14 +67,27 @@ ERRORS = {
 
 async def transfer_activity(db, order_id):
     order = await db.get(OrderModel, order_id)
-    if not order or not (order.complimentary or order.financial_version):
+    if not order:
         return None
     if not await transfers_installed(db):
         return None
     history = await delivery_history(db, order_id)
-    if not order.complimentary:
+    if order.financial_version and not order.complimentary:
         manual = await db.run_sync(load_manual_history, [order_id])
         history = merge_manual_history(history, manual)
+    else:
+        # Older introductions have a timestamp but no saved profile snapshot.
+        # Prefer the original sent card when both sources identify one person.
+        saved = {item["creator_id"] for item in history}
+        history.extend(
+            dict(
+                creator_id=row.creator_id,
+                sent_at=row.sent_at,
+                source="interaction",
+            )
+            for row in await db.execute(main_contact_rows([order_id]))
+            if row.creator_id not in saved
+        )
     states = {
         row.creator_id: (
             "unknown"
@@ -108,7 +122,6 @@ async def transfer_activity(db, order_id):
     ).all()
     return dict(
         count=len(history),
-        reserve_only=order.complimentary,
         manual_count=sum(bool(row.get("manual")) for row in history),
         needed=order.bloggers_needed,
         history=history,
