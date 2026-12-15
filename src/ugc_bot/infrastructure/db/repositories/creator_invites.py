@@ -360,6 +360,8 @@ async def invitation(db, identity, at, creator_id=None, *, lock=False):
             INVITES,
             OrderModel.offer_text,
             OrderModel.creator_offer_card,
+            OrderModel.order_type,
+            OrderModel.deadlines,
             OrderModel.geography,
             OrderModel.status,
             OrderModel.complimentary,

@@ -31,6 +31,7 @@
       </select>
     {% else %}
       {% set attributes = {'aria-describedby': described_by|join(' ')} if described_by else {} %}
+      {% if field.name == 'deadlines' and creator_deadline %}{% set _ = attributes.update({'readonly': true}) %}{% endif %}
       {% if errors %}{% set _ = attributes.update({'aria-invalid': 'true'}) %}{% endif %}
       {% if locked %}{% set _ = attributes.update({'disabled': true, 'required': false}) %}{% endif %}
       {{ field(**attributes) }}
@@ -189,7 +190,10 @@
         ] %}
         <div>
           <label class="form-label" for="creator-card-{{ key }}">{{ text }}</label>
-          {% if key in ('brief', 'task') %}
+          {% if key == 'deadline' and creator_deadline %}
+          <input class="form-control" id="creator-card-deadline" name="creator_card_deadline" value="{{ creator_deadline }}" readonly aria-describedby="creator-deadline-hint">
+          <small id="creator-deadline-hint" class="form-hint">Срок выбрал заказчик при создании заказа.</small>
+          {% elif key in ('brief', 'task') %}
           <textarea class="form-control" id="creator-card-{{ key }}" name="creator_card_{{ key }}" maxlength="{{ limit }}" rows="3">{{ card.get(key, '') }}</textarea>
           {% else %}
           <input class="form-control" id="creator-card-{{ key }}" name="creator_card_{{ key }}" value="{{ card.get(key, '') }}" maxlength="{{ limit }}">

@@ -45,6 +45,7 @@ from ugc_bot.domain.enums import (
     WorkFormat,
 )
 from ugc_bot.domain.offer_intake import intake_open
+from ugc_bot.domain.publication_results import creator_result_deadline
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
 logger = logging.getLogger(__name__)
@@ -916,9 +917,14 @@ class OfferDispatchService:
                 )
             )
         if order.deadlines:
+            deadline = creator_result_deadline(
+                order.order_type,
+                order.deadlines,
+                ru=locale.lower().startswith("ru"),
+            )
             parts.append(
                 t("offer_deadlines", "⏱ Сроки: {deadlines}").format(
-                    deadlines=order.deadlines
+                    deadlines=deadline or order.deadlines
                 )
             )
         if order.geography:

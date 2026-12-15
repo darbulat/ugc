@@ -17,6 +17,7 @@ from ugc_bot.domain.order_intake import (
     OrderIntakeResult,
 )
 from ugc_bot.domain.order_targeting import OrderTargeting
+from ugc_bot.domain.publication_results import stored_result_deadline
 from ugc_bot.infrastructure.db.browser_checkout_models import (
     BROWSER_LINKS,
     BROWSER_ONLY_ORDERS,
@@ -99,7 +100,7 @@ class SqlAlchemyOrderIntakeRepository:
                 OrderModel.order_id == order_id,
                 OrderModel.advertiser_id == client_id,
             )
-            .values(deadlines=f"Дней на сдачу после передачи контакта: {days}")
+            .values(deadlines=stored_result_deadline(days))
         )
 
     async def _dispatch_targeting(self, order_id, session, *, for_update=False):

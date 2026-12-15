@@ -9,7 +9,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from tests.e2e.test_admin_ui import _login
-from ugc_bot.domain.enums import MessengerType, OrderStatus, UserStatus
+from ugc_bot.domain.enums import (
+    MessengerType,
+    OrderStatus,
+    OrderType,
+    UserStatus,
+)
 from ugc_bot.infrastructure.db import manager_application_models  # noqa: F401
 from ugc_bot.infrastructure.db.models import (
     AdvertiserProfileModel,
@@ -20,16 +25,28 @@ from ugc_bot.infrastructure.db.models import (
 
 @pytest.mark.e2e
 @pytest.mark.timeout(45)
-@pytest.mark.parametrize("existing_card", [None, {}])
+@pytest.mark.parametrize(
+    "existing_card,customer_days", [(None, None), ({}, None), ({}, 14)]
+)
 @pytest.mark.parametrize("communication_role", [None, "client", "manager"])
 def test_public_card_saves_as_draft_and_rejects_private_links(
-    admin_server, page, test_database, existing_card, communication_role
+    admin_server,
+    page,
+    test_database,
+    existing_card,
+    customer_days,
+    communication_role,
 ):
     if not test_database:
         pytest.skip("Requires the isolated local browser database")
     engine = create_engine(test_database)
     now = datetime.now(timezone.utc)
     client_id, order_id = uuid4(), uuid4()
+    deadline = (
+        f"Дней на сдачу после передачи контакта: {customer_days}"
+        if customer_days
+        else None
+    )
     with Session(engine) as session, session.begin():
         session.add(
             UserModel(
@@ -59,6 +76,10 @@ def test_public_card_saves_as_draft_and_rejects_private_links(
                 price=3000,
                 bloggers_needed=10,
                 creator_offer_card=existing_card,
+                order_type=OrderType.STORIES
+                if customer_days
+                else OrderType.UGC_ONLY,
+                deadlines=deadline,
                 created_at=now,
                 updated_at=now,
             )
@@ -80,7 +101,15 @@ def test_public_card_saves_as_draft_and_rejects_private_links(
                 "Использовать новую карточку для этого черновика"
             ).check()
         expect(page.locator("body")).not_to_contain_text("Набор завершён")
+        if customer_days:
+            values["deadline"] = "До 14 дней после передачи контакта заказчику"
+            expect(page.locator("#deadlines")).not_to_be_editable()
+            field = page.get_by_label("Срок для креатора", exact=True)
+            expect(field).to_have_value(values["deadline"])
+            expect(field).not_to_be_editable()
         for name, value in values.items():
+            if name == "deadline" and customer_days:
+                continue
             page.locator(f'[name="creator_card_{name}"]').fill(value)
         if communication_role:
             choice = page.get_by_label("Кто общается с креатором")
@@ -125,6 +154,7 @@ def test_public_card_saves_as_draft_and_rejects_private_links(
         with Session(engine) as session:
             order = session.get(OrderModel, order_id)
             assert order.status == OrderStatus.NEW
+            assert order.deadlines == deadline
             assert order.creator_offer_card == values
             assert order.product_link == "https://private.example.test/product"
             assert not order.creator_offer_card.get("photo")
