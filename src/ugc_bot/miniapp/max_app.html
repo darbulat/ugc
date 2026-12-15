@@ -695,13 +695,13 @@
     <button id="btn-selection-refresh" type="button" class="btn btn-secondary" data-intake-copy="reload"></button>
     <button id="btn-selection-back" type="button" class="btn btn-secondary" data-umc-back data-intake-copy="back"></button>
   </section>
-  </main>
   <div class="screen" id="screen-publication-results" data-umc-section="peach">
     <h1 id="publication-results-title">Результаты работ</h1>
     <p id="publication-results-status" role="status"></p>
     <div id="publication-results-list"></div>
     <button type="button" class="btn btn-secondary" id="btn-publication-results-back" data-umc-back>Назад</button>
   </div>
+  </main>
   <script src="/miniapp/umc-creator-form.js"></script>
   <script>
     (function() {
@@ -762,7 +762,8 @@
         var me = window._me;
         if (me && me.explicit_registration) {
           var role = id === 'screen-advertiser-dashboard' ? 'advertiser' : id === 'screen-blogger-dashboard' ? 'blogger' : null;
-          if (role && me[role + '_profile']?.agreement_confirmed === false) {
+          var profile = role && me[role + '_profile'];
+          if (profile && profile.agreement_confirmed === false) {
             if (role === 'advertiser') fillAdvertiserForm(me.advertiser_profile);
             else fillBloggerForm(me.blogger_profile);
             id = 'screen-register-' + role;
@@ -2095,46 +2096,6 @@
         updateRegisterButtonLabels();
         showScreen('screen-register-blogger');
       });
-      function creatorOrderCopy() {
-        var ru = ((window._me && window._me.locale) || 'ru').startsWith('ru');
-        return ru
-          ? {selected:'Отклик принят в подборку', barter:'Бартер', stories:'Сторис', brief:'Открыть полное ТЗ', document:'Документ с ТЗ', product:'Карточка товара', support:'Поддержка UMC'}
-          : {selected:'Response selected', barter:'Barter', stories:'Stories', brief:'Open full brief', document:'Brief document', product:'Product page', support:'UMC support'};
-      }
-
-      function renderCreatorOrder(container, order) {
-        var copy = creatorOrderCopy();
-        var title = document.createElement('h2');
-        title.textContent = order.title;
-        var summary = document.createElement('p');
-        summary.style.whiteSpace = 'pre-line';
-        summary.textContent = order.summary;
-        var brief = document.createElement('details');
-        var toggle = document.createElement('summary');
-        toggle.className = 'btn btn-primary';
-        toggle.textContent = copy.brief;
-        var body = document.createElement('p');
-        body.style.whiteSpace = 'pre-wrap';
-        body.textContent = order.brief;
-        brief.append(toggle, body);
-        container.replaceChildren(title, summary, brief);
-
-        function link(parent, text, url) {
-          if (!url) return;
-          var anchor = document.createElement('a');
-          anchor.className = 'btn btn-secondary';
-          anchor.textContent = text;
-          anchor.href = url;
-          anchor.target = '_blank';
-          anchor.rel = 'noopener noreferrer';
-          parent.appendChild(anchor);
-        }
-        link(brief, copy.document, order.document);
-        link(brief, copy.product, order.product);
-        link(container, order.contact_label, order.contact);
-        link(container, copy.support, order.support);
-      }
-
       function loadBloggerOrders(ul) {
         ul.replaceChildren();
         return verifiedProfileRequest('/orders/list/creator', {}).then(function(data) {
@@ -2142,7 +2103,7 @@
             var li = document.createElement('li');
             var strong = document.createElement('strong');
             strong.textContent = o.public_title || o.order_id;
-            var copy = creatorOrderCopy();
+            var copy = window.UMCShell.creatorOrderCopy();
             var format = o.order_type === 'stories' ? copy.stories :
               tx(o.order_type === 'ugc_plus_placement' ? 'opt_order_type_ugc_plus' : 'opt_order_type_ugc');
             var info = document.createElement('p');
@@ -2156,7 +2117,7 @@
               open.disabled = true;
               verifiedProfileRequest('/orders/creator/get', {order_id:o.order_id}).then(function(data) {
                 if (!li.isConnected) return;
-                renderCreatorOrder(detail, data);
+                window.UMCShell.renderCreatorOrder(detail, data);
                 if (window.UMCWorkResults && data.has_work_result) {
                   var result = document.createElement('button');
                   result.type = 'button';
@@ -2175,7 +2136,7 @@
                 detail.appendChild(back);
                 ul.replaceChildren(li);
                 li.replaceChildren(detail);
-                detail.scrollIntoView({block:'nearest'});
+                detail.scrollIntoView({block:'start'});
               }).catch(function() {
                 detail.textContent = tx('orders_error');
               }).finally(function() { open.disabled = false; });
@@ -2938,7 +2899,8 @@
       });
       document.getElementById('mgr-invite-form').addEventListener('submit', function (event) {
         event.preventDefault();
-        const fields = Object.fromEntries(new FormData(event.currentTarget));
+        const fields = Object.create(null);
+        new FormData(event.currentTarget).forEach(function(value, name) { fields[name] = value; });
         const action = event.currentTarget.querySelector('[type=submit]');
         if (action.hidden) return;
         fields.operation = action.value;

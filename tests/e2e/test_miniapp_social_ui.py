@@ -527,3 +527,30 @@ def test_registration_message_opens_social_editor(
     page.locator('[data-social-add="youtube"]').click()
     save_link(page, "youtube", "https://www.youtube.com/@synthetic_social")
     assert not errors
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_profile_error_explains_format_and_keeps_draft(page, platform):
+    network = SocialNetwork()
+    errors = open_socials(page, network, platform)
+    page.locator("#btn-social-prompt-add").click()
+    page.locator('[data-social-add="vk"]').click()
+    field = page.locator("#social-account-url")
+    field.fill("https://vk.com/wall123")
+    page.route(
+        "**/social/accounts/save",
+        lambda route: route.fulfill(
+            status=400, json={"detail": "social_profile_url_invalid"}
+        ),
+        times=1,
+    )
+    page.locator("#btn-social-save").click()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("https://vk.com/wall123")
+    expect(field).to_have_attribute("aria-invalid", "true")
+    expect(page.locator("#social-accounts-error")).to_contain_text(
+        "https://vk.com/username"
+    )
+    save_link(page, "vk", "https://vk.com/creator_test")
+    expect(page.locator("#social-accounts-error")).to_be_empty()
+    assert not errors

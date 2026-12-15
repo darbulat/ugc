@@ -17,6 +17,7 @@ from pydantic import AnyHttpUrl, BaseModel, Field
 
 from ugc_bot.application.creator_order_view import (
     CreatorOrderView,
+    creator_order_pairs,
     creator_order_title,
     read_creator_order,
 )
@@ -1884,23 +1885,12 @@ async def list_creator_orders(
     dispatcher = request.app.state.dispatcher
     order_service = dispatcher["order_service"]
     offer_response_service = dispatcher["offer_response_service"]
-    responses = await offer_response_service.list_by_blogger(
-        user_id, in_offer_only=True
+    pairs = await creator_order_pairs(
+        user_id, offer_response_service, order_service
     )
     cur_map = await _currency_symbol_map(request)
     items: list[OrderListItem] = []
-    seen_order_ids: set[UUID] = set()
-    for resp in sorted(
-        responses,
-        key=lambda r: (r.updated_at or r.created_at, r.created_at),
-        reverse=True,
-    ):
-        if not resp.accepted or resp.order_id in seen_order_ids:
-            continue
-        seen_order_ids.add(resp.order_id)
-        order = await order_service.get_order(resp.order_id)
-        if order is None:
-            continue
+    for order, _ in pairs:
         items.append(
             OrderListItem(
                 order_id=str(order.order_id),

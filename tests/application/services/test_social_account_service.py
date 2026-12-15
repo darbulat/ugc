@@ -340,3 +340,54 @@ async def test_persisted_instagram_cannot_be_removed_through_link_collection():
     with pytest.raises(ValueError, match="verification"):
         await service.remove_account(owner, stored.account_id)
     assert await accounts.get_by_id(stored.account_id) == stored
+
+
+@pytest.mark.parametrize(
+    ("platform", "source", "expected"),
+    [
+        (
+            "vk",
+            "https://vk.ru/Creator_test?ref=mobile",
+            "https://vk.com/creator_test",
+        ),
+        ("vk", "https://m.vk.ru/Creator_test", "https://vk.com/creator_test"),
+        (
+            "telegram",
+            "https://t.me/s/Creator_test",
+            "https://t.me/creator_test",
+        ),
+        (
+            "youtube",
+            "https://m.youtube.com/@%D0%A2%D0%B5%D1%81%D1%82",
+            "https://www.youtube.com/@тест",
+        ),
+    ],
+)
+def test_mobile_profile_aliases_normalize_to_canonical_links(
+    platform, source, expected
+):
+    from ugc_bot.domain.social import SocialPlatform, normalize_social_url
+
+    normalized = normalize_social_url(SocialPlatform(platform), source)
+    assert normalized[0] == expected
+    assert (
+        normalize_social_url(SocialPlatform(platform), expected) == normalized
+    )
+
+
+@pytest.mark.parametrize(
+    ("platform", "url"),
+    [
+        ("vk", "https://vk.ru.example.test/creator"),
+        ("vk", "https://vk.ru/wall123"),
+        ("telegram", "https://t.me/s/creator/200"),
+        ("telegram", "https://t.me/s/joinchat"),
+        ("youtube", "https://www.youtube.com/@test%2Fpost"),
+        ("youtube", "https://www.youtube.com/@%FF"),
+    ],
+)
+def test_profile_aliases_still_reject_posts_and_invalid_handles(platform, url):
+    from ugc_bot.domain.social import SocialPlatform, normalize_social_url
+
+    with pytest.raises(ValueError):
+        normalize_social_url(SocialPlatform(platform), url)

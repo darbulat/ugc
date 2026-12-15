@@ -1,6 +1,18 @@
 /* UMC shell: presentation and host capabilities only. Authentication and business actions stay in the page. */
 (function () {
   'use strict';
+  // Older WebViews still support append() and textContent. Install once for all roles.
+  if (!Element.prototype.replaceChildren) {
+    Object.defineProperty(Element.prototype, 'replaceChildren', {
+      configurable: true, writable: true,
+      value: function () {
+        var fragment = this.ownerDocument.createDocumentFragment();
+        fragment.append.apply(fragment, arguments);
+        this.textContent = '';
+        this.appendChild(fragment);
+      }
+    });
+  }
   var root = document.documentElement;
   var media = window.matchMedia('(prefers-color-scheme: dark)');
   var platform = window.__miniapp_platform || 'telegram';
@@ -193,7 +205,50 @@
     updateViewport();
     applyTheme();
   }
+  function creatorOrderCopy() {
+    var ru = ((window._me && window._me.locale) || 'ru').startsWith('ru');
+    return ru
+      ? {selected:'Отклик принят в подборку', barter:'Бартер', stories:'Сторис', brief:'Открыть полное ТЗ', document:'Документ с ТЗ', product:'Карточка товара', support:'Поддержка UMC'}
+      : {selected:'Response selected', barter:'Barter', stories:'Stories', brief:'Open full brief', document:'Brief document', product:'Product page', support:'UMC support'};
+  }
+
+  function renderCreatorOrder(container, order) {
+    var copy = creatorOrderCopy();
+    function link(parent, text, url) {
+      if (!url || !text || !/^(?:https:\/\/|tg:\/\/user\?id=\d+$)/i.test(url)) return;
+      var anchor = document.createElement('a');
+      anchor.className = 'btn btn-secondary';
+      anchor.textContent = text;
+      anchor.href = url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      parent.appendChild(anchor);
+    }
+    var title = document.createElement('h2');
+    title.textContent = order.title;
+    container.replaceChildren(title);
+    link(container, order.contact_label, order.contact);
+    if (!order.contact) link(container, copy.support, order.support);
+    var summary = document.createElement('p');
+    summary.style.whiteSpace = 'pre-line';
+    summary.textContent = order.summary;
+    var brief = document.createElement('details');
+    var toggle = document.createElement('summary');
+    toggle.className = 'btn btn-primary';
+    toggle.textContent = copy.brief;
+    var body = document.createElement('p');
+    body.style.whiteSpace = 'pre-wrap';
+    body.textContent = order.brief;
+    brief.append(toggle, body);
+    link(brief, copy.document, order.document);
+    link(brief, copy.product, order.product);
+    container.append(summary, brief);
+    if (order.contact) link(container, copy.support, order.support);
+  }
+
   window.UMCShell = {
+    creatorOrderCopy: creatorOrderCopy,
+    renderCreatorOrder: renderCreatorOrder,
     syncControls: function () { syncControls(document.querySelector('.screen.active')); },
     currencyLabel: function (symbol, locale) { return /^(₽|RUB|руб\.)$/i.test(symbol) ? (locale === 'ru' ? 'руб.' : 'RUB') : symbol; },
     formatPrice: function (price, symbol, locale) {
@@ -547,6 +602,10 @@
     }
   });
   byId('social-account-url').addEventListener('input', function () {
+    if (this.hasAttribute('aria-invalid')) {
+      this.removeAttribute('aria-invalid');
+      clearMessages();
+    }
     if (state.account && this.value.trim() !== state.account.url) {
       byId('social-followers').value = '';
       state.account = null;
@@ -567,7 +626,21 @@
     bridge.request('/social/accounts/save', payload).then(function () {
       busy(false);
       return load(copy().saved);
-    }).catch(function (exception) { busy(false); error(copy().saveError, exception); });
+    }).catch(function (exception) {
+      busy(false);
+      var c = copy();
+      if (exception.status === 400 && exception.message === 'social_profile_url_invalid') {
+        var field = byId('social-account-url');
+        field.setAttribute('aria-invalid', 'true');
+        field.setAttribute('aria-describedby', 'social-accounts-error');
+        error(c.saveError + ' ' + c.url + ' · ' + samples[network], exception);
+        field.focus();
+      } else if (exception.status === 400 && exception.message === 'social_instagram_verification_required') {
+        error(c.gate, exception);
+      } else {
+        error(c.saveError, exception);
+      }
+    });
   });
   function context() {
     localize();

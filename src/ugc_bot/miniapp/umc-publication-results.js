@@ -56,7 +56,7 @@
   }
 
   function uuid(value) {
-    var compact = (value || '').replaceAll('-', '').toLowerCase();
+    var compact = (value || '').replace(/-/g, '').toLowerCase();
     if (!/^[0-9a-f]{32}$/.test(compact)) return null;
     return compact.replace(/^(........)(....)(....)(....)(............)$/, '$1-$2-$3-$4-$5');
   }
@@ -83,6 +83,7 @@
 
   function linkForm(submit) {
     var form = node('form');
+    form.noValidate = true;
     var input = node('input');
     input.type = 'url';
     input.required = true;
@@ -92,12 +93,73 @@
     var save = node('button', 'Сохранить ссылку');
     save.type = 'submit';
     save.className = 'btn btn-secondary';
-    form.append(input, save);
+    var hint = node('p', 'Вставьте ссылку на готовую работу. Проверьте, что она открывается без запроса доступа.');
+    hint.className = 'hint';
+    var error = node('p');
+    error.className = 'error';
+    error.setAttribute('role', 'alert');
+    form.append(hint, input, error, save);
+    input.addEventListener('input', function () {
+      input.removeAttribute('aria-invalid');
+      error.textContent = '';
+    });
     form.addEventListener('submit', function (event) {
       event.preventDefault();
-      submit({answer: 'worked', url: input.value.trim()});
+      var value = input.value.trim();
+      var material = link(value);
+      if (!/^https:\/\//i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value) ||
+          !material || material.hostname.indexOf('.') < 0 || value.length > input.maxLength) {
+        error.textContent = 'Укажите полную ссылку, которая начинается с https:// и не содержит пробелов.';
+        input.setAttribute('aria-invalid', 'true');
+        input.focus();
+        return;
+      }
+      submit({answer: 'worked', url: value});
     });
     return form;
+  }
+
+  function orderDetails(section, row) {
+    var details = node('div');
+    var toggle = button('Заказ и контакты', async function () {
+      if (toggle.getAttribute('aria-expanded') === 'true') {
+        details.replaceChildren();
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.textContent = 'Заказ и контакты';
+        return;
+      }
+      var current = context;
+      if (!current || !current.isCurrent() || toggle.disabled) return;
+      toggle.disabled = true;
+      details.textContent = 'Загружаем заказ…';
+      try {
+        var order = await current.request('/orders/creator/get', {order_id: row.order_id});
+        if (context !== current || !current.isCurrent() || !section.isConnected) return;
+        window.UMCShell.renderCreatorOrder(details, order);
+        toggle.setAttribute('aria-expanded', 'true');
+        toggle.textContent = 'Скрыть заказ';
+        toggle.scrollIntoView({block: 'start'});
+      } catch (error) {
+        if (context !== current || !current.isCurrent()) return;
+        details.textContent = error.status === 401 ? 'Откройте мини-приложение заново.'
+          : error.status === 404 ? 'Контакт по заказу пока недоступен. Обратитесь в поддержку UMC.'
+          : 'Не удалось загрузить заказ. Нажмите «Заказ и контакты» ещё раз.';
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    toggle.className = 'btn';
+    toggle.setAttribute('aria-expanded', 'false');
+    details.setAttribute('aria-live', 'polite');
+    section.append(toggle, details);
+  }
+
+  function saveError(error) {
+    if (error.status === 401) return 'Сеанс истёк. Откройте мини-приложение заново.';
+    if (error.status === 403 || error.status === 404) return 'Работа недоступна. Проверьте заказ или обратитесь в поддержку UMC.';
+    if (error.status === 409) return 'Результат не сохранён. Откройте заказ заново и проверьте, не добавлена ли уже ссылка.';
+    if (error.status === 422) return 'Проверьте ссылку и длину комментария.';
+    return 'Не удалось подтвердить сохранение. Проверьте соединение и откройте результаты заново.';
   }
 
   function card(row, action) {
@@ -110,32 +172,47 @@
       if (material) section.append(material);
     }
 
+    if (row.role === 'creator') orderDetails(section, row);
     var panel = node('div');
+    var feedback = node('p');
+    var materialForm = null;
+    feedback.className = 'error';
+    feedback.setAttribute('role', 'alert');
     async function submit(payload) {
       var current = context;
       if (!current || !current.isCurrent() || section.getAttribute('aria-busy') === 'true') return;
       section.setAttribute('aria-busy', 'true');
-      section.querySelectorAll('button').forEach(function (control) { control.disabled = true; });
-      status.textContent = '';
+      var controls = section.querySelectorAll('button:enabled');
+      controls.forEach(function (control) { control.disabled = true; });
+      feedback.textContent = '';
       try {
         var path = '/work-results/' + row.order_id + '/' + row.creator_id + '/answer';
         var updated = await current.request(path, payload);
         if (context === current && current.isCurrent()) section.replaceWith(card(updated));
-      } catch (_) {
-        if (context === current && current.isCurrent()) status.textContent = 'Не удалось сохранить результат. Проверьте данные и попробуйте ещё раз.';
+      } catch (error) {
+        if (context === current && current.isCurrent() && section.isConnected) {
+          feedback.textContent = saveError(error);
+          feedback.scrollIntoView({block: 'nearest'});
+        }
       } finally {
         section.removeAttribute('aria-busy');
-        section.querySelectorAll('button').forEach(function (control) { control.disabled = false; });
+        controls.forEach(function (control) { control.disabled = false; });
       }
     }
 
-    function choose(action) {
+    function choose(action, trigger) {
+      feedback.textContent = '';
+      if (trigger) trigger.after(panel, feedback);
+      if ((action === 'link' || action === 'worked') && !row.url && !materialForm) {
+        materialForm = linkForm(submit);
+      }
       if (action === 'link') {
-        panel.replaceChildren(linkForm(submit));
+        if (!materialForm) return;
+        panel.replaceChildren(materialForm);
       } else if (action === 'worked') {
         var allowWithoutLink = row.role === 'client' ? 'Принять работу' : 'Материал уже у заказчика';
         panel.replaceChildren(button(allowWithoutLink, function () { submit({answer: 'worked'}); }));
-        if (!row.url) panel.prepend(linkForm(submit));
+        if (!row.url) panel.prepend(materialForm);
       } else if (action === 'not_agreed' || action === 'problem') {
         panel.replaceChildren(reasonForm(action, row, submit));
       } else if (action === 'working') {
@@ -143,18 +220,22 @@
           submit({answer: 'working'});
         }));
       }
+      if (trigger) panel.scrollIntoView({block: 'nearest'});
     }
-    if (!row.url) section.append(button(row.role === 'client' ? 'Добавить ссылку' : 'Сдать ссылку', function () { choose('link'); }));
+    function option(label, value) {
+      var trigger = button(label, function () { choose(value, trigger); });
+      section.append(trigger);
+      if (value === action) trigger.after(panel, feedback);
+    }
+    if (!row.url) option(row.role === 'client' ? 'Добавить ссылку' : 'Сдать ссылку', 'link');
     if (row.answer !== 'worked') {
-      section.append(button(row.role === 'client' ? 'Принять работу' : 'Работа состоялась', function () {
-        choose('worked');
-      }));
+      option(row.role === 'client' ? 'Принять работу' : 'Работа состоялась', 'worked');
     }
     if (!row.answer || row.answer === 'working') {
       section.append(button('Ещё работаем', function () { submit({answer: 'working'}); }));
-      section.append(button('Не состоялась', function () { choose('not_agreed'); }));
+      option('Не состоялась', 'not_agreed');
     }
-    section.append(button('Есть проблема', function () { choose('problem'); }));
+    option('Есть проблема', 'problem');
     if (row.answer === 'worked') {
       var ratings = node('div');
       ratings.append(node('p', row.rating ? 'Ваша оценка — ' + row.rating : 'Как прошла работа? Оценка по желанию.'));
@@ -165,7 +246,7 @@
       }
       section.append(ratings);
     }
-    section.append(panel);
+    if (!panel.parentNode) section.append(panel, feedback);
     if (action) choose(action);
     return section;
   }
@@ -189,7 +270,10 @@
       rows.forEach(function (row) { list.append(card(row, action)); });
       status.textContent = rows.length ? '' : 'Здесь появятся результаты после передачи контактов.';
     } catch (_) {
-      if (context === request && request.isCurrent()) status.textContent = 'Не удалось открыть результаты. Попробуйте открыть их из заказа.';
+      if (context === request && request.isCurrent()) {
+        status.textContent = 'Не удалось открыть результаты. Проверьте соединение или откройте мини-приложение заново.';
+        list.append(button('Повторить загрузку', function () { open(order, creator, action, role); }));
+      }
     }
   }
 

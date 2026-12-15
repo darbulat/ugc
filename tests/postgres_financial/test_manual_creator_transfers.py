@@ -122,6 +122,11 @@ def transfer_service(env):
 async def test_complimentary_reserve_only_with_full_roster(
     intake_env, status, versioned
 ):
+    from ugc_bot.application.creator_order_view import accessible_creator_orders
+    from ugc_bot.infrastructure.db.repositories.interactions import (
+        SqlAlchemyOfferDispatchRepository,
+    )
+
     env = intake_env
     service, transport = transfer_service(env)
     oid, client = uuid4(), env["user"].user_id
@@ -187,6 +192,19 @@ async def test_complimentary_reserve_only_with_full_roster(
     }
     assert before["workspace"]["transfer_count"] == 1
     assert before["workspace"]["picked_count"] == 1
+    dispatches = SqlAlchemyOfferDispatchRepository(
+        env["container"].session_factory
+    )
+
+    async def visible(cid):
+        rows = await dispatches.list_responses_by_blogger(cid)
+        return oid in await accessible_creator_orders(
+            dispatches, cid, list(rows)
+        )
+
+    assert await visible(main)
+    assert not await visible(first)
+    assert not await visible(second)
     for cid in (main, refused, returned):
         with pytest.raises(ValueError, match="transfer_candidate_required"):
             await service.send(oid, cid, operator="admin:test")
@@ -210,6 +228,12 @@ async def test_complimentary_reserve_only_with_full_roster(
     } == {str(main), str(first), str(second)}
     assert after["workspace"]["transfer_count"] == 3
     assert after["workspace"]["picked_count"] == 1
+    assert await visible(main)
+    assert await visible(first)
+    assert await visible(second)
+    assert not await visible(returned)
+    assert not await visible(refused)
+    assert transport.send.await_count == 2
     assert after["workspace"]["reserve_count"] == 1
     assert after["transfers"]["count"] == 3
     async with service.transactions.transaction() as db:

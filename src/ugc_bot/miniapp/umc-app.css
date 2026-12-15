@@ -45,6 +45,27 @@ body.umc {
 .umc-brand span { font: 700 24px/1 var(--font-display); letter-spacing: -.01em; }
 .screen { display: none; padding: 0 var(--space-20) var(--space-20); }
 .screen.active { display: block; }
+#publication-results-list .umc-order-card {
+  padding: var(--space-16);
+  margin-bottom: var(--space-20);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-14);
+}
+#publication-results-list .btn { margin-top: var(--space-12); }
+#publication-results-list .umc-order-card h2 { margin-bottom: var(--space-12); }
+#publication-results-list .umc-order-card > p { margin: 0 0 var(--space-12); color: var(--muted); }
+#publication-results-list .btn[aria-expanded="true"] { background: var(--ink-hover); }
+#publication-results-list .btn { scroll-margin-top: calc(var(--umc-safe-top) + var(--space-12)); }
+@media (max-height: 450px) {
+  #publication-results-title { font-size: 28px; padding: 4px var(--space-20) 32px; margin-bottom: 12px; }
+  #publication-results-title::after { height: 20px; }
+  #publication-results-list .umc-order-card { padding: 12px; }
+}
+#publication-results-list .error:empty { display: none; }
+#publication-results-list form, #publication-results-list [aria-live]:not(:empty) { margin-top: var(--space-16); }
+#publication-results-list input { border-color: var(--line-strong); }
+#publication-results-list input[aria-invalid="true"] { border-color: var(--error); }
 .screen > h1 {
   position: relative;
   margin: 0 calc(-1 * var(--space-20)) var(--space-24);

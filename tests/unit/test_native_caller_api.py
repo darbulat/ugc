@@ -477,3 +477,29 @@ async def test_native_http_known_codes_use_explicit_status_pairs(
         assert response.status_code == (403 if case == "native" else 422)
         assert response.json() == {"detail": code}
         assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    "kind, days, reason",
+    [
+        ("stories", None, "invalid_result_days"),
+        ("ugc_plus_placement", None, "invalid_result_days"),
+        ("ugc_only", 7, "publication_results_unavailable"),
+    ],
+)
+async def test_invalid_deadline_is_a_correctable_request(
+    platform, kind, days, reason
+):
+    app, _, auth, paths = application(platform, "intake", bound=True)
+    path, body = paths[1]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            path, json=auth | body | {"order_type": kind, "result_days": days}
+        )
+    assert response.status_code == 400
+    assert response.json() == {"detail": reason}
+    assert response.headers["cache-control"] == "no-store"

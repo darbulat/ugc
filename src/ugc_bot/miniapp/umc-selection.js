@@ -131,8 +131,8 @@
   function showResultDeadline() {
     var field = id('intake-result-days');
     if (!field) return;
-    var active = Boolean((window._me || {}).publication_results_enabled)
-      && ['ugc_plus_placement', 'stories'].includes(id('intake-order-type').value);
+    // The creation contract depends on format, independently of the results dashboard.
+    var active = ['ugc_plus_placement', 'stories'].includes(id('intake-order-type').value);
     field.disabled = !active;
     field.required = active;
     id('intake-result-deadline').hidden = !active;
@@ -283,8 +283,8 @@
       if(window.__miniapp_platform==='telegram'){
         payLink.target='_self';
         payLink.addEventListener('click',function(event){
-          var app=window.Telegram?.WebApp;
-          if(typeof app?.openLink!=='function')return;
+          var app=window.Telegram && window.Telegram.WebApp;
+          if(!app || typeof app.openLink!=='function')return;
           try {
             app.openLink(payLink.href);
             event.preventDefault();
@@ -360,7 +360,9 @@
     row(parent,c.base+' · '+result.items.length,checkoutMoney(result.selection_base_minor,result.currency));
     if(accompaniment) row(parent,c.manager,checkoutMoney(accompaniment,result.currency));
     if(result.consultation_minor) row(parent,c.consultation,checkoutMoney(result.consultation_minor,result.currency));
-    row(parent,c.total,checkoutMoney(result.project_total_minor??result.total_minor,result.currency),'intake-total',result.project_total_minor??result.total_minor);parent.lastElementChild.className='umc-receipt-total';
+    var total = result.project_total_minor == null ? result.total_minor : result.project_total_minor;
+    row(parent,c.total,checkoutMoney(total,result.currency),'intake-total',total);
+    parent.lastElementChild.className='umc-receipt-total';
     row(parent,c.due,date(result.selection_due_at));
     var previousConsultation=id('intake-consultation-checkout');
     if(previousConsultation) previousConsultation.remove();
@@ -417,7 +419,7 @@
       }).catch(function(){/* Keep the same key until cleanup succeeds. */}).then(function(){if(!ctx.isCurrent())return;
         renderResult(data,entry);
         if(entry.payload.company_invoice_request&&window.UMCCustomer){
-          window.UMCCustomer.companyInvoice(data.order_id,data.project_total_minor??data.total_minor,data.currency);
+          window.UMCCustomer.companyInvoice(data.order_id,data.project_total_minor == null ? data.total_minor : data.project_total_minor,data.currency);
         } else if(data.combined_checkout&&safeUrl(data.checkout_url)&&!isRetry) {
           window.location.assign(data.checkout_url);
         }});

@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from urllib.parse import SplitResult, urlsplit, urlunsplit
+from urllib.parse import SplitResult, unquote, urlsplit, urlunsplit
 from uuid import UUID
 
 from ugc_bot.domain.enums import WorkFormat
@@ -74,7 +74,14 @@ _HOSTS = {
     SocialPlatform.TIKTOK: {"tiktok.com", "www.tiktok.com", "m.tiktok.com"},
     SocialPlatform.YOUTUBE: {"youtube.com", "www.youtube.com", "m.youtube.com"},
     SocialPlatform.TELEGRAM: {"t.me", "telegram.me", "www.t.me"},
-    SocialPlatform.VK: {"vk.com", "www.vk.com", "m.vk.com"},
+    SocialPlatform.VK: {
+        "vk.com",
+        "www.vk.com",
+        "m.vk.com",
+        "vk.ru",
+        "www.vk.ru",
+        "m.vk.ru",
+    },
     SocialPlatform.DZEN: {"dzen.ru", "www.dzen.ru"},
     SocialPlatform.RUTUBE: {"rutube.ru", "www.rutube.ru"},
 }
@@ -107,7 +114,9 @@ def normalize_social_url(
     path = parsed.path.strip("/")
     parts = path.split("/")
     if platform == SocialPlatform.YOUTUBE:
-        handle, path = _youtube_path(parts)
+        handle, path = _youtube_path(
+            [unquote(p, errors="strict") for p in parts]
+        )
     elif platform == SocialPlatform.TIKTOK:
         if not re.fullmatch(r"@[A-Za-z0-9._]{1,24}", path):
             raise ValueError("A TikTok account URL is required")
@@ -120,6 +129,12 @@ def normalize_social_url(
             raise ValueError("A Rutube channel URL is required")
         handle = parts[1]
     else:
+        if (
+            platform == SocialPlatform.TELEGRAM
+            and len(parts) == 2
+            and parts[0] == "s"
+        ):
+            path = parts[1]
         handle = _single_handle(platform, path)
         path = handle
     return f"https://{_CANONICAL_HOST[platform]}/{path}", handle

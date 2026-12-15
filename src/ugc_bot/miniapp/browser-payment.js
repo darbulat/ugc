@@ -18,6 +18,12 @@
   const payment = document.getElementById("payment-link");
   const status = document.getElementById("status");
   const error = document.getElementById("error");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Проверить оплату ещё раз";
+  retry.hidden = true;
+  retry.addEventListener("click", () => load("status"));
+  error.after(retry);
   const externalBrowser = document.getElementById("external-browser");
   const orderLink = document.getElementById("order-link");
   const copyStatus = document.getElementById("copy-status");
@@ -40,7 +46,7 @@
   function render(data) {
     status.textContent = data.state === "pending" && !data.url
       ? "Проверяем статус счёта в ЮKassa."
-      : (text[data.state] ?? text.unavailable);
+      : (Object.prototype.hasOwnProperty.call(text, data.state) ? text[data.state] : text.unavailable);
     status.hidden = !status.textContent;
     form.hidden = !["available", "failed", "canceled"].includes(data.state);
     offerVersion = data.offer_version_required;
@@ -59,6 +65,7 @@
   async function load(action, details = {}) {
     clearTimeout(poll);
     button.disabled = true;
+    retry.hidden = true;
     error.hidden = true;
     try {
       const response = await fetch("./api/browser-payment/" + action, {
@@ -72,15 +79,20 @@
       render(data);
       if (action === "start" && data.url) location.assign(data.url);
     } catch (err) {
+      if (action === "status") {
+        status.hidden = true;
+        retry.hidden = false;
+      }
       error.textContent = err instanceof Error && action === "start"
-        ? err.message : "Не удалось проверить заказ. Обновите страницу.";
+        ? err.message : "Не удалось проверить заказ. Проверьте соединение и повторите проверку.";
       error.hidden = false;
     } finally {
       button.disabled = false;
     }
   }
 
-  document.getElementById("copy-order-link")?.addEventListener("click", async () => {
+  const copyLink = document.getElementById("copy-order-link");
+  if (copyLink) copyLink.addEventListener("click", async () => {
     const orderUrl = new URL(location.pathname, location.origin);
     if (consultation) orderUrl.searchParams.set("service", "consultation");
     orderUrl.hash = token;

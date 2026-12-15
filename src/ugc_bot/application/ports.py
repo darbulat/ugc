@@ -436,6 +436,12 @@ class OfferDispatchRepository(ABC):
     ) -> Iterable[OfferDispatch]:
         """List dispatches where blogger responded (accepted is not null)."""
 
+    async def sent_reserve_order_ids(
+        self, creator_id: UUID, order_ids: set[UUID]
+    ) -> set[UUID]:
+        """Only grant access with a confirmed delivery receipt."""
+        return set()
+
     @abstractmethod
     async def exists_responded(
         self, order_id: UUID, blogger_id: UUID, session: object | None = None

@@ -40,7 +40,7 @@
   function render(){
     var locale=(window._me||{}).locale;
     help.textContent=paymentHelp[locale]||paymentHelp.ru;
-    help.hidden=state.data?.capture_state==='confirmed';
+    help.hidden=!!state.data&&state.data.capture_state==='confirmed';
     offer.hidden=true;
     var c=words(),d=state.data||{};linkAccount.textContent=({ru:'Связать Telegram',en:'Link Telegram',kk:'Telegram байланыстыру',be:'Звязаць Telegram',uz:'Telegram hisobini bog‘lash'})[(window._me||{}).locale]||'Link Telegram';linkAccount.hidden=platform()!=='max'||!state.data||safeHandoff(d.telegram_handoff);linkAccount.disabled=state.busy;title.textContent=c.title;refresh.textContent=c.refresh;action.hidden=true;action.disabled=state.busy||state.nativeOpen;refresh.disabled=state.busy;
     amount.textContent=Number.isSafeInteger(d.amount_minor)&&d.amount_minor>0?c.source+': '+(d.amount_minor/100).toLocaleString((window._me||{}).locale||'ru',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+d.currency:'';
@@ -75,7 +75,7 @@
   function create(){
     var payload;try{payload=pending(state.data&&['unknown','failed'].includes(state.data.invoice_state));}catch(_){error.textContent=words().storage;return;}
     var generation=state.generation;state.busy=true;error.textContent='';render();
-    var offerVersion=state.data?.offer_version_required;
+    var offerVersion=state.data&&state.data.offer_version_required;
     var requestBody=offerVersion?Object.assign({},payload,{offer_version:offerVersion}):payload;
     bridge.request('/financial/orders/'+state.order+(payload.previous_attempt_id?'/invoice/retry':'/invoice'),requestBody).then(function(data){apply(data,generation,true);}).catch(function(){if(generation===state.generation)error.textContent=words().unknown;}).finally(function(){if(generation===state.generation){state.busy=false;render();}});
   }
@@ -87,12 +87,37 @@
     if(platform()==='max'){if(safeHandoff(d.telegram_handoff)&&wa&&typeof wa.openLink==='function')wa.openLink(d.telegram_handoff);return;}
     if(d.offer_version_required){create();return;}
     if(d.can_open&&safeInvoice(d.invoice_url)){
-      try{if(wa&&typeof wa.openInvoice==='function'){state.nativeOpen=true;render();wa.openInvoice(d.invoice_url,function(){state.nativeOpen=false;load();});}else if(wa&&typeof wa.openTelegramLink==='function')wa.openTelegramLink(d.invoice_url);else window.open(d.invoice_url,'_blank','noopener,noreferrer');stop();poll();}catch(_){state.nativeOpen=false;render();error.textContent=words().error;}
+      try {
+        if (wa && typeof wa.openInvoice === 'function') {
+          var opening = {};
+          state.nativeOpen = opening;
+          render();
+          wa.openInvoice(d.invoice_url, function () {
+            if (state.nativeOpen !== opening) return;
+            state.nativeOpen = false;
+            load();
+          });
+        } else if (wa && typeof wa.openTelegramLink === 'function') wa.openTelegramLink(d.invoice_url);
+        else window.open(d.invoice_url, '_blank', 'noopener,noreferrer');
+        stop();
+        poll();
+      } catch (_) {
+        state.nativeOpen = false;
+        render();
+        error.textContent = words().error;
+      }
     }else create();
   });
   linkAccount.addEventListener('click',function(){if(platform()==='max'&&!state.busy)document.dispatchEvent(new CustomEvent('umc:messenger-linking-open'));});
   document.addEventListener('umc:messenger-linked',function(){if(platform()==='max'&&state.order)load();});
-  refresh.addEventListener('click',function(){stop();load();});
+  refresh.addEventListener('click', function () {
+    if (state.busy) return;
+    stop();
+    // A WebView can return without the invoice callback. Recheck server state
+    // before allowing another action. Never create an invoice on refresh.
+    state.nativeOpen = false;
+    load();
+  });
   document.addEventListener('umc:checkout-order',function(event){
     stop();state.generation++;state.busy=false;state.nativeOpen=false;state.pending=null;state.data=null;state.order=event.detail.order_id;
     var mount=document.getElementById(event.detail.target);

@@ -1,4 +1,4 @@
-"""Read-only workspace shared by Telegram and the Telegram Mini App."""
+"""Read-only creator workspace shared by both bots and Mini Apps."""
 
 from dataclasses import dataclass
 from uuid import UUID
@@ -9,13 +9,51 @@ from ugc_bot.application.creator_offer_cards import (
     reward,
     telegram_contact_url,
 )
+from ugc_bot.application.ports import OfferDispatchRepository
 from ugc_bot.application.services.offer_response_service import (
     OfferResponseService,
 )
 from ugc_bot.application.services.order_service import OrderService
 from ugc_bot.application.services.user_role_service import UserRoleService
-from ugc_bot.domain.entities import Order, User
+from ugc_bot.domain.entities import OfferDispatch, Order, User
 from ugc_bot.domain.enums import OrderType, UserStatus
+
+
+async def accessible_creator_orders(
+    repo: OfferDispatchRepository,
+    creator_id: UUID,
+    responses: list[OfferDispatch],
+) -> set[UUID]:
+    """Keep selection separate from a confirmed, non-billable introduction."""
+    selected = {r.order_id for r in responses if r.accepted and r.in_offer}
+    reserve = {r.order_id for r in responses if r.accepted and not r.in_offer}
+    if reserve:
+        selected.update(await repo.sent_reserve_order_ids(creator_id, reserve))
+    return selected
+
+
+async def creator_order_pairs(
+    creator_id: UUID, responses: OfferResponseService, orders: OrderService
+) -> list[tuple[Order, OfferDispatch]]:
+    rows = await responses.list_by_blogger(creator_id)
+    if not rows:
+        return []
+    visible = await accessible_creator_orders(
+        responses.dispatch_repo, creator_id, rows
+    )
+    pairs = []
+    for row in sorted(
+        rows,
+        key=lambda r: (r.updated_at or r.created_at, r.created_at),
+        reverse=True,
+    ):
+        if not row.accepted or row.order_id not in visible:
+            continue
+        visible.remove(row.order_id)
+        order = await orders.get_order(row.order_id)
+        if order is not None:
+            pairs.append((order, row))
+    return pairs
 
 
 def creator_order_title(order: Order) -> str:
@@ -52,7 +90,9 @@ async def read_creator_order(
     response = await responses.dispatch_repo.get_by_order_and_blogger(
         order_id, viewer.user_id
     )
-    if not response or not (response.accepted and response.in_offer):
+    if not response or order_id not in await accessible_creator_orders(
+        responses.dispatch_repo, viewer.user_id, [response]
+    ):
         return None
     order = await orders.get_order(order_id)
     if order is None:

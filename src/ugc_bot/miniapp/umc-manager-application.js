@@ -214,7 +214,7 @@
     }
   }
   function openApplication() {
-    if (bridge.requireRegistrationConsent?.(openApplication)) return;
+    if (bridge.requireRegistrationConsent && bridge.requireRegistrationConsent(openApplication)) return;
     clear();
     bridge.showScreen(screen.id);
     context = bridge.createRequestContext();

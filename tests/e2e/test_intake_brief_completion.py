@@ -125,3 +125,36 @@ def test_full_brief_restores_and_submits_without_losing_filters(page, platform):
     assert payload["result_days"] == 7
     assert payload["order_type"] == "ugc_plus_placement"
     assert not errors
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    "kind, days", [("stories", "3"), ("ugc_plus_placement", "14")]
+)
+def test_deadline_is_required_by_format_without_a_dashboard_flag(
+    page, platform, kind, days
+):
+    network = SelectionNetwork()
+    errors = open_app(
+        page, network, platform, init_data=SIGNED, query="?view=order"
+    )
+    expect(page.locator("#form-umc-intake")).to_be_visible()
+    page.evaluate("window._me.work_results_enabled = false")
+    fill(page)
+    choice = page.locator("#intake-order-type")
+    choice.select_option(kind)
+    deadline = page.locator("#intake-result-days")
+    expect(deadline).to_be_visible()
+    page.locator("#btn-intake-create").click()
+    expect(page.locator("#intake-required-error")).to_contain_text("срок сдачи")
+    assert not network.creates
+    deadline.select_option(days)
+    choice.select_option("ugc_only")
+    expect(deadline).to_be_disabled()
+    choice.select_option(kind)
+    deadline.select_option(days)
+    page.locator("#btn-intake-create").click()
+    expect(page.locator("#intake-result")).to_be_visible()
+    assert len(network.creates) == 1
+    assert network.creates[0]["result_days"] == int(days)
+    assert not errors

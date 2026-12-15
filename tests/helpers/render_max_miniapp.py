@@ -72,13 +72,6 @@ def render_max():
         "return (window.Telegram && window.Telegram.WebApp) || null;",
         "return window.WebApp || null;",
     )
-    # MAX uses the shared shell's openLink handler for external links.
-    start = page.index(
-        "          anchor.addEventListener('click', function(event) {\n"
-        "            var host = window.Telegram"
-    )
-    end = page.index("          parent.appendChild(anchor);", start)
-    replace_once(page[start:end], "")
     # Admin payment reconciliation requires a Telegram-only signed launch.
     replace_once(
         '  <script src="/miniapp/umc-checkout-review.js" defer></script>\n', ""

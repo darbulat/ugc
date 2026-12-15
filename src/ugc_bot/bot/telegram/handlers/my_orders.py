@@ -13,11 +13,13 @@ from aiogram.types import CallbackQuery, Message
 
 from ugc_bot.application.creator_order_view import (
     CreatorOrderView,
+    creator_order_pairs,
     creator_order_title,
     read_creator_order,
 )
 from ugc_bot.application.messenger.dto import (
     Button,
+    IncomingCallback,
     Keyboard,
     KeyboardKind,
 )
@@ -76,7 +78,7 @@ from ugc_bot.bot.telegram.navigation import NavigationMiddleware, callback_role
 from ugc_bot.bot.texts.defaults.customer import customer_text
 from ugc_bot.config import AppConfig
 from ugc_bot.domain.entities import OfferDispatch, Order
-from ugc_bot.domain.enums import OrderStatus, OrderType
+from ugc_bot.domain.enums import MessengerType, OrderStatus, OrderType
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -181,23 +183,6 @@ async def _build_currency_map(
 _PAGE_SIZE = 5
 _MY_ORDERS_CALLBACK_PREFIX = "my_orders:"
 _MY_ORDERS_BLOGGER_CALLBACK_PREFIX = "my_orders_blogger:"
-
-
-async def _selected_orders(
-    blogger_id: UUID, responses: OfferResponseService, orders: OrderService
-) -> list[tuple[Order, OfferDispatch]]:
-    selected = await responses.list_by_blogger(blogger_id, in_offer_only=True)
-    pairs = []
-    for response in sorted(
-        selected,
-        key=lambda r: (r.updated_at or r.created_at, r.created_at),
-        reverse=True,
-    ):
-        if response.accepted:
-            order = await orders.get_order(response.order_id)
-            if order is not None:
-                pairs.append((order, response))
-    return pairs
 
 
 async def _send_my_orders_content(
@@ -307,7 +292,7 @@ async def _send_my_orders_content(
             )
 
     if blogger is not None:
-        order_responses = await _selected_orders(
+        order_responses = await creator_order_pairs(
             user.user_id, offer_response_service, order_service
         )
         if order_responses:
@@ -560,7 +545,7 @@ async def paginate_orders(
             page = int(raw)
         except ValueError:
             page = 1
-        order_responses = await _selected_orders(
+        order_responses = await creator_order_pairs(
             user.user_id, offer_response_service, order_service
         )
         text, keyboard = _render_blogger_orders_page(
@@ -1069,6 +1054,29 @@ async def open_creator_order(
         callback, messenger_client, event_adapter
     )
     incoming = adapter.from_callback(callback)
+    await show_creator_workspace(
+        incoming,
+        messenger,
+        user_role_service,
+        offer_response_service,
+        order_service,
+        config,
+        user_locale,
+        order_work_results_service,
+    )
+
+
+async def show_creator_workspace(
+    incoming: IncomingCallback,
+    messenger: MessengerClient,
+    user_role_service: UserRoleService,
+    offer_response_service: OfferResponseService,
+    order_service: OrderService,
+    config: AppConfig,
+    user_locale: str,
+    order_work_results_service=None,
+) -> None:
+    is_max = incoming.user.messenger_type == MessengerType.MAX
     unavailable = (
         "Заказ недоступен"
         if user_locale.startswith("ru")
@@ -1079,7 +1087,7 @@ async def open_creator_order(
         order_id, page, part = UUID(key), int(page_s), int(part_s)
         if (
             action not in {"entry", "card", "brief"}
-            or incoming.chat_id != incoming.user.external_id
+            or (not is_max and incoming.chat_id != incoming.user.external_id)
             or not incoming.message_id
         ):
             raise ValueError
@@ -1103,6 +1111,10 @@ async def open_creator_order(
             config.market.support_contact,
         )
         if user
+        and (
+            not is_max
+            or (user.max_chat_id and incoming.chat_id == user.max_chat_id)
+        )
         else None
     )
     if view is None or user is None:
