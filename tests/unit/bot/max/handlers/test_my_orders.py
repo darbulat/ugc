@@ -511,3 +511,50 @@ async def test_paginate_orders_blogger_with_responses():
         deps["messenger_client"].edit_text.assert_called()
     finally:
         my_orders_mod._render_blogger_orders_page = original_render
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("private", [True, False])
+async def test_creator_workspace_only_opens_in_bound_max_chat(private):
+    from datetime import datetime, timezone
+
+    from ugc_bot.domain.entities import OfferDispatch, Order
+    from ugc_bot.domain.enums import OrderStatus, OrderType
+
+    user = _user()
+    user.max_chat_id = "100" if private else "200"
+    deps = _deps(user=user)
+    deps["config"].market.support_contact = "@test_support"
+    now = datetime.now(timezone.utc)
+    order = Order(
+        uuid4(),
+        uuid4(),
+        OrderType.UGC_ONLY,
+        "https://example.test",
+        "Test",
+        None,
+        100,
+        1,
+        OrderStatus.CLOSED,
+        now,
+        creator_offer_card={"title": "Test", "contact": "@creator_contact"},
+    )
+    deps["order_service"].get_order.return_value = order
+    repo = deps["offer_response_service"].dispatch_repo
+    repo.get_by_order_and_blogger.return_value = OfferDispatch(
+        order.order_id, user.user_id, now, accepted=True, in_offer=False
+    )
+    repo.sent_reserve_order_ids.return_value = {order.order_id}
+    await router.route_callback(
+        _incoming_cb(f"cw:card:{order.order_id.hex}:1:0"), deps
+    )
+    client = deps["messenger_client"]
+    client.answer_callback.assert_awaited_once()
+    if private:
+        keyboard = client.edit_text.call_args.kwargs["keyboard"]
+        assert "https://t.me/creator_contact" in {
+            b.url for row in keyboard.rows for b in row
+        }
+    else:
+        client.edit_text.assert_not_awaited()
+        repo.get_by_order_and_blogger.assert_not_awaited()

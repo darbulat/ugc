@@ -114,7 +114,7 @@ class SelectionNetwork(MiniAppNetwork):
                     "currency_code": "RUB",
                     "currency_symbol": "₽",
                     "has_advertiser_profile": self.registered,
-                    "publication_results_enabled": True,
+                    "work_results_enabled": True,
                     "advertiser_profile": {
                         "agreement_confirmed": self.advertiser_agreed
                     }
@@ -1102,4 +1102,182 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
     card.get_by_role("button", name="Принять работу", exact=True).last.click()
     expect(card.get_by_role("button", name="5", exact=True)).to_be_visible()
     assert network.answer_calls == ["worked"]
+    assert not errors
+
+
+class ResultsNetwork(SelectionNetwork):
+    def __init__(self, role):
+        super().__init__()
+        self.role = role
+        self.answers = []
+        self.failure = False
+
+    def route(self, route):
+        path = urlparse(route.request.url).path
+        if path == "/miniapp/api/me":
+            creator = self.role == "creator"
+            return route.fulfill(
+                json={
+                    "user_id": CLIENT,
+                    "locale": "ru",
+                    "country": "ru",
+                    "work_results_enabled": True,
+                    "has_blogger_profile": creator,
+                    "has_advertiser_profile": not creator,
+                    "blogger_profile": {
+                        "confirmed": True,
+                        "agreement_confirmed": True,
+                    }
+                    if creator
+                    else None,
+                    "advertiser_profile": None
+                    if creator
+                    else {"agreement_confirmed": True},
+                }
+            )
+        if path.endswith("/social/accounts"):
+            return route.fulfill(
+                json={
+                    "accounts": [],
+                    "next_platform": "instagram",
+                    "show_prompt": False,
+                }
+            )
+        row = dict(
+            order_id=ORDER,
+            creator_id=CLIENT,
+            role=self.role,
+            title="Обзор заведения в Москве",
+            creator_name="Тест",
+            state="waiting",
+            answer=None,
+            url=None,
+        )
+        if path.endswith("/work-results/list"):
+            if self.failure:
+                return route.fulfill(status=503, json={"detail": "unavailable"})
+            return route.fulfill(json=[row])
+        if path.endswith("/orders/creator/get"):
+            assert route.request.post_data_json["order_id"] == ORDER
+            return route.fulfill(
+                json={
+                    "title": row["title"],
+                    "summary": "Задача. " * 120,
+                    "brief": "Тестовое задание",
+                    "contact": "https://t.me/test_client",
+                    "contact_label": "Написать заказчику",
+                    "support": "https://t.me/test_support",
+                }
+            )
+        if path.endswith("/answer"):
+            self.answers.append(route.request.post_data_json)
+            if self.failure:
+                return route.fulfill(
+                    status=409, json={"detail": "order_work_result_not_saved"}
+                )
+            return route.fulfill(
+                json=row
+                | {
+                    "state": "worked",
+                    "answer": "worked",
+                    "url": self.answers[-1]["url"],
+                }
+            )
+        return super().route(route)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize("role", ["creator", "client"])
+@pytest.mark.parametrize("width,height", [(320, 568), (390, 844), (844, 390)])
+def test_results_fit_initial_viewport_even_in_older_hosts(
+    page, platform, role, width, height
+):
+    page.set_viewport_size({"width": width, "height": height})
+    page.add_init_script(
+        "delete String.prototype.replaceAll; "
+        "delete Element.prototype.replaceChildren;"
+    )
+    network = ResultsNetwork(role)
+    errors = open_app(page, network, platform, native=True, init_data=SIGNED)
+    page.evaluate(
+        """h => { window.__host.wa.viewportStableHeight=h;
+        window.dispatchEvent(new Event('resize')); }""",
+        height,
+    )
+    entry = page.locator(
+        "#btn-publication-work"
+        if role == "creator"
+        else "#btn-publication-review"
+    )
+    entry.click()
+    card = page.locator("#publication-results-list")
+    expect(card.locator("h2")).to_be_in_viewport()
+    expect(page.locator("#publication-results-title")).to_be_in_viewport()
+    assert page.evaluate(
+        "window.scrollY === 0 && document.body.scrollWidth <= innerWidth"
+    )
+    details = card.get_by_role("button", name="Заказ и контакты")
+    if role == "creator":
+        expect(details).to_be_in_viewport(ratio=1)
+        details.click()
+        contact = card.get_by_role("link", name="Написать заказчику")
+        expect(contact).to_be_in_viewport()
+        contact.click()
+        assert page.evaluate("window.__host.calls.slice(-1)[0]") == [
+            "telegram-link" if platform == "telegram" else "link",
+            "https://t.me/test_client",
+        ]
+    else:
+        expect(details).to_have_count(0)
+    page.evaluate("window.__host.wa.BackButton.click()")
+    expect(entry).to_be_visible()
+    assert not errors
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_work_link_recovers_without_losing_input_or_sending_twice(
+    page, platform
+):
+    network = ResultsNetwork("creator")
+    network.failure = True
+    page.add_init_script(
+        "delete String.prototype.replaceAll; "
+        "delete Element.prototype.replaceChildren;"
+    )
+    errors = open_app(
+        page,
+        network,
+        platform,
+        init_data=SIGNED,
+        query=f"?work_order={ORDER}&work_action=link",
+    )
+    retry = page.get_by_role("button", name="Повторить загрузку")
+    expect(retry).to_be_in_viewport()
+    network.failure = False
+    retry.click()
+    card = page.locator("#publication-results-list")
+    field = card.get_by_label("Ссылка на готовую работу")
+    expect(field).to_be_in_viewport()
+    field.fill("http://example.test/work")
+    save = card.get_by_role("button", name="Сохранить ссылку")
+    save.click()
+    expect(
+        card.get_by_text("Укажите полную ссылку", exact=False)
+    ).to_be_visible()
+    assert not network.answers
+    url = "https://example.test/work"
+    field.fill(url)
+    network.failure = True
+    save.click()
+    expect(
+        card.get_by_text("Результат не сохранён", exact=False)
+    ).to_be_in_viewport()
+    expect(field).to_have_value(url)
+    assert len(network.answers) == 1
+    network.failure = False
+    save.click()
+    expect(card.get_by_role("link", name="Открыть материал")).to_have_attribute(
+        "href", url
+    )
+    assert len(network.answers) == 2
     assert not errors

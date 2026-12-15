@@ -25,6 +25,7 @@ from ugc_bot.domain.enums import (
     OrderStatus,
     RejectionReason,
 )
+from ugc_bot.infrastructure.db.creator_transfer_models import TRANSFERS
 from ugc_bot.infrastructure.db.messenger_attribution import (
     OFFER_CARD_ACTION_EVENTS,
     OFFER_CHANNELS,
@@ -36,6 +37,9 @@ from ugc_bot.infrastructure.db.models import (
     OrderModel,
 )
 from ugc_bot.infrastructure.db.repositories._shared import _resolve_session
+from ugc_bot.infrastructure.db.repositories.creator_transfers import (
+    transfers_installed,
+)
 from ugc_bot.infrastructure.db.repositories.legacy_financial_guards import (
     SqlAlchemyLegacyFinancialGuardRepository,
 )
@@ -379,6 +383,33 @@ class SqlAlchemyOfferDispatchRepository(OfferDispatchRepository):
             )
             results = exec_result.scalars().all()
             return [_to_offer_dispatch_entity(m) for m in results]
+
+    async def sent_reserve_order_ids(
+        self, creator_id: UUID, order_ids: set[UUID]
+    ) -> set[UUID]:
+        if not order_ids:
+            return set()
+        transfer = TRANSFERS.c
+        async with self.session_factory() as db:
+            if not await transfers_installed(db):
+                return set()
+            rows = await db.scalars(
+                select(transfer.order_id)
+                .join(OrderModel, OrderModel.order_id == transfer.order_id)
+                .where(
+                    transfer.order_id.in_(order_ids),
+                    transfer.creator_id == creator_id,
+                    transfer.client_id == OrderModel.advertiser_id,
+                    transfer.source == "reserve",
+                    transfer.state == "sent",
+                    transfer.sent_at.is_not(None),
+                    transfer.provider_reference.is_not(None),
+                    OrderModel.status.in_(
+                        (OrderStatus.ACTIVE, OrderStatus.CLOSED)
+                    ),
+                )
+            )
+            return set(rows)
 
     async def exists_responded(
         self, order_id: UUID, blogger_id: UUID, session: object | None = None

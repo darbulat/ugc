@@ -32,6 +32,8 @@ INTAKE_CODES = SHARED_CODES | {
             "intake_provenance_required",
             "invalid_direct_honorarium",
             "invalid_order_targeting",
+            "invalid_result_days",
+            "publication_results_unavailable",
             "invalid_targeting_range",
             "geography_unspecified",
             "geography_unavailable",

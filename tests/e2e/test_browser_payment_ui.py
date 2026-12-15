@@ -390,3 +390,26 @@ def test_checkout_uses_one_order_and_canonical_city(page, company_invoice):
     assert "contact_reference" not in request
     assert "accompaniment_ordinals" not in request
     assert not errors
+
+
+def test_status_read_can_recover_without_starting_payment(page):
+    calls = []
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if "/api/" in path:
+            calls.append(path.rsplit("/", 1)[-1])
+            if len(calls) == 1:
+                return route.abort("failed")
+            return route.fulfill(json={"state": "available"})
+        return route.fulfill(path=ASSETS / Path(path).name)
+
+    page.route("**/*", respond)
+    page.goto(f"{UMC}/miniapp/browser-payment.html#{uuid4()}")
+    retry = page.get_by_role("button", name="Проверить оплату ещё раз")
+    expect(retry).to_be_visible()
+    expect(page.locator("#status")).to_be_hidden()
+    retry.click()
+    expect(page.get_by_label("Email для чека")).to_be_visible()
+    expect(retry).to_be_hidden()
+    assert calls == ["status", "status"]

@@ -476,3 +476,37 @@ def test_http_unknown_retry_keeps_original_attempt_and_entire_command(page):
     ]
     assert retried == [original, original]
     assert errors == []
+
+
+def test_missing_native_callback_can_recheck_same_invoice(page):
+    network = CheckoutNetwork()
+    errors = open_selection(page, network)
+    page.evaluate(
+        """() => {
+            window.openings = [];
+            window.Telegram.WebApp.openInvoice = (url, cb) => {
+                window.openings.push({url, cb});
+            };
+        }"""
+    )
+    action = page.locator("#umc-checkout-action")
+    action.click()
+    expect(action).to_have_text("Pay in Telegram")
+    action.click()
+    expect(action).to_be_disabled()
+    page.locator("#umc-checkout-refresh").click()
+    expect(action).to_be_enabled()
+    action.click()
+    page.evaluate("window.openings[0].cb('paid')")
+    expect(action).to_be_disabled()
+    assert (
+        page.evaluate("window.openings.map(x => x.url)")
+        == ["https://t.me/$synthetic_invoice"] * 2
+    )
+    assert (
+        sum(p.endswith("/invoice") for p, _ in network.checkout_requests) == 1
+    )
+    expect(page.locator("#umc-checkout-status")).not_to_have_attribute(
+        "data-state", "confirmed"
+    )
+    assert not errors

@@ -418,6 +418,7 @@ def offer_session(order, creator):
     receipts.creator_card_matches.return_value = True
     receipts.recover_creator_card_receipt.return_value = False
     receipts.list_responses_by_blogger.return_value = []
+    receipts.sent_reserve_order_ids.return_value = set()
     responses = AsyncMock()
     users = AsyncMock()
     users.get_user.return_value = creator
@@ -1258,11 +1259,16 @@ async def test_workspace_uses_selected_role_only_and_checks_dispatch(
     from ugc_bot.application.creator_order_view import read_creator_order
 
     lookup = AsyncMock(
-        return_value=SimpleNamespace(accepted=True, in_offer=True)
+        return_value=SimpleNamespace(
+            order_id=order.order_id, accepted=True, in_offer=True
+        )
     )
     services = (
         SimpleNamespace(
-            dispatch_repo=SimpleNamespace(get_by_order_and_blogger=lookup)
+            dispatch_repo=SimpleNamespace(
+                get_by_order_and_blogger=lookup,
+                sent_reserve_order_ids=AsyncMock(return_value=set()),
+            )
         ),
         SimpleNamespace(get_order=AsyncMock()),
         SimpleNamespace(get_user_by_id=AsyncMock()),
@@ -1300,6 +1306,77 @@ async def test_workspace_uses_selected_role_only_and_checks_dispatch(
     assert await read_creator_order(*args) is None
     for accepted, selected in ((True, False), (False, True), (None, True)):
         lookup.return_value = SimpleNamespace(
-            accepted=accepted, in_offer=selected
+            order_id=order.order_id, accepted=accepted, in_offer=selected
         )
         assert await read_creator_order(*args) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "order_status", [OrderStatus.ACTIVE, OrderStatus.CLOSED]
+)
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_reserve_access_is_shared_across_list_order_and_invitation(
+    order, creator, offer_session, order_status, delivered
+):
+    from ugc_bot.application.creator_order_view import (
+        creator_order_pairs,
+        read_creator_order,
+    )
+
+    order = replace(
+        order,
+        status=order_status,
+        creator_offer_card={
+            **order.creator_offer_card,
+            "communication_role": "client",
+            "client_contact": "@client_work",
+            "manager_contact": "@hidden_manager",
+        },
+    )
+    response = SimpleNamespace(
+        order_id=order.order_id,
+        accepted=True,
+        in_offer=False,
+        updated_at=None,
+        created_at=order.created_at,
+    )
+    receipts = offer_session.receipts
+    receipts.get_by_order_and_blogger.return_value = response
+    receipts.list_responses_by_blogger.return_value = [response]
+    receipts.sent_reserve_order_ids.return_value = (
+        {order.order_id} if delivered else set()
+    )
+    service = SimpleNamespace(
+        dispatch_repo=receipts,
+        list_by_blogger=receipts.list_responses_by_blogger,
+    )
+    orders = SimpleNamespace(get_order=AsyncMock(return_value=order))
+    pairs = await creator_order_pairs(creator.user_id, service, orders)
+    view = await read_creator_order(
+        order.order_id,
+        creator,
+        service,
+        orders,
+        offer_session.flow.users,
+        "ru",
+        "@test_support",
+    )
+    card = await offer_session.flow._stored_view(order, creator)
+    receipts.sent_reserve_order_ids.assert_awaited_with(
+        creator.user_id, {order.order_id}
+    )
+    if delivered:
+        assert pairs == [(order, response)]
+        assert view.contact == "https://t.me/client_work"
+        assert view.contact_label == "Написать заказчику"
+        assert card.saved_offer
+        assert view.contact in {
+            b.url for row in card.keyboard.rows for b in row
+        }
+    else:
+        assert not pairs and view is None
+        assert not card.saved_offer
+    assert not response.in_offer
+    offer_session.messenger.send_text.assert_not_awaited()
+    offer_session.flow.users.get_user_by_id.assert_not_awaited()

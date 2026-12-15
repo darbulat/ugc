@@ -20,6 +20,7 @@ from ugc_bot.application.creator_offer_cards import (
     render_public_offer,
     render_saved_offer,
 )
+from ugc_bot.application.creator_order_view import accessible_creator_orders
 from ugc_bot.application.errors import (
     OrderCreationError,
     PaidSelectionResponseError,
@@ -246,7 +247,9 @@ class CreatorOfferCardFlow:
         )
         if matching is None:
             return None
-        if matching.accepted and matching.in_offer:
+        if order.order_id in await accessible_creator_orders(
+            self.dispatch.offer_dispatch_repo, user.user_id, [matching]
+        ):
             if full_brief:
                 return render_full_offer_brief(order, self.locale)
             return render_saved_offer(order, self.locale)

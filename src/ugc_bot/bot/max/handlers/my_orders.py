@@ -7,6 +7,7 @@ Differences from Telegram:
 
 from typing import Any
 
+from ugc_bot.application.creator_order_view import creator_order_pairs
 from ugc_bot.application.messenger.dto import (
     IncomingCallback,
     IncomingMessage,
@@ -29,6 +30,7 @@ from ugc_bot.bot.telegram.handlers.my_orders import (
     _build_currency_map,
     _render_blogger_orders_page,
     _render_page,
+    show_creator_workspace,
 )
 from ugc_bot.bot.telegram.handlers.profile import (
     _ADVERTISER_AGREEMENTS_STATE,
@@ -124,18 +126,9 @@ async def _send_blogger_orders(
     locale: str,
 ) -> None:
     """Render and send blogger order list (page 1)."""
-    responses = await offer_response_service.list_by_blogger(
-        user_id, in_offer_only=True
+    order_responses = await creator_order_pairs(
+        user_id, offer_response_service, order_service
     )
-    order_responses = []
-    for resp in sorted(
-        responses,
-        key=lambda r: (r.updated_at or r.created_at, r.created_at),
-        reverse=True,
-    ):
-        order = await order_service.get_order(resp.order_id)
-        if order is not None:
-            order_responses.append((order, resp))
     if order_responses:
         text, keyboard = _render_blogger_orders_page(
             order_responses,
@@ -338,6 +331,21 @@ async def show_my_orders_from_profile_callback(
     await _send_my_orders_content(fake_msg, deps)
 
 
+@router.callback(lambda c: (c.data or "").startswith("cw:"))
+async def open_creator_order(
+    incoming: IncomingCallback, deps: dict[str, Any]
+) -> None:
+    await show_creator_workspace(
+        incoming,
+        deps["messenger_client"],
+        deps["user_role_service"],
+        deps["offer_response_service"],
+        deps["order_service"],
+        deps["config"],
+        deps.get("locale", "ru"),
+    )
+
+
 @router.callback(
     lambda c: bool(
         c.data
@@ -403,18 +411,9 @@ async def paginate_orders(
             page = int(raw)
         except ValueError:
             page = 1
-        responses = await offer_response_service.list_by_blogger(
-            user.user_id, in_offer_only=True
+        order_responses = await creator_order_pairs(
+            user.user_id, offer_response_service, order_service
         )
-        order_responses = []
-        for resp in sorted(
-            responses,
-            key=lambda r: (r.updated_at or r.created_at, r.created_at),
-            reverse=True,
-        ):
-            order = await order_service.get_order(resp.order_id)
-            if order is not None:
-                order_responses.append((order, resp))
         text, keyboard = _render_blogger_orders_page(
             order_responses,
             page=page,
