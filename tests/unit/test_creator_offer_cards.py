@@ -19,6 +19,7 @@ from ugc_bot.application.creator_offer_cards import (
     render_saved_offer,
     validate_public_offer,
 )
+from ugc_bot.application.creator_offer_preview import render_offer_preview
 from ugc_bot.application.errors import (
     OrderCreationError,
     PaidSelectionResponseError,
@@ -171,6 +172,85 @@ def test_invalid_communication_role_is_rejected(order):
         validate_public_offer(
             {**order.creator_offer_card, "communication_role": "everyone"}
         )
+
+
+@pytest.mark.parametrize(
+    "kind", [OrderType.STORIES, OrderType.UGC_PLUS_PLACEMENT]
+)
+@pytest.mark.parametrize("days", [3, 7, 14])
+def test_customer_deadline_wins_in_editor_preview_and_offer(order, kind, days):
+    stored = f"Дней на сдачу после передачи контакта: {days}"
+    expected = f"До {days} дней после передачи контакта заказчику"
+    order = replace(order, order_type=kind, deadlines=stored)
+    original = order.creator_offer_card.copy()
+    form = {
+        f"creator_card_{k}": v for k, v in original.items() if k != "deadline"
+    }
+    for submitted in (form, {**form, "creator_card_deadline": "Через месяц"}):
+        edited = _creator_card_edit_data(
+            order, {"deadlines": "Через месяц"}, submitted, activating=True
+        )
+        assert edited["deadlines"] == stored
+        assert edited["creator_offer_card"] == {
+            **original,
+            "deadline": expected,
+        }
+    for render in (
+        render_public_offer,
+        render_offer_preview,
+        render_full_offer_brief,
+    ):
+        text = render(order, "ru").text
+        assert expected in text and original["deadline"] not in text
+        assert f"Within {days} days" in render(order, "en").text
+    assert order.creator_offer_card == original
+
+
+@pytest.mark.parametrize(
+    "kind,notes",
+    [
+        (OrderType.UGC_ONLY, "Дней на сдачу после передачи контакта: 7"),
+        (OrderType.STORIES, "Дней на сдачу после передачи контакта: 5"),
+        (
+            OrderType.STORIES,
+            "Дней на сдачу после передачи контакта: 3 @private_note",
+        ),
+        (OrderType.UGC_PLUS_PLACEMENT, "Уточнить у @private_note"),
+    ],
+)
+def test_other_order_notes_never_replace_moderated_deadline(order, kind, notes):
+    order = replace(order, order_type=kind, deadlines=notes)
+    card = _creator_card_edit_data(order, {}, {}, activating=True)[
+        "creator_offer_card"
+    ]
+    assert card == order.creator_offer_card
+    text = render_public_offer(order, "ru").text
+    assert card["deadline"] in text and notes not in text
+    with pytest.raises(ValueError, match="срок"):
+        render_public_offer(
+            replace(order, creator_offer_card={**card, "deadline": ""}), "ru"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", ["telegram", "max"])
+async def test_bot_offer_needs_no_manual_deadline(order, creator, channel):
+    order = replace(
+        order,
+        deadlines="Дней на сдачу после передачи контакта: 3",
+        creator_offer_card={
+            k: v for k, v in order.creator_offer_card.items() if k != "deadline"
+        },
+    )
+    adapter = AsyncMock()
+    adapter.send_offer_card.return_value = "456"
+    assert _dispatch_ready(order, 1)
+    assert await _send_public_offer(
+        order, creator, [("100", adapter, channel)], AsyncMock(), "ru"
+    )
+    adapter.send_offer_card.assert_awaited_once()
+    text = adapter.send_offer_card.call_args.args[1].text
+    assert "До 3 дней после передачи контакта заказчику" in text
 
 
 def test_admin_switches_contact_and_preserves_both_role_settings(order):
@@ -396,6 +476,8 @@ def test_manual_invite_never_uses_private_text_of_public_order(order):
         {
             "order_id": order.order_id,
             "creator_offer_card": order.creator_offer_card,
+            "order_type": order.order_type,
+            "deadlines": "Дней на сдачу после передачи контакта: 14",
             "offer_text": "Private full briefing",
             "geography": "Private location",
             "instagram": "creator_demo",
@@ -403,6 +485,8 @@ def test_manual_invite_never_uses_private_text_of_public_order(order):
         "invite",
     )
     assert "Привычки в кадре" in text
+    assert "До 14 дней после передачи контакта заказчику" in text
+    assert order.creator_offer_card["deadline"] not in text
     assert "Private" not in text
     assert "client_work" not in text
 
@@ -1281,10 +1365,13 @@ async def test_workspace_uses_selected_role_only_and_checks_dispatch(
         "client_contact": "@unused_client",
     }
     services[1].get_order.return_value = replace(
-        order, creator_offer_card=fields
+        order,
+        creator_offer_card=fields,
+        deadlines="Дней на сдачу после передачи контакта: 3",
     )
     args = (order.order_id, creator, *services, "ru", "@team_support")
     view = await read_creator_order(*args)
+    assert "До 3 дней после передачи контакта заказчику" in view.summary
     assert view.contact == "https://t.me/manager_work"
     assert view.contact_label == "Написать менеджеру"
     assert view.support == "https://t.me/team_support"

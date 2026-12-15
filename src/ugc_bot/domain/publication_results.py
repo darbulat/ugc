@@ -45,6 +45,25 @@ def validate_result_days(days: int | None) -> None:
         raise ValueError("invalid_result_days")
 
 
+def stored_result_deadline(days: int) -> str:
+    """Keep the original intake format readable for existing orders."""
+    return f"Дней на сдачу после передачи контакта: {days}"
+
+
+def creator_result_deadline(
+    order_type: OrderType, deadlines: str | None, *, ru: bool = True
+) -> str | None:
+    """Only publish a known intake choice. Other order notes may be private."""
+    if not uses_publication_results(order_type):
+        return None
+    for days in RESULT_DAYS:
+        if deadlines == stored_result_deadline(days):
+            if ru:
+                return f"До {days} дней после передачи контакта заказчику"
+            return f"Within {days} days of sharing your contact with the client"
+    return None
+
+
 def publication_deadline(contact_at: datetime, days: int) -> datetime:
     day = contact_at.astimezone(MOSCOW).date() + timedelta(days=days)
     return datetime.combine(day, time.max, tzinfo=MOSCOW)

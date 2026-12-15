@@ -10,6 +10,7 @@ from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
 from ugc_bot.domain.entities import Order
 from ugc_bot.domain.enums import OrderType, RejectionReason
 from ugc_bot.domain.offer_intake import reserve_notice
+from ugc_bot.domain.publication_results import creator_result_deadline
 
 CALLBACK_PREFIX = "offer_card:"
 NEUTRAL_COVER = "ugc:neutral-offer-cover"
@@ -330,13 +331,19 @@ def _keyboard(order: Order, view: str, ru: bool) -> Keyboard | None:
     return Keyboard(KeyboardKind.INLINE, rows) if rows else None
 
 
+def creator_offer_fields(order: Order, *, ru: bool) -> dict[str, str]:
+    card = order.creator_offer_card or {}
+    deadline = creator_result_deadline(order.order_type, order.deadlines, ru=ru)
+    return {**card, "deadline": deadline} if deadline else card
+
+
 def render_public_offer(
     order: Order, locale: str, view: str = "open"
 ) -> OfferCard:
-    card = validate_public_offer(
-        order.creator_offer_card or {}, ready=True, barter=order.price <= 0
-    )
     ru = _ru(locale)
+    card = validate_public_offer(
+        creator_offer_fields(order, ru=ru), ready=True, barter=order.price <= 0
+    )
     heading, lines = _state_content(order, card, view, ru)
     text = "\n".join([f"<b>{escape(heading)}</b>", "", *lines]).rstrip()
     if order.offer_reserve_until is not None and view not in {
@@ -438,7 +445,7 @@ def _work_rules(order: Order, ru: bool) -> str:
 
 def render_full_offer_brief(order: Order, locale: str) -> OfferCard:
     ru = _ru(locale)
-    card = order.creator_offer_card or {}
+    card = creator_offer_fields(order, ru=ru)
     heading = "ТЗ и правила работы" if ru else "Brief and working rules"
     deadline = "Срок" if ru else "Deadline"
     how = "Как работаем" if ru else "How we work"

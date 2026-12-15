@@ -163,6 +163,7 @@ from ugc_bot.domain.enums import (
     UserStatus,
 )
 from ugc_bot.domain.order_display import public_order_number
+from ugc_bot.domain.publication_results import creator_result_deadline
 from ugc_bot.domain.social import SocialPlatform
 from ugc_bot.infrastructure.db.browser_checkout_models import (
     browser_payment_active,
@@ -2514,6 +2515,13 @@ def _validate_activation_submission(submitted: dict) -> None:
 
 
 def _creator_card_edit_data(order, data, form, *, activating):
+    deadline = None
+    if saved := getattr(order, "deadlines", None):
+        deadline = creator_result_deadline(
+            data.get("order_type", order.order_type), saved
+        )
+        if deadline and "deadlines" in data:
+            data = {**data, "deadlines": saved}
     draft = getattr(order, "creator_offer_card", None)
     if draft is None:
         if (
@@ -2535,6 +2543,8 @@ def _creator_card_edit_data(order, data, form, *, activating):
                 "photo",
             )
         }
+    if deadline:
+        draft = {**draft, "deadline": deadline}
     card = validate_public_offer(
         draft,
         ready=activating,
@@ -4072,6 +4082,9 @@ async def _inject_order_editor_context(context, request, model_view, model):
         context["saved_order_form"] = context["form"]
     context.update(
         order_actions=order_actions,
+        creator_deadline=creator_result_deadline(
+            model.order_type, model.deadlines
+        ),
         saved_closure_reason=reasons.get(model.order_id),
         order_sections=ORDER_EDITOR_SECTIONS,
         order_limits=ORDER_EDITOR_LIMITS,

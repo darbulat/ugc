@@ -23,6 +23,7 @@ from ugc_bot.application.notice_delivery_ports import (
 from ugc_bot.domain.creator_invites import invite_id
 from ugc_bot.domain.enums import MessengerType
 from ugc_bot.domain.order_display import public_order_number
+from ugc_bot.domain.publication_results import creator_result_deadline
 from ugc_bot.infrastructure.db.repositories.invite_preview import (
     PREVIEW_CONSENT,
 )
@@ -35,15 +36,20 @@ PREFIX = "oi:"
 def invitation_text(row, payload):
     text = f"Приглашение в заказ {public_order_number(row['order_id'])}\n\n"
     public_card = row.get("creator_offer_card")
+    deadline = creator_result_deadline(
+        row.get("order_type"), row.get("deadlines")
+    )
     if public_card is None:
         text += (row["offer_text"] or "Условия уточнит менеджер.")[:2000]
+        if deadline:
+            text += f"\n\nСрок · {deadline}"
         if row["geography"]:
             text += f"\n\nГеография: {row['geography'][:200]}"
     else:
         details = (
             public_card.get("title"),
             public_card.get("task"),
-            public_card.get("deadline"),
+            deadline or public_card.get("deadline"),
             public_card.get("usage"),
         )
         text += "\n".join(value for value in details if value)

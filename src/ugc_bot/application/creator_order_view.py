@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from ugc_bot.application.creator_offer_cards import (
+    creator_offer_fields,
     https_link,
     offer_contact,
     reward,
@@ -97,7 +98,8 @@ async def read_creator_order(
     order = await orders.get_order(order_id)
     if order is None:
         return None
-    card = order.creator_offer_card or {}
+    ru = locale.lower().startswith("ru")
+    card = creator_offer_fields(order, ru=ru)
     contact = telegram_contact_url(offer_contact(card))
     role = card.get("communication_role")
     # Old direct offers shared this recipient when the response was accepted.
@@ -118,7 +120,6 @@ async def read_creator_order(
             ):
                 contact = f"tg://user?id={recipient.telegram_id}"
 
-    ru = locale.lower().startswith("ru")
     label = {
         "client": ("Написать заказчику", "Message client"),
         "manager": ("Написать менеджеру", "Message manager"),
