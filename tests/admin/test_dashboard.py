@@ -96,6 +96,9 @@ def _build_admin_client(
                 "registered": 1817,
                 "funnel_accounts": 44,
                 "funnel_no_agreement": 3,
+                "reminded": 8,
+                "reminded_twice": 3,
+                "registered_after_reminder": 1,
             }
         ),
     )
@@ -573,6 +576,14 @@ def test_admin_dashboard_html(monkeypatch) -> None:
     assert "было 0" in response.text
     assert "Состояние базы" in response.text
     assert "base_segment=registered" in response.text
+    assert "base_segment=archived_registration" in response.text
+    assert "base_segment=funnel_archived" in response.text
+    assert "base_segment=registered_after_reminder" in response.text
+    summary = response.text.split("Напоминания о регистрации · за всё время")[
+        1
+    ].split("</article>")[0]
+    assert 'class="metric__value">11</strong>' in summary
+    assert 'class="metric__value">12,5%</strong>' in summary
     assert "1817" in response.text
     assert "base_segment=worked&amp;work_period=today" in response.text
     assert "work_period=90d" not in response.text

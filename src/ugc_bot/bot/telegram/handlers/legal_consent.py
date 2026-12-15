@@ -11,6 +11,7 @@ from ugc_bot.application.messenger.dto import Button, Keyboard, KeyboardKind
 from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_ADV_AGREE,
     CALLBACK_BLOGGER_AGREE,
+    CALLBACK_BLOGGER_RESUME,
     CALLBACK_ORDER_AGREE,
     CALLBACK_PROFILE_AGREE,
 )
@@ -36,6 +37,8 @@ AGREEMENT_ACTIONS = {
 
 
 async def _resume_action(raw_state, callback, state):
+    if callback and callback.data == CALLBACK_BLOGGER_RESUME:
+        return "resume_blogger"
     if not raw_state.endswith(":agreements"):
         return "resume"
     if callback:
@@ -104,10 +107,13 @@ class RegistrationConsentMiddleware(BaseMiddleware):
             return await handler(event, data)
         state = data.get("state")
         raw_state = data.get("raw_state")
-        if not state or not raw_state or not raw_state.startswith(FORM_STATES):
+        callback = event.callback_query
+        resume_creator = callback and callback.data == CALLBACK_BLOGGER_RESUME
+        if not state or not (
+            resume_creator or (raw_state and raw_state.startswith(FORM_STATES))
+        ):
             return await handler(event, data)
         message = event.message
-        callback = event.callback_query
         if message and (message.text or "").startswith("/"):
             return await handler(event, data)
         if callback and (callback.data or "").startswith(PREFIX):
@@ -151,6 +157,38 @@ class RegistrationConsentMiddleware(BaseMiddleware):
         return None
 
 
+async def _continuation(action, state):
+    # Older prompts stored only "resume" even at the creator agreement step.
+    if action != "resume" or (
+        await state.get_state() != "BloggerRegistrationStates:agreements"
+    ):
+        return action
+    saved = await state.get_data()
+    if (
+        "profile_view_role" in saved
+        or saved.get("flow_type") == "order_creation"
+    ):
+        return action
+    return "resume_blogger"
+
+
+async def _pending_action(callback, state):
+    message = callback.message
+    if (
+        not isinstance(message, Message)
+        or message.chat.id != callback.from_user.id
+    ):
+        await callback.answer()
+        return None
+    pending = (await state.get_data()).get(PENDING) or {}
+    if (callback.data or "") != PREFIX + (
+        pending.get("nonce") or ""
+    ) or not pending.get("action"):
+        await callback.answer("Откройте анкету заново.")
+        return None
+    return await _continuation(pending["action"], state)
+
+
 async def grant_registration_consent(
     callback: CallbackQuery,
     state,
@@ -169,19 +207,10 @@ async def grant_registration_consent(
     order_intake_service=None,
     client_followup_service=None,
 ):
+    action = await _pending_action(callback, state)
+    if action is None or not isinstance(callback.message, Message):
+        return
     message = callback.message
-    if (
-        not isinstance(message, Message)
-        or message.chat.id != callback.from_user.id
-    ):
-        await callback.answer()
-        return
-    pending = (await state.get_data()).get(PENDING) or {}
-    if (callback.data or "") != PREFIX + (
-        pending.get("nonce") or ""
-    ) or not pending.get("action"):
-        await callback.answer("Откройте анкету заново.")
-        return
     user = await user_role_service.get_user(
         str(callback.from_user.id), MessengerType.TELEGRAM
     )
@@ -200,7 +229,23 @@ async def grant_registration_consent(
     messenger_client, event_adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
     )
-    action = pending["action"]
+    if action == "resume_blogger":
+        from ugc_bot.bot.telegram.handlers.blogger_registration import (
+            resume_registration_callback,
+        )
+
+        await resume_registration_callback(
+            callback,
+            state,
+            profile_service,
+            user_role_service,
+            bot_texts_service,
+            config,
+            user_locale,
+            messenger_client,
+            event_adapter,
+        )
+        return
     if action == "advertiser":
         from ugc_bot.bot.telegram.handlers.advertiser_registration import (
             handle_advertiser_start_callback,

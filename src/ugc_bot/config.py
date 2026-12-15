@@ -81,6 +81,8 @@ _FLAT_KEYS = {
         "FEEDBACK_REMINDER_TIMEZONE",
     ],
     "role_reminder": [
+        "CREATOR_REGISTRATION_REMINDERS_ENABLED",
+        "CREATOR_REGISTRATION_REMINDERS_PILOT",
         "ROLE_REMINDER_ENABLED",
         "ROLE_REMINDER_HOUR",
         "ROLE_REMINDER_MINUTE",
@@ -407,6 +409,13 @@ class FeedbackConfig(BaseSettings):
 
 class RoleReminderConfig(BaseSettings):
     model_config = _ENV
+
+    creator_registration_reminders_enabled: bool = Field(
+        default=False, alias="CREATOR_REGISTRATION_REMINDERS_ENABLED"
+    )
+    creator_registration_reminders_pilot: frozenset[UUID] | None = Field(
+        default=None, alias="CREATOR_REGISTRATION_REMINDERS_PILOT"
+    )
 
     role_reminder_enabled: bool = Field(
         default=True, alias="ROLE_REMINDER_ENABLED"

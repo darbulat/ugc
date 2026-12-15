@@ -1,5 +1,6 @@
 """Shared dashboard counts and directory filters for the creator base."""
 
+from datetime import datetime, timezone
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,10 @@ from ugc_bot.domain.enums import (
     UserStatus,
 )
 from ugc_bot.infrastructure.db.collaboration_models import CollaborationModel
+from ugc_bot.infrastructure.db.creator_reminders import (
+    REMINDERS,
+    archived_registration,
+)
 from ugc_bot.infrastructure.db.messenger_attribution import (
     OFFER_CHANNELS,
     REGISTRATION_CHANNELS,
@@ -55,6 +60,10 @@ CREATOR_BASE_CARDS = (
             ("registered", "Завершили регистрацию"),
             ("no_agreement", "Ожидают принятия условий"),
             ("no_instagram", "Ожидают подтверждения Instagram"),
+            (
+                "archived_registration",
+                "Архив анкет · от 30 дней без активности",
+            ),
         ),
     ),
     (
@@ -114,6 +123,7 @@ CREATOR_FUNNEL_LABELS = {
     "funnel_registered": "Завершили регистрацию",
     "funnel_no_agreement": "Ожидают принятия условий",
     "funnel_no_instagram": "Ожидают подтверждения Instagram",
+    "funnel_archived": "Архив незавершённых анкет",
 }
 CREATOR_BASE_LABELS = {
     **{key: label for _, items in CREATOR_BASE_CARDS for key, label in items},
@@ -125,6 +135,9 @@ CREATOR_BASE_LABELS = {
     **MAX_ACTIVITY_LABELS,
     **CREATOR_FUNNEL_LABELS,
     "telegram_available": "Telegram · доступен",
+    "reminded": "Получили напоминание о регистрации",
+    "reminded_twice": "Получили два напоминания о регистрации",
+    "registered_after_reminder": "Завершили регистрацию после напоминания",
     "telegram_ready": "Готовы к подбору в Telegram",
     "telegram_unavailable": "Telegram · бот недоступен",
     "telegram_unknown": "Telegram · нет данных о доступности",
@@ -147,12 +160,14 @@ def _registration_stages() -> dict[str, ColumnElement[bool]]:
     saved = profile.user_id.is_not(None)
     agreement = profile.agreement_confirmed_at.is_not(None)
     verified = profile.confirmed.is_(True)
+    archived = archived_registration(datetime.now(timezone.utc))
     return {
         "funnel_profiles": saved,
         "funnel_agreements": agreement,
         "funnel_registered": agreement & verified,
-        "funnel_no_agreement": saved & ~agreement,
-        "funnel_no_instagram": agreement & ~verified,
+        "funnel_no_agreement": saved & ~agreement & ~archived,
+        "funnel_no_instagram": agreement & ~verified & ~archived,
+        "funnel_archived": archived,
     }
 
 
@@ -164,13 +179,37 @@ def _profile_conditions(
     profile = BloggerProfileModel
     agreement = profile.agreement_confirmed_at.is_not(None)
     registered = agreement & profile.confirmed.is_(True)
+    archived = archived_registration(datetime.now(timezone.utc))
+    history = REMINDERS.c
+    reminded = select(history.user_id).where(history.first_state == "accepted")
+    completed = (
+        reminded.outerjoin(
+            REGISTRATION_CHANNELS,
+            REGISTRATION_CHANNELS.c.user_id == history.user_id,
+        )
+        .where(
+            history.user_id == profile.user_id,
+            or_(
+                REGISTRATION_CHANNELS.c.completed_at >= history.first_at,
+                profile.agreement_confirmed_at >= history.first_at,
+            ),
+        )
+        .correlate(profile)
+        .exists()
+    )
     telegram = func.nullif(func.trim(user.telegram_id), "").is_not(None)
     max_id = func.nullif(func.trim(user.max_id), "").is_not(None)
     return {
         "profiles": user.user_id.is_not(None),
         "registered": registered,
-        "no_agreement": ~agreement,
-        "no_instagram": agreement & profile.confirmed.is_not(True),
+        "no_agreement": ~agreement & ~archived,
+        "no_instagram": agreement & profile.confirmed.is_not(True) & ~archived,
+        "archived_registration": archived,
+        "reminded": user.user_id.in_(reminded),
+        "reminded_twice": user.user_id.in_(
+            reminded.where(history.second_state == "accepted")
+        ),
+        "registered_after_reminder": registered & completed,
         "registered_telegram": registered & telegram,
         "registered_max": registered & max_id,
         "registered_both": registered & telegram & max_id,

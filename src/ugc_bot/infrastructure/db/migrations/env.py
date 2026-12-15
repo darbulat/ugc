@@ -8,6 +8,7 @@ from sqlalchemy import engine_from_config, pool
 
 from ugc_bot.infrastructure.db import (  # noqa: F401
     creator_invite_models,
+    creator_reminders,
     dispatch_control,
     invite_handoff_models,
     invite_partner_models,

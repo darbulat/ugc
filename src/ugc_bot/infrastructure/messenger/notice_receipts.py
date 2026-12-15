@@ -30,6 +30,7 @@ from aiogram.types import (
 )
 
 from ugc_bot.application.notice_delivery_ports import (
+    CreatorReminderCard,
     DeliveryFailure,
     DeliveryReceipt,
     NoticeReceiptTransport,
@@ -102,8 +103,13 @@ def _retry_after_seconds(value: str | None) -> int | None:
 
 def _card(message: ReceiptMessage) -> ReceiptCard | None:
     card = getattr(message, "card", None)
+    allowed = (
+        {"blogger:resume", "profile:confirm_ig", "support", "support:chat"}
+        if isinstance(card, CreatorReminderCard)
+        else {"instagram:refresh"}
+    )
     if isinstance(card, ReceiptCard) and any(
-        button.data != "instagram:refresh" or not button.label.strip()
+        button.data not in allowed or not button.label.strip()
         for button in card.callbacks
     ):
         raise DeliveryFailure("receipt_callback_invalid", uncertain=False)
@@ -176,7 +182,10 @@ class TelegramNoticeReceipts:
             keyboard = kwargs.get("reply_markup")
             rows = [[button]]
             if keyboard is not None:
-                rows.extend(keyboard.inline_keyboard)
+                if isinstance(card, CreatorReminderCard):
+                    rows = [*keyboard.inline_keyboard, [button]]
+                else:
+                    rows.extend(keyboard.inline_keyboard)
             kwargs["reply_markup"] = InlineKeyboardMarkup(inline_keyboard=rows)
         try:
             message = await self.bot.send_message(

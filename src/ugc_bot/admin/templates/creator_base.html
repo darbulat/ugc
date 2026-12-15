@@ -30,6 +30,7 @@
         {{ metric('funnel_no_instagram', 'Ожидают подтверждения Instagram') }}
       </div>
     </div>
+    {{ metric('funnel_archived', 'Архив незавершённых анкет') }}
     <p class="muted creator-base-note">Новые аккаунты за выбранный период и их этап на момент просмотра. Роль креатора видна после сохранения профиля.</p>
   </article>
   <div class="grid dashboard-metrics">
@@ -40,6 +41,23 @@
       </article>
     {% endfor %}
   </div>
+  {% set recipients = creator_base.get('reminded', 0) %}
+  {% set completed = creator_base.get('registered_after_reminder', 0) %}
+  <article class="card">
+    <h3>Напоминания о регистрации · за всё время</h3>
+    <div class="grid dashboard-metrics">
+      <div class="metric">
+        <span class="metric__label">Отправлено напоминаний</span>
+        <strong class="metric__value">{{ recipients + creator_base.get('reminded_twice', 0) }}</strong>
+      </div>
+      {{ metric('reminded', 'Получатели') }}
+      {{ metric('registered_after_reminder', 'Завершили регистрацию после напоминания') }}
+      <div class="metric">
+        <span class="metric__label">Конверсия получателей</span>
+        <strong class="metric__value">{{ (('%.1f' | format(100 * completed / recipients)) | replace('.', ',')) ~ '%' if recipients else '—' }}</strong>
+      </div>
+    </div>
+  </article>
   <article class="card creator-base-work">
     <h3>Участие в заказах · {{ period_labels[period] }}</h3>
     <div role="group" aria-labelledby="creator-telegram-heading">

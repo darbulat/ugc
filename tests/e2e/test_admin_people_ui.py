@@ -846,8 +846,13 @@ def test_creator_base_opens_filtered_directory(
     overview = section.locator(
         ":scope > .dashboard-metrics .creator-base-metric"
     )
-    expect(overview).to_have_count(16)
+    expect(overview).to_have_count(17)
     check_counts(overview)
+    reminders = section.locator("article").filter(
+        has_text="Напоминания о регистрации"
+    )
+    expect(reminders.get_by_role("link")).to_have_count(2)
+    check_counts(reminders.get_by_role("link"))
     funnel = section.locator(".creator-funnel")
     expect(funnel.get_by_role("heading")).to_have_text(
         "Воронка регистрации · 7 дней"
