@@ -45,6 +45,9 @@ async def test_reserve_check_has_one_warning_and_never_changes_selection(
     with pytest.raises(PermissionError):
         await report(service, oid, cid, principal=client)
     await transfers.send(oid, cid, operator="admin")
+    async with service.transactions.transaction() as db:
+        blogger = await db.get(UserModel, cid)
+        blogger.telegram = "example_creator"
     button = _card(transport.send.call_args.args[0]).callbacks[0]
     assert decode_contact(button.data) == (oid, cid) and len(button.data) <= 64
     creator = AuthenticatedMessengerPrincipal(
@@ -62,6 +65,7 @@ async def test_reserve_check_has_one_warning_and_never_changes_selection(
     warning = bot.send_message.call_args.kwargs
     assert warning["chat_id"] == int(creator.external_id)
     assert "private" not in warning["text"]
+    assert "@example_creator" not in warning["text"]
     data = warning["reply_markup"].inline_keyboard[0][0].callback_data
     case = UUID(data.split(":")[-1])
     with pytest.raises(PermissionError):
@@ -74,6 +78,8 @@ async def test_reserve_check_has_one_warning_and_never_changes_selection(
     assert bot.send_message.call_args.kwargs["chat_id"] == int(
         client.external_id
     )
+    label = "creator @example_creator (контакт от "
+    assert label in bot.send_message.call_args.kwargs["text"]
     await answer(service, client, case, "early", "no")
     clock.at += timedelta(hours=23, minutes=59)
     await deliver(service, bot)
@@ -82,6 +88,7 @@ async def test_reserve_check_has_one_warning_and_never_changes_selection(
     await deliver(service, bot)
     await deliver(service, bot)
     assert bot.send_message.await_count == 3
+    assert label in bot.send_message.call_args.kwargs["text"]
     async with service.transactions.transaction() as db:
         history = (await histories(db, [cid]))[cid]
         assert not history["alert"]
@@ -134,6 +141,8 @@ async def test_resolution_cancels_the_next_question(intake_env, refused):
     bot = fake_telegram()
     await deliver(service, bot)
     async with service.transactions.transaction() as db:
+        blogger = await db.get(UserModel, cid)
+        blogger.telegram = "@example_creator" if refused else None
         case = await db.scalar(
             select(CASES.c.id).where(CASES.c.order_id == oid)
         )
@@ -144,6 +153,8 @@ async def test_resolution_cancels_the_next_question(intake_env, refused):
         service, creator, case, "warn", "refused" if refused else "replied"
     )
     await deliver(service, bot)
+    label = "creator @example_creator" if refused else "creator"
+    assert f"{label} (контакт от " in bot.send_message.call_args.kwargs["text"]
     if not refused:
         await answer(service, client, case, "early", "yes")
     env["clock"].at += timedelta(days=2)
