@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -308,6 +309,76 @@ async def test_work_result_keeps_original_url_and_validates_feedback():
     )
     assert disputed["state"] == "problem"
     assert disputed["url"] == WORK_LINK
+
+
+def _result_callback(actor, data):
+    config = SimpleNamespace(webhook=SimpleNamespace(webhook_base_url=BASE))
+    identities = SimpleNamespace(get_user=AsyncMock(return_value=actor))
+    message = Mock(spec=Message, text="Результаты работ", reply_markup=None)
+    message.chat = SimpleNamespace(id=int(actor.external_id), type="private")
+    message.edit_text = AsyncMock()
+    message.answer = AsyncMock()
+    callback = SimpleNamespace(
+        message=message,
+        from_user=SimpleNamespace(id=message.chat.id),
+        answer=AsyncMock(),
+        data=data,
+    )
+    return callback, identities, config
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["client", "creator"])
+async def test_repeated_work_result_with_stale_message_saves_once(role):
+    results = Results()
+    pair = runtime._pair_key(results.order, results.creator.user_id)
+    callback, identities, config = _result_callback(
+        getattr(results, role), f"wr:w:{pair}"
+    )
+    message = callback.message
+    message.edit_text.side_effect = [
+        None,
+        TelegramBadRequest(
+            method=None,
+            message="Bad Request: message is not modified: "
+            "specified new message content and reply markup are the same",
+        ),
+    ]
+    for _ in range(2):
+        await runtime.handle_work_result(
+            callback, identities, config, results.service
+        )
+
+    # A fresh callback already contains the updated text and keyboard.
+    edit = message.edit_text.await_args
+    message.text = edit.args[0]
+    message.reply_markup = edit.kwargs["reply_markup"]
+    await runtime.handle_work_result(
+        callback, identities, config, results.service
+    )
+
+    assert results.rows[results.creator.user_id][f"{role}_answer"] == "worked"
+    assert results.writes == 1
+    assert callback.answer.await_count == 3
+    assert message.edit_text.await_count == 2
+    message.answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_work_result_propagates_other_telegram_edit_errors():
+    results = Results()
+    callback, identities, config = _result_callback(
+        results.creator, runtime.RESULTS_CALLBACK
+    )
+    callback.message.edit_text.side_effect = TelegramBadRequest(
+        method=None, message="Bad Request: message to edit not found"
+    )
+    with pytest.raises(TelegramBadRequest, match="message to edit not found"):
+        await runtime.handle_work_result(
+            callback, identities, config, results.service
+        )
+    callback.answer.assert_awaited_once_with()
+    callback.message.answer.assert_not_awaited()
 
 
 @pytest.mark.asyncio
