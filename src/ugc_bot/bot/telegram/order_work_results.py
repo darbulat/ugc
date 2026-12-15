@@ -9,6 +9,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from aiogram import Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import (
     CallbackQuery,
@@ -342,8 +343,15 @@ async def handle_work_result(
         await callback.answer("Не удалось открыть или сохранить результат.")
         return
     await callback.answer()
-    if message.text != text or message.reply_markup != markup:
+    if message.text == text and message.reply_markup == markup:
+        return
+    try:
         await message.edit_text(text, reply_markup=markup, parse_mode=None)
+    except TelegramBadRequest as exc:
+        # Another callback may already have applied this exact edit.
+        reason = exc.message.lower().removeprefix("bad request: ")
+        if reason.partition(":")[0] != "message is not modified":
+            raise
 
 
 async def _callback_view(service, principal, data, base, *, session):
