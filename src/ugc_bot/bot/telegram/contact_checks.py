@@ -29,6 +29,9 @@ from ugc_bot.bot.telegram.order_work_results import (
 )
 from ugc_bot.infrastructure.db.contact_checks import CASES, JOBS
 from ugc_bot.infrastructure.db.models import OrderModel, UserModel
+from ugc_bot.infrastructure.db.repositories.invite_handoff import (
+    public_telegram,
+)
 
 router = Router(name="contact_checks")
 logger = logging.getLogger(__name__)
@@ -175,7 +178,11 @@ async def claim(service):
             )
         )
         sent = handoff.contact_at.astimezone(ZoneInfo("Europe/Moscow"))
-        name = f"{creator.username[:80]} (контакт от {sent:%d.%m %H:%M:%S} мск)"
+        name = creator.username[:80].strip()
+        handle = public_telegram(creator.telegram)
+        if handle and handle.lower() not in name.lower().split():
+            name = f"{name} {handle}".strip()
+        name = f"{name} (контакт от {sent:%d.%m %H:%M:%S} мск)"
         return (
             case_id,
             kind,
