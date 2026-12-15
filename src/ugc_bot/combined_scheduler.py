@@ -20,6 +20,9 @@ from ugc_bot.collaboration_scheduler import run_loop as collaboration_loop
 from ugc_bot.config import load_config
 from ugc_bot.container import Container
 from ugc_bot.container.campaign_digest_factory import enabled as digest_enabled
+from ugc_bot.creator_reminder_scheduler import (
+    run_enabled as creator_reminder_loop,
+)
 from ugc_bot.exception_hooks import (
     install_asyncio_exception_handler,
     install_exception_hooks,
@@ -102,6 +105,20 @@ def _customer_tasks(config, container, bot) -> list[asyncio.Task]:
             )
         )
     order_config = getattr(config, "order", None)
+    if (
+        getattr(
+            getattr(config, "role_reminder", None),
+            "creator_registration_reminders_enabled",
+            False,
+        )
+        is True
+    ):
+        tasks.append(
+            asyncio.create_task(
+                creator_reminder_loop(config, container, bot),
+                name="creator-registration-reminders",
+            )
+        )
     if getattr(getattr(config, "db", None), "database_url", "").startswith(
         "postgresql"
     ):

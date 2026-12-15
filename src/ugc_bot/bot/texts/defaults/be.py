@@ -13,6 +13,11 @@ BE: dict[str, str] = {
     "btn_creator": "Я крэатар",
     "btn_advertiser": "Мне патрэбны UGC‑крэаторы",
     # Common buttons
+    "msg_creator_reminder_first": "Ваша анкета ў UMC захавана.",
+    "msg_creator_reminder_last": "Апошні напамін ад UMC. Да анкеты можна вярнуцца ў любы час.",
+    "msg_creator_reminder_terms": "Каб атрымліваць прапановы ад брэндаў, прачытайце ўмовы і прыміце іх, калі згодныя. Затым пацвердзіце Instagram. Калі ёсць пытанні, напішыце ў падтрымку.",
+    "msg_creator_reminder_instagram": "Засталося пацвердзіць Instagram. Націсніце кнопку ніжэй, каб атрымаць код і інструкцыю. Калі патрэбна дапамога, напішыце ў падтрымку.",
+    "btn_creator_review_terms": "Перайсці да ўмоў",
     "btn_support": "💬 Падтрымка",
     "btn_my_orders": "📂 Мае заказы",
     "btn_change_role": "Змена ролі",

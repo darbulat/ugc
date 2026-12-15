@@ -20,6 +20,8 @@ from ugc_bot.bot.telegram.handlers.advertiser_registration import (
     _advertiser_start_impl,
 )
 from ugc_bot.bot.telegram.handlers.keyboards import (
+    CALLBACK_BLOGGER_AGREE,
+    CALLBACK_BLOGGER_RESUME,
     CALLBACK_ORDER_AGREE,
     CALLBACK_PROFILE_AGREE,
 )
@@ -742,6 +744,85 @@ async def test_chat_consent_resumes_original_legacy_flow(
     finish.assert_awaited_once()
     store.record.assert_awaited_once_with(
         user.user_id, "registration", REGISTRATION_VERSION, "telegram"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial", ["expired", "agreements", "old_prompt"])
+async def test_reminder_consent_reopens_documents_without_accepting_them(
+    initial,
+):
+    from ugc_bot.application.services.bot_texts_service import BotTextsService
+
+    user = SimpleNamespace(
+        user_id=uuid4(), country="ru", status=UserStatus.ACTIVE
+    )
+    roles = SimpleNamespace(get_user=AsyncMock(return_value=user))
+    profiles = SimpleNamespace(
+        get_blogger_profile=AsyncMock(
+            return_value=SimpleNamespace(agreement_confirmed_at=None)
+        )
+    )
+    evidence = SimpleNamespace(
+        has=AsyncMock(return_value=False),
+        record=AsyncMock(),
+        legacy_confirmed=AsyncMock(return_value=False),
+        has_registration_record=AsyncMock(return_value=False),
+    )
+    state = FakeFSMContext()
+    if initial != "expired":
+        await state.set_state("BloggerRegistrationStates:agreements")
+    config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
+    messenger = FakeMessengerClient()
+    adapter = TelegramEventAdapter()
+    if initial == "old_prompt":
+        await state.update_data(
+            **{PENDING: {"action": "resume", "nonce": "old"}}
+        )
+        choice = PREFIX + "old"
+    else:
+        original = AsyncMock()
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+            await RegistrationConsentMiddleware()(
+                original,
+                Update(
+                    update_id=1,
+                    callback_query=_private_callback(CALLBACK_BLOGGER_RESUME),
+                ),
+                dict(
+                    state=state,
+                    raw_state=state.state,
+                    config=config,
+                    user_role_service=roles,
+                    messenger_client=messenger,
+                    event_adapter=adapter,
+                    legal_evidence=evidence,
+                ),
+            )
+        original.assert_not_awaited()
+        choice = messenger.sent_text[-1]["keyboard"].rows[0][0].callback_data
+    registration = AsyncMock()
+    await grant_registration_consent(
+        _private_callback(choice),
+        state,
+        config,
+        roles,
+        profiles,
+        BotTextsService(AsyncMock()),
+        None,
+        registration,
+        messenger,
+        adapter,
+        evidence,
+    )
+    evidence.record.assert_awaited_once()
+    registration.confirm_blogger_agreement.assert_not_awaited()
+    assert state.state == "BloggerRegistrationStates:agreements"
+    assert (await state.get_data())["user_id"] == str(user.user_id)
+    assert (
+        messenger.sent_text[-1]["keyboard"].rows[0][0].callback_data
+        == CALLBACK_BLOGGER_AGREE
     )
 
 

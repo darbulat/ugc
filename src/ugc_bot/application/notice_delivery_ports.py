@@ -51,6 +51,11 @@ class ReceiptCard:
     callbacks: tuple[ReceiptCallback, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class CreatorReminderCard(ReceiptCard):
+    """Only registration navigation and support actions are allowed."""
+
+
 class DeliveryFailure(Exception):
     """Safe error code, with uncertainty when the provider may have accepted."""
 
