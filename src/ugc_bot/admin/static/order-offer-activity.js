@@ -86,7 +86,8 @@
       }
       if (!response.ok) throw new Error('Offer activity request failed');
       const html = await response.text();
-      if (html !== previousHtml) {
+      // A polling refresh must not erase the operator's draft.
+      if (html !== previousHtml && !panel.querySelector('[data-contact-report][open]')) {
         const filter = panel.querySelector('[data-creator-filter][aria-pressed="true"]')?.dataset.creatorFilter;
         const search = panel.querySelector('[data-creator-search]');
         const query = search?.value || '';

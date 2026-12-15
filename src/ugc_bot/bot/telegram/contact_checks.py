@@ -1,0 +1,221 @@
+"""Private Telegram callbacks and restart-safe contact follow-ups."""
+
+import asyncio
+import logging
+from datetime import timedelta
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from aiogram import Router
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+from sqlalchemy import select, update
+
+from ugc_bot.application.contact_buttons import decode_contact
+from ugc_bot.application.services.contact_checks import (
+    answer,
+    contact,
+    enqueue,
+    report,
+)
+from ugc_bot.application.services.order_work_results import result_title
+from ugc_bot.bot.telegram.order_work_results import (
+    _principal,
+    build_work_results,
+)
+from ugc_bot.infrastructure.db.contact_checks import CASES, JOBS
+from ugc_bot.infrastructure.db.models import OrderModel, UserModel
+
+router = Router(name="contact_checks")
+logger = logging.getLogger(__name__)
+
+
+@router.callback_query(lambda query: (query.data or "").startswith("cc:"))
+async def handle_contact(
+    callback: CallbackQuery, user_role_service, order_work_results_service=None
+):
+    service = order_work_results_service
+    if (
+        not service
+        or not isinstance(callback.message, Message)
+        or callback.message.chat.id != callback.from_user.id
+    ):
+        await callback.answer("Откройте личный чат с ботом.")
+        return
+    principal = await _principal(callback.from_user, user_role_service)
+    data = callback.data or ""
+    try:
+        if not principal:
+            raise PermissionError
+        if data.startswith("cc:open:"):
+            result = await report(
+                service, *decode_contact(data), principal=principal
+            )
+        else:
+            _, kind, choice, key = data.split(":")
+            result = await answer(service, principal, UUID(key), kind, choice)
+    except (ValueError, PermissionError):
+        result = "Эта отметка недоступна."
+    await callback.answer(result, show_alert=True)
+
+
+def notice(kind, case_id, title, name):
+    buttons = []
+    if kind == "warn":
+        text = (
+            f"Заказ «{title}». Заказчик не может с вами связаться. "
+            "Пожалуйста, ответьте ему в течение 24 часов."
+        )
+        buttons = [
+            ("Я уже ответил", "replied"),
+            ("Не могу выполнить заказ", "refused"),
+        ]
+    elif kind == "refused":
+        text = (
+            f"Заказ «{title}». Блогер {name} сообщил, "
+            "что не может выполнить заказ."
+        )
+    else:
+        intro = (
+            "Блогер сообщил, что ответил."
+            if kind == "early"
+            else "Прошло 24 часа."
+        )
+        text = f"Заказ «{title}». {intro} Блогер {name} вышел на связь?"
+        buttons = [("Да", "yes"), ("Нет", "no")]
+    markup = (
+        InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text=label,
+                        callback_data=f"cc:{kind}:{action}:{case_id.hex}",
+                    )
+                ]
+                for label, action in buttons
+            ]
+        )
+        if buttons
+        else None
+    )
+    return text, markup
+
+
+async def claim(service):
+    async with service.transactions.transaction() as db:
+        now = service.clock.now()
+        job = (
+            (
+                await db.execute(
+                    select(JOBS)
+                    .join(CASES, CASES.c.id == JOBS.c.case_id)
+                    .where(JOBS.c.claimed_at.is_(None), JOBS.c.due_at <= now)
+                    .order_by(JOBS.c.due_at)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if job is None:
+            return None
+        case_id, kind = job["case_id"], job["kind"]
+        row = (
+            (await db.execute(select(CASES).where(CASES.c.id == case_id)))
+            .mappings()
+            .one()
+        )
+        await db.execute(
+            update(JOBS)
+            .where(JOBS.c.case_id == case_id, JOBS.c.kind == kind)
+            .values(claimed_at=now)
+        )
+        if row["outcome"] and kind != "refused":
+            return ()
+        handoff = await contact(db, row["order_id"], row["creator_id"])
+        if not handoff or handoff.client_id != row["client_id"]:
+            return ()
+        if kind == "warn":
+            await enqueue(db, case_id, "final", now + timedelta(hours=24))
+        if (
+            kind == "early"
+            and await db.scalar(
+                select(JOBS.c.due_at).where(
+                    JOBS.c.case_id == case_id, JOBS.c.kind == "final"
+                )
+            )
+            <= now
+        ):
+            return ()
+        creator = await db.get(UserModel, row["creator_id"])
+        user = (
+            creator
+            if kind == "warn"
+            else await db.get(UserModel, row["client_id"])
+        )
+        if (
+            not creator
+            or not user
+            or user.status not in {"active", "pause"}
+            or not (user.telegram_id or "").isascii()
+            or not user.telegram_id.isdigit()
+            or not 1 <= len(user.telegram_id) <= 19
+        ):
+            return ()
+        order = await db.get(OrderModel, row["order_id"])
+        title = result_title(
+            dict(
+                creator_offer_card=order.creator_offer_card,
+                offer_text=order.offer_text,
+            )
+        )
+        sent = handoff.contact_at.astimezone(ZoneInfo("Europe/Moscow"))
+        name = f"{creator.username[:80]} (контакт от {sent:%d.%m %H:%M:%S} мск)"
+        return (
+            case_id,
+            kind,
+            int(user.telegram_id),
+            *notice(kind, case_id, title, name),
+        )
+
+
+async def deliver(service, bot):
+    for _ in range(30):
+        prepared = await claim(service)
+        if prepared is None:
+            return
+        if not prepared:
+            continue
+        case_id, kind, chat, text, markup = prepared
+        # Commit the attempt first. Never resend after an ambiguous response.
+        try:
+            sent = await bot.send_message(
+                chat_id=chat, text=text, reply_markup=markup, parse_mode=None
+            )
+        except Exception as exc:
+            logger.warning("Contact notice unconfirmed: %s", type(exc).__name__)
+            continue
+        if sent.chat.id == chat:
+            async with service.transactions.transaction() as db:
+                await db.execute(
+                    update(JOBS)
+                    .where(JOBS.c.case_id == case_id, JOBS.c.kind == kind)
+                    .values(sent_at=service.clock.now())
+                )
+
+
+async def contact_loop(config, container, bot):
+    service = build_work_results(config, container.transaction_manager)
+    if service is None:
+        return
+    while True:
+        try:
+            await deliver(service, bot)
+        except Exception as exc:
+            logger.warning("Contact check scheduler: %s", type(exc).__name__)
+        await asyncio.sleep(30)

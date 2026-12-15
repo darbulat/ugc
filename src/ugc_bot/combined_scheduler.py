@@ -122,7 +122,14 @@ def _customer_tasks(config, container, bot) -> list[asyncio.Task]:
     if getattr(getattr(config, "db", None), "database_url", "").startswith(
         "postgresql"
     ):
+        from ugc_bot.bot.telegram.contact_checks import contact_loop
         from ugc_bot.bot.telegram.order_work_results import run_work_results
+
+        tasks.append(
+            asyncio.create_task(
+                contact_loop(config, container, bot), name="contact-checks"
+            )
+        )
 
         tasks.append(
             asyncio.create_task(

@@ -29,6 +29,9 @@
         <tr data-creator-row="{{ row.creator_id }}" data-creator-group="{{ row.group }}" data-creator-search-text="{{ row.name }} {{ row.contact.get('instagram') or '' }} {{ row.contact.get('telegram') or '' }} {{ row.contact.get('phone') or '' }} {{ row.reason or '' }} {% if row.search_contact %}{{ row.search_contact.get('name') or '' }} {{ row.search_contact.get('instagram') or '' }} {{ row.search_contact.get('telegram') or '' }}{% endif %}">
           <td data-label="Креатор">
             {% if row.profile_id %}<a class="order-detail__creator" href="{{ request.url_for('admin_user_card', user_id=row.profile_id).include_query_params(from_order=order_id, return_to=order_return_url(request)) }}">{{ row.name }}</a>{% else %}<strong class="order-detail__creator">{{ row.name }}</strong>{% endif %}
+            {% if row.history %}
+            <a class="badge {{ 'badge--alert' if row.history.alert }}" style="white-space:normal; text-align:left" href="{{ request.url_for('admin_user_card', user_id=row.creator_id).include_query_params(from_order=order_id) }}#contact-history">{{ row.history.summary }}</a>
+            {% endif %}
             <div class="order-detail__contacts">
               {% if row.contact.get('instagram') %}{{ instagram(row.contact.instagram, show_platform=true) }}{% endif %}
               {% if row.contact.get('telegram') %}{{ telegram(row.contact.telegram, show_platform=true) }}{% endif %}
@@ -80,6 +83,22 @@
             {% elif row.in_offer and workspace.transfer_count is not none %}<small>Ждёт передачи контактов</small>
             {% elif row.can_send %}<small>Ещё не передан</small>
             {% else %}<span class="muted">—</span>{% endif %}
+            {% if row.can_report %}
+              {% if row.incident %}<small>{{ row.incident.label }}</small>{% endif %}
+              {% if not row.incident or not row.incident.note %}
+              <details data-contact-report>
+                <summary>{{ 'Добавить заметку' if row.incident else 'Не отвечает' }}</summary>
+                <form method="post" action="{{ request.url_for('admin_contact_report', order_id=order_id, creator_id=row.creator_id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+                  <label>Заметка для команды
+                    <textarea name="note" rows="2" maxlength="500" style="width:100%" {% if row.incident %}required{% endif %}></textarea>
+                  </label>
+                  {% if not row.incident %}<small>Бот попросит блогера ответить и уточнит результат у заказчика.</small>{% endif %}
+                  <button type="submit" class="admin-button">{{ 'Сохранить заметку' if row.incident else 'Начать проверку' }}</button>
+                </form>
+              </details>
+              {% endif %}
+            {% endif %}
             {% if row.can_send %}
             <form method="post" action="{{ request.url_for('admin_send_creator_to_customer', order_id=order_id, creator_id=row.creator_id) }}" data-creator-transfer-form>
               <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">

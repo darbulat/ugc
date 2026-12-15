@@ -311,4 +311,8 @@ async def load_creator_workspace(session, order_id, activity, transfers):
         workspace["transfer_count"] = progress.transferred_count
         workspace["manual_count"] = progress.manual_count
         workspace["needed"] = order.bloggers_needed
+    if session.get_bind().dialect.name == "postgresql":
+        from ugc_bot.admin.contact_checks import annotate
+
+        await annotate(session, workspace["rows"], order_id)
     return workspace

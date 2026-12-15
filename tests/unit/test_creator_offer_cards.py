@@ -647,9 +647,21 @@ async def test_direct_response_notifies_the_preferred_address_once(
     assert address == ("980" if platform == MessengerType.TELEGRAM else "981")
     assert "Новый отклик" in card.text
     assert cover is None
-    assert [button.url for row in card.keyboard.rows for button in row] == [
-        "https://instagram.com/example_creator"
-    ]
+    from ugc_bot.application.contact_buttons import decode_contact
+
+    assert (
+        card.keyboard.rows[0][0].url == "https://instagram.com/example_creator"
+    )
+    if platform == MessengerType.TELEGRAM:
+        assert len(card.keyboard.rows) == 2
+        report = card.keyboard.rows[1][0]
+        assert report.text == "Не отвечает"
+        assert decode_contact(report.callback_data) == (
+            order.order_id,
+            creator.user_id,
+        )
+    else:
+        assert len(card.keyboard.rows) == 1
     harness.alternative.send_offer_card.assert_not_awaited()
     harness.interactions.reactivate_or_create_for_contacts_sent.assert_awaited_once_with(
         order_id=order.order_id,

@@ -51,6 +51,8 @@ def create_order_work_results_router(resolve_principal):
         except (PermissionError, ValueError):
             raise HTTPException(403, "order_work_result_forbidden") from None
 
+    register_contact_route(router, context)
+
     @router.post("/{order_id}/{creator_id}/answer")
     async def answer(
         request: Request,
@@ -78,3 +80,25 @@ def create_order_work_results_router(resolve_principal):
             raise HTTPException(409, "order_work_result_not_saved") from None
 
     return router
+
+
+def register_contact_route(router, context):
+    @router.post("/{order_id}/{creator_id}/contact")
+    async def report_missing_contact(
+        request: Request,
+        response: Response,
+        order_id: UUID,
+        creator_id: UUID,
+        body: SignedMiniAppRequest,
+    ):
+        from ugc_bot.application.services.contact_checks import report
+
+        service, principal = await context(request, response, body)
+        try:
+            return {
+                "message": await report(
+                    service, order_id, creator_id, principal=principal
+                )
+            }
+        except (ValueError, PermissionError):
+            raise HTTPException(403, "contact_unavailable") from None

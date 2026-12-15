@@ -175,6 +175,10 @@ def open_workspace(
         workspace = creator_workspace(
             card["responses_list"], activity, transfers, offer_price=1000
         )
+        if complimentary:
+            for row in workspace["rows"]:
+                row["can_report"] = row["delivered"]
+                row["history"] = {"alert": True, "summary": "Без ответа · 1"}
         workspace["picked_count"] = transfers.get("picked_count", picked)
         return dict(
             activity=deepcopy(activity),
@@ -257,6 +261,12 @@ def test_closed_complimentary_order_offers_only_reserve_handoffs(
     expect(page.get_by_text("Из них в резерве · 4")).to_be_visible()
     expect(page.get_by_text("Ждёт передачи контактов")).to_have_count(0)
     expect(page.locator("[data-creator-transfer-form]")).to_have_count(4)
+    expect(page.locator("[data-contact-report]")).to_have_count(12)
+    report = page.locator("[data-contact-report]").first
+    report.locator("summary").click()
+    report.locator("textarea").fill("Внутренняя заметка")
+    expect(report.locator("button")).to_have_text("Начать проверку")
+    expect(page.get_by_text("Без ответа · 1").first).to_be_visible()
     page.locator('[data-creator-filter="reserve"]').click()
     expect(
         page.get_by_role("button", name="Отправить заказчице", exact=True)

@@ -127,6 +127,11 @@ def _install_work_results(dispatcher, config, transactions, include_routers):
     if work_results is not None:
         dispatcher["order_work_results_service"] = work_results
         if include_routers:
+            from ugc_bot.bot.telegram.contact_checks import (
+                router as contact_router,
+            )
+
+            dispatcher.include_router(contact_router)
             dispatcher.include_router(order_work_results_router)
 
 

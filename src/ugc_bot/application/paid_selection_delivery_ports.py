@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from ugc_bot.application.contact_buttons import ContactCard, report_button
 from ugc_bot.application.creator_offer_cards import client_contact_links
 from ugc_bot.application.notice_delivery_ports import (
     DeliveryContact,
@@ -75,18 +76,25 @@ class SelectionDeliveryAttempt:
     @property
     def card(self) -> ReceiptCard | None:
         creator = self.source.get("creator_contact") or {}
+        creator_id = self.source.get("creator_id")
+        callbacks = (
+            (report_button(self.order_id, creator_id),)
+            if self.channel == "telegram" and creator_id
+            else ()
+        )
         if not creator.get("public_order_title"):
-            return None
+            return ContactCard(callbacks=callbacks) if callbacks else None
         links = client_contact_links(
             profile=self.source["instagram_url"],
             handle=creator.get("telegram"),
             locale=self.locale,
         )
-        return ReceiptCard(
+        return ContactCard(
             tuple(
                 ReceiptLink(label, url, style="primary" if index == 0 else None)
                 for index, (label, url) in enumerate(links)
-            )
+            ),
+            callbacks=callbacks,
         )
 
 
