@@ -311,6 +311,8 @@ async def test_public_offer_contact_card_reaches_client_once(delivery_env):
     links = message["reply_markup"].inline_keyboard
     assert links[0][0].url == "https://t.me/creator_work"
     assert links[1][0].url == env["interest"].instagram_url
+    assert links[2][0].text == "Не отвечает"
+    assert links[2][0].callback_data.startswith("cc:open:")
     (accepted,) = rows(env, "paid_selection_accepted_deliveries")
     assert accepted["provider_reference"].endswith(":7")
 

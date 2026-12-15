@@ -166,6 +166,9 @@
     var section = node('section');
     section.className = 'umc-order-card';
     section.append(node('h2', row.role === 'client' ? row.creator_name || 'Блогер' : row.title));
+    if (row.role === 'client' && row.contact_at) {
+      section.append(node('small', 'Контакт передан ' + new Date(row.contact_at).toLocaleString('ru-RU')));
+    }
     section.append(node('p', states[row.state]));
     if (row.url) {
       var material = link(row.url);
@@ -178,7 +181,7 @@
     var materialForm = null;
     feedback.className = 'error';
     feedback.setAttribute('role', 'alert');
-    async function submit(payload) {
+    async function submit(payload, reportContact) {
       var current = context;
       if (!current || !current.isCurrent() || section.getAttribute('aria-busy') === 'true') return;
       section.setAttribute('aria-busy', 'true');
@@ -186,8 +189,12 @@
       controls.forEach(function (control) { control.disabled = true; });
       feedback.textContent = '';
       try {
-        var path = '/work-results/' + row.order_id + '/' + row.creator_id + '/answer';
+        var path = '/work-results/' + row.order_id + '/' + row.creator_id + (reportContact ? '/contact' : '/answer');
         var updated = await current.request(path, payload);
+        if (reportContact) {
+          if (context === current && current.isCurrent()) panel.replaceChildren(node('p', updated.message));
+          return;
+        }
         if (context === current && current.isCurrent()) section.replaceWith(card(updated));
       } catch (error) {
         if (context === current && current.isCurrent() && section.isConnected) {
@@ -213,6 +220,9 @@
         var allowWithoutLink = row.role === 'client' ? 'Принять работу' : 'Материал уже у заказчика';
         panel.replaceChildren(button(allowWithoutLink, function () { submit({answer: 'worked'}); }));
         if (!row.url) panel.prepend(materialForm);
+      } else if (action === 'contact' && row.role === 'client') {
+        panel.replaceChildren(node('p', 'Бот попросит блогера ответить и уточнит у вас результат.'),
+          button('Сообщить о проблеме', function () { submit({}, true); }));
       } else if (action === 'not_agreed' || action === 'problem') {
         panel.replaceChildren(reasonForm(action, row, submit));
       } else if (action === 'working') {
@@ -235,6 +245,7 @@
       section.append(button('Ещё работаем', function () { submit({answer: 'working'}); }));
       option('Не состоялась', 'not_agreed');
     }
+    if (row.role === 'client') option('Не отвечает', 'contact');
     option('Есть проблема', 'problem');
     if (row.answer === 'worked') {
       var ratings = node('div');

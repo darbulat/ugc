@@ -1119,11 +1119,16 @@ async def _send_contact_immediately(
     tg_client = telegram_messenger_client or messenger_client
     adv_warning = t_adv.get("msg_advertiser_contacts_warning", "")
     if advertiser and advertiser.telegram_id:
+        from ugc_bot.application.contact_buttons import report_button
+
+        button = report_button(order.order_id, blogger_id)
+        rows = list(open_profile_kb.rows) if open_profile_kb else []
+        rows.append([Button(button.label, callback_data=button.data)])
         await _deliver_to_recipient(
             tg_client,
             chat_id=advertiser.telegram_id,
             text=contact_text,
-            keyboard=open_profile_kb,
+            keyboard=Keyboard(kind=KeyboardKind.INLINE, rows=rows),
             order_id=order.order_id,
             response_count=response_count,
             warning_text=adv_warning,

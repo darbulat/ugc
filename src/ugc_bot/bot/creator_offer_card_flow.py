@@ -458,11 +458,20 @@ class CreatorOfferCardFlow:
         links = client_contact_links(
             profile=profile_url, handle=user.telegram, locale=locale
         )
+        from ugc_bot.application.contact_buttons import report_button
+
+        rows = [[Button(label, url=url)] for label, url in links]
+        if (
+            channel == MessengerType.TELEGRAM
+            and recipient.user_id == order.advertiser_id
+        ):
+            button = report_button(order.order_id, user.user_id)
+            rows.append([Button(button.label, callback_data=button.data)])
         card = OfferCard(
             f"<b>{escape(title)}</b>\n{escape(body)}",
             Keyboard(
                 KeyboardKind.INLINE,
-                [[Button(label, url=url)] for label, url in links],
+                rows,
             ),
         )
         try:

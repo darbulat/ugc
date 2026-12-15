@@ -1068,6 +1068,9 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
             elif path.endswith("/work-results/list"):
                 assert route.request.post_data_json["order_id"] == ORDER
                 route.fulfill(json=[self.row()])
+            elif path.endswith(f"/work-results/{ORDER}/{creator}/contact"):
+                assert "answer" not in route.request.post_data_json
+                route.fulfill(json={"message": "Отметка сохранена"})
             elif path.endswith(f"/work-results/{ORDER}/{creator}/answer"):
                 self.answer_calls.append(route.request.post_data_json["answer"])
                 route.fulfill(json=self.row())
@@ -1098,6 +1101,10 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
     expect(card.get_by_role("link", name="Открыть материал")).to_have_attribute(
         "href", "https://example.test/clip"
     )
+    card.get_by_role("button", name="Не отвечает", exact=True).click()
+    card.get_by_role("button", name="Сообщить о проблеме").click()
+    expect(card.get_by_text("Отметка сохранена")).to_be_visible()
+    assert not network.answer_calls
     card.get_by_role("button", name="Принять работу", exact=True).click()
     card.get_by_role("button", name="Принять работу", exact=True).last.click()
     expect(card.get_by_role("button", name="5", exact=True)).to_be_visible()

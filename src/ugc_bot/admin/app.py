@@ -1379,6 +1379,9 @@ async def _render_user_card_page(
     user_card = await dashboard_service.get_user_card(user_id, pages)
     if user_card is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
+    from ugc_bot.admin.contact_checks import user_history
+
+    contact_history = await user_history(request, user_id)
     evidence = await dashboard_service.legal_evidence().history(user_id)
     order_url = _customer_order_url(request)
     directory_url = safe_admin_return_to(request.query_params.get("return_to"))
@@ -1399,6 +1402,7 @@ async def _render_user_card_page(
         "user_card.html",
         {
             "user": user_card,
+            "contact_history": contact_history,
             "legal_evidence": evidence,
             "legal_action_token": _admin_action_token(request),
             "user_status_labels": _USER_STATUS_LABELS,
@@ -4688,6 +4692,9 @@ def create_admin_app() -> FastAPI:
         container.transaction_manager,
         instagram_offer_check=instagram_offer_check,
     )
+    from ugc_bot.admin.contact_checks import register_contact_checks
+
+    register_contact_checks(app, auth, _require_action_token)
     register_managers(app, auth, engine, templates, _require_action_token)
     register_order_review(app, auth, engine, templates, _require_action_token)
     from ugc_bot.bot.telegram.order_work_results import build_work_results

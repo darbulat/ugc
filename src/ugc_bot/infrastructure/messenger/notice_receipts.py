@@ -29,6 +29,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
+from ugc_bot.application.contact_buttons import ContactCard, decode_contact
 from ugc_bot.application.notice_delivery_ports import (
     CreatorReminderCard,
     DeliveryFailure,
@@ -103,6 +104,17 @@ def _retry_after_seconds(value: str | None) -> int | None:
 
 def _card(message: ReceiptMessage) -> ReceiptCard | None:
     card = getattr(message, "card", None)
+    if isinstance(card, ContactCard):
+        try:
+            for button in card.callbacks:
+                decode_contact(button.data)
+                if not button.label.strip():
+                    raise ValueError
+        except ValueError:
+            raise DeliveryFailure(
+                "receipt_callback_invalid", uncertain=False
+            ) from None
+        return card
     allowed = (
         {"blogger:resume", "profile:confirm_ig", "support", "support:chat"}
         if isinstance(card, CreatorReminderCard)

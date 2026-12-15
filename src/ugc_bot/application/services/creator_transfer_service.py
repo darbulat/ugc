@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+from ugc_bot.application.contact_buttons import ContactCard, report_button
 from ugc_bot.application.creator_offer_cards import (
     client_contact_links,
     client_contact_text,
@@ -80,8 +81,9 @@ class CreatorTransferService:
             message = TransferMessage(
                 str(attempt["address"]),
                 text,
-                ReceiptCard(
-                    tuple(ReceiptLink(label, url) for label, url in links)
+                ContactCard(
+                    tuple(ReceiptLink(label, url) for label, url in links),
+                    (report_button(order_id, creator_id),),
                 ),
             )
             receipt = await self.transport.send(message)

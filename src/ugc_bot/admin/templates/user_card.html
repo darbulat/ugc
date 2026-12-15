@@ -42,6 +42,19 @@
       </div>
       <span class="people-pill{% if user.status_label|default(user.status) == 'active' %} people-pill--active{% elif user.status_label|default(user.status) == 'bot_blocked' %} people-pill--alert{% endif %}">{{ user_status_labels.get(user.status_label|default(user.status), user.status) }}</span>
     </header>
+    {% if contact_history %}
+    <section class="people-panel" id="contact-history" style="overflow-wrap:anywhere">
+      <h2>История связи и отзывов</h2>
+      <p>{{ contact_history.summary }}</p>
+      {% for entry in contact_history.entries %}
+        <p>{{ entry.at|admin_date }} · {{ order_link(entry.order_id, entry.title) }} · <strong>{{ entry.label }}</strong>
+        {% if entry.details %}<br>{{ entry.details }}{% endif %}
+        {% if entry.creator_at %}<br>Ответ блогера · {{ entry.creator_at|admin_date }}{% endif %}
+        {% if entry.closed_at %}<br>Итог зафиксирован · {{ entry.closed_at|admin_date }}{% endif %}
+        {% if entry.note %}<br>Заметка команды · {{ entry.noted_at|admin_date }} · {{ entry.note }}{% endif %}</p>
+      {% endfor %}
+    </section>
+    {% endif %}
 
     <section class="people-panel" id="legal-evidence" aria-labelledby="legal-evidence-title">
       <h2 id="legal-evidence-title">Согласия и документы</h2>

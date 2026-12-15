@@ -6,6 +6,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import timedelta
 from re import fullmatch
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -261,7 +262,7 @@ def _list_keyboard(rows, page, order_id=None):
     for row in rows[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]:
         title = row["title"]
         if row["role"] == "client":
-            title = f"{title} · {row['creator_name'] or 'Блогер'}"
+            title = f"{row['creator_name'] or 'Блогер'} · {title}"
         key = _pair_key(row["order_id"], row["creator_id"])
         buttons.append(
             [
@@ -385,7 +386,17 @@ async def _callback_view(service, principal, data, base, *, session):
     text = f"{row['title']}\n{LABELS[row['state']]}"
     if row["role"] == "client":
         text += f"\n{row['creator_name'] or 'Блогер'}"
+        if row.get("contact_at"):
+            sent = row["contact_at"].astimezone(ZoneInfo("Europe/Moscow"))
+            text += f"\nКонтакт передан {sent:%d.%m.%Y %H:%M:%S} мск"
     buttons = _action_rows(base, order_id, creator_id, row["role"])
+    if row["role"] == "client":
+        from ugc_bot.application.contact_buttons import report_button
+
+        button = report_button(order_id, creator_id)
+        buttons.append(
+            [InlineKeyboardButton(text=button.label, callback_data=button.data)]
+        )
     if row["url"]:
         buttons.pop(0)
     buttons.append(
