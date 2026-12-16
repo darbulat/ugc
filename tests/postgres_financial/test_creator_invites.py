@@ -21,6 +21,7 @@ from tests.postgres_financial.test_telegram_order_summary import (
     intake_env,
     paid_order,
 )
+from ugc_bot.admin.offer_visitors import order_visitors
 from ugc_bot.application.native_principal_ports import (
     AuthenticatedMessengerPrincipal,
 )
@@ -104,6 +105,12 @@ async def test_contact_via_scoped_invite_after_deadline(intake_env):
             "https://instagram.com/from_database",
             clock.now(),
         )
+    await service.open_invite(known, known_creator)
+    async with summary.transactions.transaction() as session:
+        [visit] = await order_visitors(session, order_id)
+        assert visit["user_id"] == known_creator
+        assert visit["stage"] == "Открыл приглашение"
+        assert await order_visitors(session, uuid4()) == []
     clock.at = deadline + timedelta(minutes=1)
     telegram_user = FakeUser(123, "from_instagram", "Креатор")
     message = FakeMessage(user=telegram_user)
@@ -151,6 +158,11 @@ async def test_contact_via_scoped_invite_after_deadline(intake_env):
     replay = await service.accept(external, external_creator)
     assert interest == replay and interest.paid_item_id == first
     assert (await service.accept(known, known_creator)).paid_item_id == second
+    async with summary.transactions.transaction() as session:
+        visitors = await order_visitors(session, order_id)
+        assert [
+            v["stage"] for v in visitors if v["user_id"] == known_creator
+        ] == ["Откликнулся"]
     with Session(engine) as db:
         assert (
             db.scalar(

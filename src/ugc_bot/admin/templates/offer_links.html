@@ -30,10 +30,42 @@
   </form>
 {% endmacro %}
 <section class="card order-detail__section" id="offer-links">
+  {% if offer_links.link %}
   <h2>Пригласить креаторов</h2>
   <p>Общая ссылка на заказ. После подтверждения Instagram подходящий креатор получит карточку в Telegram.</p>
   {{ copy_link(offer_links.link, 'Общая ссылка на заказ') }}
   <p class="muted">Карточек отправлено по ссылкам · {{ offer_links.sent }}</p>
+  {% endif %}
+  {% set visitors = offer_links.visitors|default([]) %}
+  <details class="offer-visitors" id="offer-visitors">
+    <summary>Перешли по ссылке · {{ visitors|length }}</summary>
+    <p class="muted">Здесь видны те, кто запустил бота по ссылке заказа. У каждого креатора одна строка. Обновите страницу, чтобы увидеть изменения.</p>
+    {% if visitors %}
+      <label>Этап
+        <select data-visit-filter>
+          <option value="">Все этапы · {{ visitors|length }}</option>
+          {% for stage, group in visitors|groupby('stage') %}
+            <option value="{{ stage }}">{{ stage }} · {{ group|length }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <ul class="offer-visitors__list">
+      {% for person in visitors %}
+        <li data-visit-stage="{{ person.stage }}">
+          <div>
+            <a class="order-detail__creator" href="{{ request.url_for('admin_user_card', user_id=person.user_id) }}">{{ person.name or ('@' ~ person.alias if person.alias else 'Профиль креатора') }}</a>
+            {% if person.name and person.alias %}<span class="muted">@{{ person.alias }}</span>{% endif %}
+            {% if person.instagram %}<div><a href="{{ person.instagram[0] }}" target="_blank" rel="noopener noreferrer">Instagram @{{ person.instagram[1] }}</a></div>{% endif %}
+          </div>
+          <div><strong>{{ person.stage }}</strong><div class="muted">{{ person.opened_at|admin_date }}</div></div>
+          {% if person.url %}
+            <a class="admin-button" href="{{ person.url }}" target="_blank" rel="noopener noreferrer">{{ 'Написать в Telegram' if person.alias else 'Открыть профиль Telegram' }}</a>
+          {% else %}<span class="muted">Telegram недоступен</span>{% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+  </details>
   {% if link_status %}<p role="status">{{ link_status }}</p>{% endif %}
   {% if offer_links.direct %}
   <details {% if link_status %}open{% endif %}>
@@ -51,6 +83,12 @@
   {% endif %}
 </section>
 <script>
+document.querySelector('#offer-visitors [data-visit-filter]')?.addEventListener('change', event => {
+  const stage = event.target.value;
+  document.querySelectorAll('#offer-visitors [data-visit-stage]').forEach(row => {
+    row.hidden = Boolean(stage && row.dataset.visitStage !== stage);
+  });
+});
 document.getElementById('offer-links').addEventListener('click', async event => {
   const button = event.target.closest('[data-copy-link]');
   if (!button) return;

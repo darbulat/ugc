@@ -365,6 +365,25 @@ def test_direct_order_link_and_separate_handoff(page):
             link="https://t.me/example_bot?start=offer_demo",
             sent=1,
             direct=True,
+            visitors=[
+                dict(
+                    user_id=uuid4(),
+                    name="Аня",
+                    alias="example_demo",
+                    stage="Анкета не заполнена",
+                    opened_at="today",
+                    url="https://t.me/example_demo",
+                ),
+                dict(
+                    user_id=uuid4(),
+                    name="Оля",
+                    alias=None,
+                    stage="Не подтвердил Instagram",
+                    opened_at="today",
+                    url="tg://user?id=42",
+                    instagram=("https://instagram.com/demo", "demo"),
+                ),
+            ],
             leads=[
                 dict(
                     state="saved",
@@ -391,6 +410,19 @@ def test_direct_order_link_and_separate_handoff(page):
     }""")
     page.locator("[data-copy-link]").first.click()
     assert page.evaluate("window.copied").endswith("offer_demo")
+    page.get_by_text("Перешли по ссылке · 2").click()
+    visitors = page.locator("#offer-visitors")
+    expect(visitors.get_by_text("Написать в Telegram")).to_have_attribute(
+        "href", "https://t.me/example_demo"
+    )
+    visitors.locator("select").select_option("Не подтвердил Instagram")
+    expect(visitors.get_by_text("Аня")).to_be_hidden()
+    expect(visitors.get_by_text("Instagram @demo")).to_be_visible()
+    expect(visitors.get_by_text("Открыть профиль Telegram")).to_have_attribute(
+        "href", "tg://user?id=42"
+    )
+    visitors.locator("select").select_option("")
+    expect(visitors.get_by_text("Аня")).to_be_visible()
     page.get_by_text("Добавить креатора вручную").click()
     page.locator("[data-copy-link]").last.click()
     assert page.evaluate("window.copied").endswith("author_demo")
