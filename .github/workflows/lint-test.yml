@@ -24,7 +24,7 @@ env:
 jobs:
   lint:
     name: Static checks
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +49,7 @@ jobs:
 
   migrations:
     name: Verify PostgreSQL migrations
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     services:
       db_test:
         image: postgis/postgis:16-3.4
@@ -97,7 +97,7 @@ jobs:
 
   test-shards:
     name: Test shard ${{ matrix.shard }}/4
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -227,7 +227,7 @@ jobs:
 
   admin-image-import:
     name: Admin image import and alert isolation
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
