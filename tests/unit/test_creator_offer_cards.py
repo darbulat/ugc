@@ -409,7 +409,7 @@ def test_barter_reward_breakdown_and_rules_are_consistent(order):
     assert "<b>4 билета</b> за рилс" in initial.text
     assert "Авторы из Казани" in initial.text
     assert [item.text for item in initial.keyboard.rows[1]] == [
-        "Бриф",
+        "Подробнее",
         "Пропустить",
     ]
     brief = render_full_offer_brief(concert, "ru")
@@ -459,7 +459,7 @@ async def test_unknown_action_and_analytics_failure_keep_flow_usable(
     await flow.handle(click(order, "brief"))
     offer_session.receipts.record_card_action.assert_awaited_once()
     assert (
-        "Короткий бриф"
+        "Что нужно сделать"
         in offer_session.messenger.edit_offer_card.call_args.args[2].text
     )
 
@@ -1202,13 +1202,16 @@ async def test_admin_created_order_has_public_card_draft(order):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [OrderStatus.ACTIVE, OrderStatus.CLOSED])
 @pytest.mark.parametrize("channel", [MessengerType.TELEGRAM, MessengerType.MAX])
+@pytest.mark.parametrize("price", [0, 3000])
 async def test_offer_card_opens_price_entry(
-    order, offer_session, status, channel
+    order, offer_session, status, channel, price
 ):
     flow = offer_session.flow
     flow.orders.get_by_id.return_value = replace(
         order,
         status=status,
+        price=price,
+        creator_offer_card={**order.creator_offer_card, "barter": "Билеты"},
         offer_reserve_until=datetime.now(timezone.utc) + timedelta(hours=72),
     )
     start = AsyncMock()
@@ -1217,13 +1220,20 @@ async def test_offer_card_opens_price_entry(
     await flow.handle(click(order, "s_price", channel))
     start.assert_awaited_once_with(order.order_id)
     flow.dispatch.record_skip.assert_not_awaited()
-    offer_session.messenger.edit_offer_card.assert_not_awaited()
-    self_message = offer_session.messenger.send_text.call_args.kwargs
-    assert self_message["text"] == "msg_enter_desired_price"
+    offer_session.messenger.send_text.assert_not_awaited()
+    card = offer_session.messenger.edit_offer_card.call_args.args[2]
+    assert "Напиши сумму в рублях" in card.text
+    assert ("Например, 1000" in card.text) is (price == 0)
     assert (
-        self_message["keyboard"].rows[0][0].callback_data
-        == f"orr_cancel:{order.order_id}"
+        card.keyboard.rows[0][0].callback_data
+        == f"offer_card:skip:{order.order_id}"
     )
+    skip = render_public_offer(flow.orders.get_by_id.return_value, "ru", "skip")
+    assert "Предложить свою цену" in skip.keyboard.rows[0][0].text
+    flow.leave_price_entry = AsyncMock()
+    await flow.handle(click(order, "open", channel))
+    flow.leave_price_entry.assert_awaited_once_with(order.order_id)
+    flow.dispatch.record_skip.assert_not_awaited()
 
 
 @pytest.mark.asyncio

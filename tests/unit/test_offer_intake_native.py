@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -23,6 +24,7 @@ from ugc_bot.application.messenger.dto import (
 from ugc_bot.application.services.offer_dispatch_service import (
     OfferDispatchService,
 )
+from ugc_bot.bot.creator_offer_card_flow import leave_card_price
 from ugc_bot.bot.max.handlers import offer_responses as max_handlers
 from ugc_bot.bot.telegram.handlers import offer_responses as telegram_handlers
 from ugc_bot.domain.entities import Order, User
@@ -79,6 +81,93 @@ def native_offer():
     return SimpleNamespace(
         order=order, user=user, users=users, profiles=profiles, limiter=limiter
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("channel", [MessengerType.TELEGRAM, MessengerType.MAX])
+async def test_barter_price_is_a_single_counteroffer(
+    native_offer, channel, bot_texts_service, config, event_adapter
+):
+    env = native_offer
+    order = replace(env.order, price=0, offer_reserve_until=None)
+    orders, offers, outbox = (
+        InMemoryOrderRepository(),
+        InMemoryOfferDispatchRepository(),
+        InMemoryOutboxRepository(),
+    )
+    await orders.save(order)
+    await offers.record_sent(order.order_id, env.user.user_id)
+    service = OfferDispatchService(
+        InMemoryUserRepository(),
+        InMemoryBloggerProfileRepository(),
+        orders,
+        offers,
+        InMemoryInteractionRepository(),
+        outbox_repo=outbox,
+    )
+    state = FakeFSMContext()
+    messenger = AsyncMock()
+    handlers = (
+        telegram_handlers if channel == MessengerType.TELEGRAM else max_handlers
+    )
+
+    async def begin():
+        await handlers._begin_price_entry(
+            state, order.order_id, card_message_id="321"
+        )
+
+    await begin()
+    waiting = await state.get_state()
+    await leave_card_price(state, waiting, uuid4())
+    assert await state.get_state() == waiting
+    await leave_card_price(state, waiting, order.order_id)
+    assert not await state.get_data()
+    assert not await offers.exists_responded(order.order_id, env.user.user_id)
+
+    async def submit(text):
+        if channel == MessengerType.TELEGRAM:
+            await handlers.handle_desired_price(
+                FakeMessage(text, user=FakeUser(42)),
+                state,
+                env.users,
+                service,
+                bot_texts_service,
+                config,
+                messenger_client=messenger,
+                event_adapter=event_adapter,
+            )
+        else:
+            await handlers.handle_desired_price(
+                IncomingMessage("42", IncomingUser("42", channel), text=text),
+                dict(
+                    messenger_client=messenger,
+                    user_role_service=env.users,
+                    offer_dispatch_service=service,
+                    bot_texts_service=bot_texts_service,
+                    state_store=state,
+                    config=config,
+                ),
+            )
+
+    await begin()
+    for bad in ("0", "-1", "NaN", "100000000", "0.001"):
+        await submit(bad)
+        assert await state.get_data()
+        assert not await offers.exists_responded(
+            order.order_id, env.user.user_id
+        )
+    await submit("1 000 ₽")
+    assert not await state.get_data()
+    assert messenger.edit_offer_card.call_args.args[1] == "321"
+    assert "1 000" in messenger.edit_offer_card.call_args.args[2].text
+    await begin()
+    await submit("2000")
+    events = await outbox.get_pending_events()
+    assert len(events) == 1
+    assert Decimal(events[0].payload["amount"]) == 1000
+    assert not (await offers.list_responses_by_blogger(env.user.user_id))[
+        0
+    ].accepted
 
 
 @pytest.mark.asyncio

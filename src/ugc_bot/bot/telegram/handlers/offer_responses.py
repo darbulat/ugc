@@ -3,7 +3,6 @@
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
-from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -42,6 +41,9 @@ from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
 from ugc_bot.bot.creator_offer_card_flow import (
     CreatorOfferCardFlow,
+    finish_card_price,
+    invalid_offer_price,
+    leave_card_price,
     prompt_offer_price,
     send_legacy_offer_confirmation,
 )
@@ -53,6 +55,7 @@ from ugc_bot.bot.telegram.handlers.utils import (
     send_with_retry,
 )
 from ugc_bot.config import AppConfig
+from ugc_bot.domain.counteroffer import parse_counteroffer
 from ugc_bot.domain.entities import Order, User
 from ugc_bot.domain.enums import MessengerType, OrderType, RejectionReason
 from ugc_bot.domain.offer_intake import intake_open, reserve_notice
@@ -115,7 +118,12 @@ async def handle_creator_offer_card(
         messenger,
         user_locale,
         offer_response_rate_limiter,
-        start_price_entry=partial(_begin_price_entry, state),
+        start_price_entry=partial(
+            _begin_price_entry, state, card_message_id=incoming.message_id
+        ),
+        leave_price_entry=partial(
+            leave_card_price, state, OfferSkipStates.waiting_desired_price
+        ),
     )
     direct = await flow.handle(incoming)
     if direct:
@@ -149,10 +157,14 @@ class OfferSkipStates(StatesGroup):
     waiting_desired_price = State()
 
 
-async def _begin_price_entry(state: FSMContext, order_id: UUID) -> None:
+async def _begin_price_entry(
+    state: FSMContext, order_id: UUID, *, card_message_id: str | None = None
+) -> None:
     await state.set_state(OfferSkipStates.waiting_desired_price)
     await state.update_data(
-        order_id=str(order_id), reason=RejectionReason.LOW_PRICE.value
+        order_id=str(order_id),
+        reason=RejectionReason.LOW_PRICE.value,
+        card_message_id=card_message_id,
     )
 
 
@@ -616,24 +628,11 @@ async def handle_desired_price(
     offer_price, max_price = bounds
     currency = config.market.currency_symbol
 
-    try:
-        value = Decimal(message.text.strip().replace(",", "."))
-    except (InvalidOperation, ValueError):
-        msg_tpl = await bot_texts_service.get("msg_invalid_price", locale)
-        msg = msg_tpl.format(min=offer_price, max=max_price, currency=currency)
-        await messenger_client.send_text(
-            chat_id=str(message.chat.id),
-            text=msg,
+    value = parse_counteroffer(message.text, offer_price, max_price)
+    if value is None:
+        msg = await invalid_offer_price(
+            bot_texts_service, locale, offer_price, max_price, currency
         )
-        return
-
-    if (
-        not value.is_finite()
-        or not offer_price < value <= max_price
-        or round(value, 2) <= offer_price
-    ):
-        msg_tpl = await bot_texts_service.get("msg_invalid_price", locale)
-        msg = msg_tpl.format(min=offer_price, max=max_price, currency=currency)
         await messenger_client.send_text(
             chat_id=str(message.chat.id),
             text=msg,
@@ -663,6 +662,10 @@ async def handle_desired_price(
     )
     await state.clear()
 
+    if await finish_card_price(
+        messenger_client, str(message.chat.id), data, result, currency, locale
+    ):
+        return
     if result.intake_closed is True:
         response = await bot_texts_service.get(
             "msg_offer_intake_closed", locale

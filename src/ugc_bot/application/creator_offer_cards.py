@@ -142,7 +142,11 @@ _FORMAT = {
     OrderType.STORIES: ("Сторис", "Stories"),
 }
 _REASONS = {
-    "price": (RejectionReason.LOW_PRICE, "Низкая цена", "Low pay"),
+    "price": (
+        RejectionReason.LOW_PRICE,
+        "💰 Предложить свою цену",
+        "💰 Suggest a fee",
+    ),
     "format": (
         RejectionReason.WRONG_FORMAT,
         "Формат не подходит",
@@ -186,7 +190,11 @@ def reward(order: Order, ru: bool) -> str:
 
 
 def _reward_lines(order: Order, card: dict[str, str], ru: bool) -> str:
-    lines = [f"<b>{escape(reward(order, ru))}</b>"]
+    icon = "💰" if order.price > 0 else "🎁"
+    extra = ""
+    if order.price > 0 and card.get("barter"):
+        extra = " + бартер" if ru else " + barter"
+    lines = [f"{icon} <b>{escape(reward(order, ru))}{extra}</b>"]
     labels = (
         ("barter_story", "за сторис" if ru else "for a story"),
         ("barter_reel", "за рилс" if ru else "for a reel"),
@@ -208,20 +216,49 @@ def _reward_lines(order: Order, card: dict[str, str], ru: bool) -> str:
     return "\n".join(lines)
 
 
+def _price_prompt(order: Order, ru: bool) -> list[str]:
+    currency = "рублях" if order.currency == "RUB" else escape(order.currency)
+    if ru:
+        hint = (
+            f"Укажи больше {escape(reward(order, ru))}."
+            if order.price > 0
+            else "Например, 1000."
+        )
+        return [
+            f"<b>Напиши сумму в {currency}.</b> {hint}",
+            "",
+            "Если отправишь цену, ты откажешься от исходных условий. "
+            "Если предложение подойдёт, с тобой свяжутся.",
+        ]
+    hint = (
+        f"Enter more than {escape(reward(order, ru))}."
+        if order.price > 0
+        else "For example, 1000."
+    )
+    return [
+        f"Enter your fee in {escape(order.currency)}. {hint}",
+        "",
+        "Submitting a fee declines the original terms. "
+        "We'll contact you if your proposal works.",
+    ]
+
+
 def _state_content(
     order: Order, card: dict[str, str], view: str, ru: bool
 ) -> tuple[str, list[str]]:
     title = card["title"]
     if view == "open":
-        lines = [_reward_lines(order, card, ru), "", escape(card["task"]), ""]
-        lines += [
-            ("<b>Срок</b> · " if ru else "<b>Deadline</b> · ")
-            + escape(card["deadline"]),
-            ("<b>Где используют</b> · " if ru else "<b>Use</b> · ")
-            + escape(card["usage"]),
+        lines = [
+            _reward_lines(order, card, ru),
+            "",
+            "<b>Что снять</b>" if ru else "<b>What to create</b>",
+            escape(card["task"]),
+            "",
         ]
         for field, label in (
             ("eligibility", "Кому подойдёт" if ru else "Eligibility"),
+            ("deadline", "Срок" if ru else "Deadline"),
+            ("usage", "Где используют" if ru else "Use"),
             ("sender_name", "Заказчик" if ru else "Client"),
             ("brand", "Бренд" if ru else "Brand"),
         ):
@@ -229,9 +266,16 @@ def _state_content(
                 lines.append(f"<b>{label}</b> · {escape(card[field])}")
         return title, lines
     if view == "brief":
-        return ("Короткий бриф" if ru else "Brief"), [
+        return ("Что нужно сделать" if ru else "Brief"), [
             escape(card.get("brief") or card["task"])
         ]
+    if view == "s_price":
+        return (
+            "За какую сумму ты готов выполнить заказ?"
+            if ru
+            else "What fee would you accept?",
+            _price_prompt(order, ru),
+        )
     if view == "safe":
         return (
             "Безопасная работа" if ru else "Work safely",
@@ -246,10 +290,11 @@ def _state_content(
             "Confirm to accept the terms and share your profile and contact.",
         ),
         "skip": (
-            "Почему пропускаешь?",
-            "Выбери причину.",
+            "Почему не подходит заказ?",
+            "Если дело в оплате, предложи свою цену. "
+            "Остальные варианты сразу пропустят заказ.",
             "Why skip?",
-            "Choose a reason.",
+            "Suggest a fee or choose another reason to skip this order.",
         ),
         "skipped": ("Оффер пропущен", "", "Offer skipped", ""),
         "reserve": (
@@ -267,6 +312,15 @@ def _state_content(
     }
     headline, detail = variants[view][0:2] if ru else variants[view][2:4]
     if view == "confirm":
+        if order.price <= 0:
+            headline = (
+                "Подтверди отклик на бартер"
+                if ru
+                else "Confirm barter response"
+            )
+            detail = (
+                "Без денежной оплаты. " if ru else "No cash fee. "
+            ) + detail
         if order.offer_reserve_until is not None:
             detail = (
                 "Заявка попадёт в резерв. Если потребуется замена, "
@@ -286,14 +340,15 @@ def _keyboard(order: Order, view: str, ru: bool) -> Keyboard | None:
     apply = action("Откликнуться" if ru else "Respond", "confirm")
     if order.offer_reserve_until is not None:
         apply = action("В резерв" if ru else "Join reserve", "confirm")
-    back = action("← К офферу" if ru else "← Back", "open")
-    brief = action("Бриф" if ru else "Brief", "brief")
+    back = action("← К заказу" if ru else "← Back to order", "open")
+    brief = action("Подробнее" if ru else "Details", "brief")
     rows = {
         "open": [
             [apply],
             [brief, action("Пропустить" if ru else "Skip", "skip")],
         ],
         "brief": [[apply], [back]],
+        "s_price": [[action("← Назад" if ru else "← Back", "skip"), back]],
         "safe": [[back]],
         "confirm": [
             [
@@ -305,18 +360,7 @@ def _keyboard(order: Order, view: str, ru: bool) -> Keyboard | None:
         ],
         "skip": [
             *[
-                [
-                    action(
-                        (
-                            "Бартер не подходит"
-                            if ru
-                            else "Barter doesn't suit me"
-                        )
-                        if code == "price" and order.price <= 0
-                        else labels[1 if ru else 2],
-                        f"s_{code}",
-                    )
-                ]
+                [action(labels[1 if ru else 2], f"s_{code}")]
                 for code, labels in _REASONS.items()
             ],
             [
