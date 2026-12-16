@@ -53,6 +53,22 @@ class SqlAlchemyOfferDispatchRepository(OfferDispatchRepository):
 
     session_factory: async_sessionmaker[AsyncSession]
 
+    async def manual_contact_state(self, order_id, profile):
+        from ugc_bot.domain.creator_invites import instagram_handle
+        from ugc_bot.infrastructure.db.offer_links import CONTACTS
+
+        try:
+            handle = instagram_handle(profile)
+        except ValueError:
+            return None
+        async with self.session_factory() as db:
+            return await db.scalar(
+                select(CONTACTS.c.state).where(
+                    CONTACTS.c.order_id == order_id,
+                    CONTACTS.c.instagram == handle,
+                )
+            )
+
     async def record_sent(
         self,
         order_id: UUID,

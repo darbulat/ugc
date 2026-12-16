@@ -174,6 +174,7 @@ async def start_command(
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
     creator_invite_service=None,
+    offer_dispatch_service=None,
     manager_applications=None,
     profile_service: ProfileService | None = None,
     partner_view_service=None,
@@ -222,6 +223,21 @@ async def start_command(
     argument = payload[1] if len(payload) == 2 else ""
     invite = argument if argument.startswith("oi_") else None
     destination = argument if argument in START_DESTINATIONS else None
+    if argument.startswith(("offer_", "author_")):
+        from ugc_bot.bot.offer_links import open_link
+
+        if not message.from_user or message.chat.id != message.from_user.id:
+            return
+        if not await open_link(
+            argument,
+            incoming,
+            user_role_service,
+            offer_dispatch_service,
+            messenger_client,
+            config.bot.bot_token,
+        ):
+            return
+        destination = "blogger"
     if (invite or destination) and (
         message.from_user is None or message.chat.id != message.from_user.id
     ):

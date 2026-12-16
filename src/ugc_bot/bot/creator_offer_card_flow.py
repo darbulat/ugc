@@ -448,7 +448,15 @@ class CreatorOfferCardFlow:
         profile_url = https_link(profile.instagram_url) if profile else None
         if not (profile and profile_url):
             return
-        recipients = [client] if client else []
+        prior = getattr(
+            self.dispatch.offer_dispatch_repo, "manual_contact_state", None
+        )
+        status = await prior(order.order_id, profile_url) if prior else None
+        recipients = (
+            [client]
+            if client and status not in ("sent", "sending", "unknown")
+            else []
+        )
         if manager_id is not None and manager_id != order.advertiser_id:
             manager = await self.users.get_user_by_id(manager_id)
             if manager is not None:
@@ -466,7 +474,7 @@ class CreatorOfferCardFlow:
             }
         )
         sent: set[tuple[MessengerType, str]] = set()
-        client_delivered = False
+        client_delivered = status == "sent"
         for recipient in recipients:
             delivered = await self._deliver_direct_contact(
                 order, user, profile, profile_url, recipient, transports, sent
@@ -507,6 +515,7 @@ class CreatorOfferCardFlow:
             name=user.username,
             phone=profile.phone,
             locale=locale,
+            barter=order.price <= 0,
         )
         title, _, body = text.partition("\n")
         links = client_contact_links(

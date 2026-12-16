@@ -348,3 +348,60 @@ def test_touch_selection_and_clearing_keep_manager_and_referrer_independent(
         page.get_by_role("button", name="Снять выбор: Рабочий менеджер").tap()
         expect(page.locator('[name="manager_id"]')).to_have_value("")
         expect(page.locator('[name="referrer_id"]')).to_have_value(chosen["id"])
+
+
+def test_direct_order_link_and_separate_handoff(page):
+    root = Path(__file__).resolve().parents[2] / "src/ugc_bot/admin"
+    templates = Environment(
+        loader=FileSystemLoader(root / "templates"),
+        autoescape=select_autoescape(),
+    )
+    templates.filters["admin_date"] = str
+    html = templates.get_template("offer_links.html").render(
+        admin_action_token=lambda r: "synthetic",
+        request=SimpleNamespace(url_for=lambda *a, **kw: BASE + "/contacts"),
+        order={"order_id": uuid4()},
+        offer_links=dict(
+            link="https://t.me/example_bot?start=offer_demo",
+            sent=1,
+            direct=True,
+            leads=[
+                dict(
+                    state="saved",
+                    label="Сохранён",
+                    instagram="inst_demo",
+                    telegram="tg_demo",
+                    created_at="today",
+                    link="https://t.me/example_bot?start=author_demo",
+                )
+            ],
+        ),
+    )
+    open_form(page, root, '<meta charset="utf-8">' + html)
+    page.evaluate("""() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {writeText: async value => { window.copied = value }}
+      });
+      window.actions = [];
+      document.addEventListener('submit', event => {
+        event.preventDefault();
+        window.actions.push(Object.fromEntries(
+          new FormData(event.target, event.submitter)));
+      });
+    }""")
+    page.locator("[data-copy-link]").first.click()
+    assert page.evaluate("window.copied").endswith("offer_demo")
+    page.get_by_text("Добавить креатора вручную").click()
+    page.locator("[data-copy-link]").last.click()
+    assert page.evaluate("window.copied").endswith("author_demo")
+    page.locator("input[name=instagram]").first.fill("example")
+    page.locator("input[name=telegram]").first.fill("example")
+    page.get_by_text("Сохранить и получить ссылку").click()
+    page.get_by_text("Передать контакт", exact=True).click()
+    page.locator("[name=consent]").last.check()
+    page.locator("[name=source]").last.select_option("threads")
+    page.get_by_text("Передать заказчику", exact=True).last.click()
+    saved, sent = page.evaluate("window.actions")
+    assert saved["operation"] == "save" and "consent" not in saved
+    assert sent["operation"] == "send" and sent["consent"] == "1"
+    assert sent["instagram"] == "inst_demo" and sent["telegram"] == "tg_demo"
