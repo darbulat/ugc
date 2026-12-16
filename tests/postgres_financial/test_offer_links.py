@@ -1,6 +1,7 @@
 """Private PostgreSQL schema, stub Telegram provider, real offer receipts."""
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -138,14 +139,22 @@ async def test_personal_and_public_share_one_receipt(campaign):
         assert c.send.send_text.await_args.kwargs["text"] == links.CLOSED
     assert await links.open_link(personal, *args)
     assert await links.open_link(personal, *args)
+    [visitor] = (await c.view())["visitors"]
+    assert visitor["user_id"] == c.uid
+    assert visitor["stage"] == "Анкета не заполнена"
+    assert visitor["url"] == "tg://user?id=" + c.user.telegram_id
     c.send.send_offer_card.assert_not_awaited()
     await c.verify()
+    assert (await c.view())["visitors"][0]["stage"] == "Проверка условий"
     c.send.send_offer_card.return_value = "321"
     await asyncio.gather(
         links.resume_ready(c.service, c.send),
         links.resume_ready(c.service, c.send),
     )
     c.send.send_offer_card.assert_awaited_once()
+    [after] = (await c.view())["visitors"]
+    assert after["opened_at"] == visitor["opened_at"]
+    assert after["stage"] == "Карточка отправлена"
     assert "Два билета" in c.send.send_offer_card.await_args.args[1].text
     assert not await links.open_link(public, *args)
     assert c.send.send_text.await_args.kwargs["text"] == links.ALREADY
@@ -232,6 +241,7 @@ async def test_visit_filters_and_delivery_states(campaign):
     async with c.tm.transaction() as db:
         (await db.get(OrderModel, c.oid)).min_followers = 999999
     assert await links.deliver(*c.args) == links.FILTERED
+    assert (await c.view())["visitors"][0]["stage"] == "Не подходит по фильтрам"
     async with c.tm.transaction() as db:
         (await db.get(OrderModel, c.oid)).min_followers = None
         await db.execute(
@@ -299,7 +309,9 @@ async def test_panel_and_new_signup(campaign):
         (await db.get(OrderModel, c.oid)).creator_offer_card = {
             "title": "Incomplete"
         }
-    assert await c.view() is None
+    history = await c.view()
+    assert history["link"] is None and not history["direct"]
+    assert history["visitors"][0]["stage"] == "Анкета не заполнена"
 
 
 async def test_registration_worker_stops_and_recovers(campaign):
@@ -319,4 +331,58 @@ async def test_registration_worker_stops_and_recovers(campaign):
         async with links.resume_scope(c.config, {"container": owner}, c.send):
             await asyncio.wait_for(signal.wait(), timeout=1)
     await c.service.record_offer_sent(c.oid, c.uid)
+    assert (await c.view())["visitors"] == []
     assert await links.deliver(*c.args) == links.ALREADY
+    assert (await c.view())["sent"] == 0
+    assert (await c.view())["visitors"][0]["stage"] == "Карточка отправлена"
+
+
+async def test_visit_registration_and_outcomes(campaign):
+    c = campaign
+
+    async def stage():
+        [visitor] = (await c.view())["visitors"]
+        return visitor["stage"]
+
+    assert await links.deliver(*c.args) == links.WAIT
+    await c.verify()
+    async with c.tm.transaction() as db:
+        (await db.get(UserModel, c.uid)).telegram = "@demo_alias"
+        (await db.get(BloggerProfileModel, c.uid)).confirmed = False
+    [visitor] = (await c.view())["visitors"]
+    assert visitor["stage"] == "Не подтвердил Instagram"
+    assert visitor["url"] == "https://t.me/demo_alias"
+    assert visitor["instagram"][1] == c.form["instagram"].strip("@")
+    async with c.tm.transaction() as db:
+        await db.execute(
+            update(VISITS)
+            .where(VISITS.c.order_id == c.oid)
+            .values(opened_at=datetime.now(timezone.utc) - timedelta(days=31))
+        )
+    assert await stage() == "Срок ожидания истёк"
+    await c.service.record_offer_sent(c.oid, c.uid)
+    await c.service.record_response_started(c.oid, c.uid)
+    assert await stage() == "Не подтвердил отклик"
+    for accepted, in_offer, price, expected in [
+        (False, False, None, "Пропустил"),
+        (False, False, 1000, "Предложил цену"),
+        (True, False, None, "В резерве"),
+        (True, True, None, "Откликнулся"),
+    ]:
+        async with c.tm.transaction() as db:
+            await db.execute(
+                update(OfferDispatchModel)
+                .where(OfferDispatchModel.order_id == c.oid)
+                .values(
+                    accepted=accepted, in_offer=in_offer, desired_price=price
+                )
+            )
+        assert await stage() == expected
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).dispatch_stopped = True
+        (await db.get(UserModel, c.uid)).status = UserStatus.BLOCKED
+    history = await c.view()
+    assert history["link"] is None and history["visitors"][0]["url"] is None
+    async with c.tm.transaction() as db:
+        (await db.get(UserModel, c.uid)).status = UserStatus.DELETED
+    assert await c.view() is None

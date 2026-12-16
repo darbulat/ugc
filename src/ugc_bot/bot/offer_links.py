@@ -36,6 +36,15 @@ FILTERED = "Пока ваша анкета не подходит под усло
 WAIT = "Приглашение сохранено. Подтвердите Instagram в анкете креатора."
 PENDING = "Отправка уже началась. Проверьте сообщения бота."
 TTL = timedelta(days=30)
+_VISIT_STATE = {
+    WAIT: "waiting",
+    FILTERED: "filtered",
+    ALREADY: "existing",
+    PENDING: "pending",
+    MISMATCH: "mismatch",
+    CLOSED: "finished",
+    None: "sending",
+}
 
 
 def link_payload(token, identity, personal=False):
@@ -145,17 +154,12 @@ async def _claim(db, service, order_id, user_id, contact_id, *, resume):
     reason = await _check(db, order, user_id, contact_id)
     if not reason:
         reason = await _eligible(db, service, order, user_id)
-    if reason and reason != WAIT and previous != "waiting":
+    if reason == CLOSED and previous != "waiting":
         return reason
-    values = dict(
-        state="waiting"
-        if reason == WAIT
-        else "finished"
-        if reason
-        else "sending",
-        opened_at=datetime.now(timezone.utc),
-        contact_id=contact_id,
-    )
+    # Background verification isn't another visit. Never refresh its timestamp.
+    values = {"state": _VISIT_STATE[reason], "contact_id": contact_id}
+    if not resume:
+        values["opened_at"] = datetime.now(timezone.utc)
     if previous:
         await db.execute(update(VISITS).where(scope).values(**values))
     else:

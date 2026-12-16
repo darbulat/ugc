@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select, update
 from starlette.requests import Request
 
 from ugc_bot.admin.auth import admin_login_redirect
+from ugc_bot.admin.offer_visitors import order_visitors
 from ugc_bot.application.creator_offer_cards import (
     client_contact_links,
     client_contact_text,
@@ -52,7 +53,10 @@ def _direct(order):
 
 async def panel(db, oid, bot):
     order = await _order(db, oid)
+    visitors = await order_visitors(db, oid)
     if not order:
+        if visitors:
+            return dict(visitors=visitors, link=None, direct=False)
         return None
 
     def link(identity, private=False):
@@ -81,7 +85,13 @@ async def panel(db, oid, bot):
         .select_from(VISITS)
         .where(VISITS.c.order_id == oid, VISITS.c.state == "sent")
     )
-    return dict(link=link(oid), direct=_direct(order), leads=leads, sent=sent)
+    return dict(
+        link=link(oid),
+        direct=_direct(order),
+        leads=leads,
+        sent=sent,
+        visitors=visitors,
+    )
 
 
 async def _lead(db, oid, ig, tg):
