@@ -32,7 +32,11 @@
 <section class="card order-detail__section" id="offer-links">
   {% if offer_links.link %}
   <h2>Пригласить креаторов</h2>
+  {% if offer_links.reserve_until %}
+  <p><strong>Набор в резерв до {{ offer_links.reserve_until|admin_date }}</strong>. Контакты можно передать заказчику вручную в разделе <a href="#order-offer-heading">«Креаторы, отклики и резерв»</a>.</p>
+  {% else %}
   <p>Общая ссылка на заказ. После подтверждения Instagram подходящий креатор получит карточку в Telegram.</p>
+  {% endif %}
   {{ copy_link(offer_links.link, 'Общая ссылка на заказ') }}
   <p class="muted">Карточек отправлено по ссылкам · {{ offer_links.sent }}</p>
   {% endif %}

@@ -1448,6 +1448,36 @@ def test_reserve_card_discloses_deadline_before_confirmation(order):
         assert "Участие не гарантировано" in card.text
 
 
+@pytest.mark.parametrize("locale", ["ru", "en"])
+def test_long_reserve_caption_keeps_overflow_fields_in_details(order, locale):
+    fields = dict(
+        title="А" * 64,
+        task="Б" * 200,
+        eligibility="В" * 100,
+        deadline="Г" * 106,
+        usage="Д" * 106,
+        brand="Е" * 64,
+        sender_name="Ж" * 64,
+        barter="З" * 100,
+        barter_story="К" * 55,
+        brief="И" * 620,
+    )
+    original = replace(
+        order, creator_offer_card={**order.creator_offer_card, **fields}
+    )
+    assert fields["brand"] in render_public_offer(original, locale).text
+    reserve = replace(
+        original,
+        offer_reserve_until=datetime.now(timezone.utc) + timedelta(hours=72),
+    )
+    main = render_public_offer(reserve, locale).text
+    brief = render_public_offer(reserve, locale, "brief").text
+    assert fields["brand"] in brief
+    assert fields["task"] in main
+    for value in fields.values():
+        assert (main + brief).count(value) == 1
+
+
 def test_dispatch_stops_when_reserve_starts(order):
     reserve = replace(
         order,

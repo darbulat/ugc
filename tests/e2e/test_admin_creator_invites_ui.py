@@ -350,6 +350,25 @@ def test_touch_selection_and_clearing_keep_manager_and_referrer_independent(
         expect(page.locator('[name="referrer_id"]')).to_have_value(chosen["id"])
 
 
+def test_reserve_link_points_to_existing_manual_transfer(page):
+    root = Path(__file__).resolve().parents[2] / "src/ugc_bot/admin"
+    templates = Environment(loader=FileSystemLoader(root / "templates"))
+    templates.filters["admin_date"] = str
+    link = "https://t.me/example_bot?start=offer_demo"
+    html = templates.get_template("offer_links.html").render(
+        offer_links=dict(
+            link=link, direct=False, sent=1, reserve_until="19.12.2026, 14:30"
+        )
+    )
+    open_form(page, root, '<meta charset="utf-8">' + html)
+    expect(
+        page.get_by_text("Набор в резерв до 19.12.2026, 14:30")
+    ).to_be_visible()
+    expect(page.get_by_label("Общая ссылка на заказ")).to_have_value(link)
+    expect(page.locator("a[href='#order-offer-heading']")).to_be_visible()
+    expect(page.locator("#offer-links form")).to_have_count(0)
+
+
 def test_direct_order_link_and_separate_handoff(page):
     root = Path(__file__).resolve().parents[2] / "src/ugc_bot/admin"
     templates = Environment(

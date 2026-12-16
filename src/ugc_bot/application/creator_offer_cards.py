@@ -339,7 +339,7 @@ def _keyboard(order: Order, view: str, ru: bool) -> Keyboard | None:
 
     apply = action("Откликнуться" if ru else "Respond", "confirm")
     if order.offer_reserve_until is not None:
-        apply = action("В резерв" if ru else "Join reserve", "confirm")
+        apply = action("Встать в резерв" if ru else "Join reserve", "confirm")
     back = action("← К заказу" if ru else "← Back to order", "open")
     brief = action("Подробнее" if ru else "Details", "brief")
     rows = {
@@ -381,6 +381,15 @@ def creator_offer_fields(order: Order, *, ru: bool) -> dict[str, str]:
     return {**card, "deadline": deadline} if deadline else card
 
 
+def _caption(heading: str, lines: list[str]) -> str:
+    return "\n".join([f"<b>{escape(heading)}</b>", "", *lines]).rstrip()
+
+
+def _fits_caption(text: str) -> bool:
+    visible = unescape(text.replace("<b>", "").replace("</b>", ""))
+    return len(visible.encode("utf-16-le")) // 2 <= CAPTION_LIMIT
+
+
 def render_public_offer(
     order: Order, locale: str, view: str = "open"
 ) -> OfferCard:
@@ -389,18 +398,33 @@ def render_public_offer(
         creator_offer_fields(order, ru=ru), ready=True, barter=order.price <= 0
     )
     heading, lines = _state_content(order, card, view, ru)
-    text = "\n".join([f"<b>{escape(heading)}</b>", "", *lines]).rstrip()
+    notice = ""
     if order.offer_reserve_until is not None and view not in {
         "closed",
         "skipped",
     }:
-        text += "\n\n" + escape(
+        notice = "\n\n" + escape(
             reserve_notice(order.offer_reserve_until, locale)
         )
-    # The generated markup has only bold tags. Count its decoded text in
-    # UTF-16, including dynamic fields, ahead of any provider call.
-    visible_text = unescape(text.replace("<b>", "").replace("</b>", ""))
-    if len(visible_text.encode("utf-16-le")) // 2 > CAPTION_LIMIT:
+        # A previously valid caption can overflow when the window opens.
+        # Move trailing fields intact to Details, keeping reward and task.
+        if view in {"open", "brief"}:
+            title, overview = (
+                (heading, lines)
+                if view == "open"
+                else _state_content(order, card, "open", ru)
+            )
+            extra: list[str] = []
+            while (
+                overview
+                and overview[-1]
+                and not _fits_caption(_caption(title, overview) + notice)
+            ):
+                extra.insert(0, overview.pop())
+            if view == "brief" and extra:
+                lines.extend(["", *extra])
+    text = _caption(heading, lines) + notice
+    if not _fits_caption(text):
         raise ValueError("Карточка не помещается в одно сообщение Telegram.")
     feedback = heading if view in {"closed", "reserve", "skipped"} else None
     return OfferCard(text, _keyboard(order, view, ru), feedback)
