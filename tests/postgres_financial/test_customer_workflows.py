@@ -223,6 +223,81 @@ async def test_cancelled_order_drops_already_queued_payment_reminder(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "event", ["manual", "active", "closed", "bank", "dispatch"]
+)
+async def test_sales_stop_after_claim_is_scoped_to_order(intake_env, event):
+    from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
+    from ugc_bot.infrastructure.db.order_bank_transfers import BANK_TRANSFERS
+
+    env = intake_env
+    uid = env["user"].user_id
+    clock = env["clock"]
+    follow = services(env)["client_followup_service"]
+    oid = (await order(env)).order_id
+    series = await follow.record_activity(uid, "order_created", oid)
+    receiver = Receiver(env)
+    delivery = worker(env, receiver)
+    clock.at += timedelta(hours=1)
+    job = await delivery.prepare()
+    assert job is not None
+    with Session(env["pg"]) as db, db.begin():
+        if event == "bank":
+            attempt = uuid4()
+            db.execute(
+                BROWSER_ATTEMPTS.insert().values(
+                    attempt_id=attempt,
+                    order_id=oid,
+                    client_id=uid,
+                    shop_id="synthetic",
+                    test_mode=False,
+                    amount_minor=100,
+                    state="canceled",
+                    created_at=clock.at,
+                    expires_at=clock.at + timedelta(minutes=15),
+                )
+            )
+            db.execute(
+                BANK_TRANSFERS.insert().values(
+                    order_id=oid,
+                    invoice_attempt_id=attempt,
+                    amount_minor=100,
+                    currency="RUB",
+                    recorded_by="operator",
+                    recorded_at=clock.at,
+                )
+            )
+        elif event == "dispatch":
+            db.execute(
+                CONTROLS.insert().values(
+                    order_id=oid, run=1, paused=True, audience_ready=True
+                )
+            )
+        else:
+            db.execute(
+                update(OrderModel)
+                .where(OrderModel.order_id == oid)
+                .values(
+                    status="closed" if event == "closed" else "active",
+                    complimentary=event == "manual",
+                )
+            )
+    assert not await delivery.deliver(job)
+    current = await follow.state(uid)
+    assert current["stop_reason"] == ("paid" if event == "bank" else "launched")
+    assert current["next_stage"] is None
+    clock.at += timedelta(days=4)
+    await delivery.run_once()
+    assert not receiver.messages
+    second = await create_test_order(
+        env["repos"]["order_repo"], advertiser_id=uid, created_at=clock.at
+    )
+    fresh = await follow.record_activity(uid, "order_created", second.order_id)
+    assert fresh["series_id"] != series["series_id"]
+    assert (await follow.state(uid))["next_stage"] == 1
+
+
+@pytest.mark.asyncio
 async def test_support_replay_conflict_owner_and_failed_delivery(intake_env):
     env = intake_env
     support = services(env)["order_support_service"]

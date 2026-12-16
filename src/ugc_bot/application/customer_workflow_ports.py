@@ -89,7 +89,7 @@ class CustomerWorkflowRepository(Protocol):
         order_id: UUID | None = None,
         session: object,
     ) -> bool: ...
-    async def payment_observed_at(
+    async def followup_stop(
         self,
         user_id: UUID,
         since: datetime,
@@ -97,7 +97,7 @@ class CustomerWorkflowRepository(Protocol):
         order_id: UUID | None = None,
         fallback: datetime,
         session: object,
-    ) -> datetime | None: ...
+    ) -> tuple[str, datetime] | None: ...
 
     async def save_series(self, values: dict, *, session: object) -> None: ...
     async def schedule(self, series: dict, *, session: object) -> None: ...

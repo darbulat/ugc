@@ -16,12 +16,12 @@ ACTIVITY_EVENTS = frozenset(
 
 
 class ClientFollowupService(CustomerWorkflowService):
-    async def _reconcile_paid(
+    async def _reconcile_stop(
         self, series: dict, session: object, order_id: UUID | None = None
     ) -> None:
         if series["stop_reason"] or series["opted_out"]:
             return
-        observed = await self.repository.payment_observed_at(
+        observed = await self.repository.followup_stop(
             series["user_id"],
             series["created_at"],
             order_id=order_id or series["order_id"],
@@ -29,8 +29,8 @@ class ClientFollowupService(CustomerWorkflowService):
             session=session,
         )
         if observed is not None:
-            series["stop_reason"] = "paid"
-            series["stopped_at"] = utc(observed)
+            series["stop_reason"], stopped_at = observed
+            series["stopped_at"] = utc(stopped_at)
             if order_id is not None and series["order_id"] is None:
                 series["order_id"] = order_id
             await self.repository.save_series(series, session=session)
@@ -39,7 +39,7 @@ class ClientFollowupService(CustomerWorkflowService):
         self, series: dict, event: str, order_id: UUID | None, session: object
     ):
         if (
-            series["stop_reason"] != "paid"
+            series["stop_reason"] not in ("paid", "launched")
             or series["opted_out"]
             or event != "order_created"
             or order_id is None
@@ -127,7 +127,7 @@ class ClientFollowupService(CustomerWorkflowService):
         if start_at is not None:
             return start_at
         if (
-            series["stop_reason"] == "paid"
+            series["stop_reason"] in ("paid", "launched")
             and not series["opted_out"]
             and event == "brief_opened"
             and intent_id
@@ -175,9 +175,9 @@ class ClientFollowupService(CustomerWorkflowService):
         self, user_id, event, order_id, known_intent, series, session
     ):
         if await self._older_order(user_id, order_id, series, session):
-            await self._reconcile_paid(series, session)
+            await self._reconcile_stop(series, session)
             return True
-        await self._reconcile_paid(series, session, order_id)
+        await self._reconcile_stop(series, session, order_id)
         return await self._unregistered_old_brief(
             user_id, event, known_intent, series, session
         )
@@ -242,7 +242,7 @@ class ClientFollowupService(CustomerWorkflowService):
             )
             if stale:
                 assert series is not None
-                await self._reconcile_paid(series, session)
+                await self._reconcile_stop(series, session)
                 return series
             if intent_order and not order_id and series is None:
                 order_id = intent_order
@@ -291,7 +291,7 @@ class ClientFollowupService(CustomerWorkflowService):
                 stop_reason=None,
                 stopped_at=None,
             )
-            await self._reconcile_paid(series, session, order_id)
+            await self._reconcile_stop(series, session, order_id)
             if series["stop_reason"]:
                 await self._bind_intent(
                     user_id, intent_id, series, now, session
@@ -319,7 +319,7 @@ class ClientFollowupService(CustomerWorkflowService):
             series = await self.repository.series(user_id, session=session)
             if series is None:
                 return None
-            await self._reconcile_paid(series, session)
+            await self._reconcile_stop(series, session)
             next_step = (
                 None
                 if series["stop_reason"]
@@ -381,7 +381,7 @@ class ClientFollowupService(CustomerWorkflowService):
             if not series["stop_reason"] and await self._older_order(
                 user_id, order_id, series, session
             ):
-                await self._reconcile_paid(series, session)
+                await self._reconcile_stop(series, session)
                 return
             if (
                 not series["stop_reason"]
