@@ -712,10 +712,12 @@ async def run_consumer() -> None:
 
     bot = Bot(token=config.bot.bot_token)
     messenger_clients: dict[str, MessengerClient] = {
-        "telegram": TelegramMessengerClient(bot),
+        "telegram": TelegramMessengerClient(bot, offer_photos=True),
     }
     tracked_clients: dict[str, MessengerClient] = {
-        "telegram": TelegramMessengerClient(bot, retry_attempts=1),
+        "telegram": TelegramMessengerClient(
+            bot, retry_attempts=1, offer_photos=True
+        ),
     }
     max_session: aiohttp.ClientSession | None = None
     if config.max_bot and config.max_bot.token:

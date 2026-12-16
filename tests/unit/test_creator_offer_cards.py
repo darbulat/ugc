@@ -53,7 +53,9 @@ from ugc_bot.infrastructure.messenger.telegram.client import (
 )
 from ugc_bot.infrastructure.messenger.telegram.offer_cover import (
     neutral_offer_cover,
+    render_offer_cover,
 )
+from ugc_bot.infrastructure.order_images import PrivateOrderImageStorage
 from ugc_bot.kafka_consumer import (
     _dispatch_ready,
     _send_offer_to_blogger,
@@ -467,8 +469,108 @@ async def test_unknown_action_and_analytics_failure_keep_flow_usable(
 def test_cover_decodes_as_jpeg():
     picture = Image.open(BytesIO(neutral_offer_cover()))
     assert picture.format == "JPEG"
-    assert picture.width > picture.height
+    assert picture.size == (1024, 576)
     picture.verify()
+
+
+def _jpeg(image):
+    buffer = BytesIO()
+    image.save(buffer, "JPEG", quality=86)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("portrait", [True, False])
+def test_offer_cover_removes_only_padding_and_keeps_both_ends(portrait):
+    image = Image.new("RGB", (1080, 1080), "white")
+    image.paste("red", (0, 291, 540, 789))
+    image.paste("blue", (540, 291, 1080, 789))
+    if portrait:
+        image = image.transpose(Image.Transpose.TRANSPOSE)
+    cover = Image.open(BytesIO(render_offer_cover(_jpeg(image))))
+    assert cover.size == (1024, 576)
+    first, last = (
+        ((512, 0), (512, 575)) if portrait else ((0, 288), (1023, 288))
+    )
+    assert cover.getpixel(first)[0] > 230
+    assert cover.getpixel(last)[2] > 230
+    assert cover.getchannel("G").getextrema()[1] < 40
+
+
+def test_offer_cover_keeps_white_design_and_square_proportions():
+    image = Image.new("RGB", (1080, 1080), "white")
+    image.paste("black", (270, 270, 810, 810))
+    cover = Image.open(BytesIO(render_offer_cover(_jpeg(image))))
+    assert cover.getpixel((512, 110))[0] > 245
+    assert cover.getpixel((512, 150))[0] < 10
+    assert cover.getpixel((350, 288))[0] > 245
+    assert cover.getpixel((380, 288))[0] < 10
+
+
+@pytest.mark.asyncio
+async def test_existing_attachment_shared_by_preview_and_delivery(
+    order, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("ORDER_IMAGE_DIRECTORY", str(tmp_path))
+    storage = PrivateOrderImageStorage()
+    token = uuid4()
+    original = _jpeg(Image.new("RGB", (1080, 1080), "green"))
+    await storage.put(token, original)
+    ref = f"order-image:{token}"
+    bot = AsyncMock()
+    bot.send_photo.return_value.message_id = 34
+    preview = TelegramMessengerClient(bot)
+    sender = TelegramMessengerClient(bot, offer_photos=True)
+    await preview.send_offer_card("100", render_offer_preview(order, "ru"), ref)
+    await sender.send_offer_card("200", render_public_offer(order, "ru"), ref)
+    await sender.send_photo(chat_id="300", file_id=ref)
+    expected = render_offer_cover(original)
+    assert [
+        call.kwargs["photo"].data for call in bot.send_photo.await_args_list
+    ] == [expected] * 3
+    assert await storage.get(token) == original
+    await storage.delete(token)
+    with pytest.raises(FileNotFoundError):
+        await sender.send_photo(chat_id="400", file_id=ref)
+    assert bot.send_photo.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_telegram_stored_photo_reused_only_for_offers(order):
+    bot = AsyncMock()
+    bot.send_photo.return_value.message_id = 34
+    original = _jpeg(Image.new("RGB", (480, 720), "green"))
+    bot.get_file.return_value = SimpleNamespace(
+        file_path="photos/example.jpg", file_size=len(original)
+    )
+    bot.download_file.side_effect = lambda path, buffer: buffer.write(original)
+    sender = TelegramMessengerClient(bot, offer_photos=True)
+    await sender.send_photo(chat_id="100", file_id="stored")
+    await sender.send_offer_card(
+        "200", render_public_offer(order, "ru"), "stored"
+    )
+    await TelegramMessengerClient(bot).send_photo(
+        chat_id="300", file_id="stored"
+    )
+    bot.get_file.assert_awaited_once_with("stored")
+    bot.download_file.assert_awaited_once()
+    legacy, public, normal = bot.send_photo.await_args_list
+    assert (
+        legacy.kwargs["photo"].data
+        == public.kwargs["photo"].data
+        == render_offer_cover(original)
+    )
+    assert normal.kwargs["photo"] == "stored"
+
+
+@pytest.mark.asyncio
+async def test_unavailable_telegram_download_reuses_original_once(order):
+    bot = AsyncMock()
+    bot.get_file.side_effect = TimeoutError
+    bot.send_photo.return_value.message_id = 34
+    sender = TelegramMessengerClient(bot)
+    await sender.send_offer_card("100", render_public_offer(order, "ru"), "old")
+    bot.send_photo.assert_awaited_once()
+    assert bot.send_photo.await_args.kwargs["photo"] == "old"
 
 
 def test_manual_invite_never_uses_private_text_of_public_order(order):
