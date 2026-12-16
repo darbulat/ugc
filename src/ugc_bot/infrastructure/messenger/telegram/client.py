@@ -3,10 +3,12 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from io import BytesIO
 from typing import TypeVar
 
 from aiogram import Bot
 from aiogram.exceptions import (
+    TelegramAPIError,
     TelegramBadRequest,
     TelegramForbiddenError,
     TelegramNetworkError,
@@ -21,6 +23,7 @@ from aiogram.types import (
     ReplyKeyboardRemove,
     WebAppInfo,
 )
+from aiohttp import ClientError
 
 from ugc_bot.application.creator_offer_cards import NEUTRAL_COVER, OfferCard
 from ugc_bot.application.messenger.dto import (
@@ -33,6 +36,8 @@ from ugc_bot.application.messenger.dto import (
 from ugc_bot.application.messenger.ports import MessengerClient
 from ugc_bot.infrastructure.messenger.telegram.offer_cover import (
     neutral_offer_cover,
+    private_offer_cover,
+    render_offer_cover,
 )
 from ugc_bot.infrastructure.order_images import telegram_order_photo
 
@@ -70,12 +75,17 @@ class TelegramMessengerClient(MessengerClient):
         retry_attempts: int = TELEGRAM_API_RETRY_ATTEMPTS,
         retry_delay_seconds: float = TELEGRAM_API_RETRY_DELAY_SECONDS,
         on_confirmed_block: Callable[[str], Awaitable[None]] | None = None,
+        offer_photos: bool = False,
     ) -> None:
         """Initialize with aiogram Bot and optional retry parameters."""
         self._bot = bot
         self._retry_attempts = retry_attempts
         self._retry_delay_seconds = retry_delay_seconds
         self._on_confirmed_block = on_confirmed_block
+        # Only the offer worker sends legacy invitations through send_photo.
+        # Other clients also use it for unrelated attachments (complaints).
+        self._offer_photos = offer_photos
+        self._covers: dict[str, bytes] = {}
 
     async def _with_retry(
         self, coro_factory: Callable[[], Awaitable[T]], *, chat_id: str = ""
@@ -141,10 +151,15 @@ class TelegramMessengerClient(MessengerClient):
         parse_mode: str | None = None,
     ) -> None:
         """Send a photo message."""
+        photo = (
+            await self._offer_photo(file_id)
+            if self._offer_photos
+            else telegram_order_photo(file_id)
+        )
         await self._with_retry(
             lambda: self._bot.send_photo(
                 chat_id=int(chat_id),
-                photo=telegram_order_photo(file_id),
+                photo=photo,
                 caption=caption,
                 reply_markup=_build_markup(keyboard),
                 parse_mode=parse_mode,
@@ -177,6 +192,45 @@ class TelegramMessengerClient(MessengerClient):
             if "message is not modified" not in msg:
                 raise
 
+    async def _telegram_cover(self, reference: str) -> bytes | None:
+        if reference in self._covers:
+            return self._covers[reference]
+        if "://" in reference:
+            return None
+        try:
+            async with asyncio.timeout(8):
+                info = await self._bot.get_file(reference)
+                if (
+                    not isinstance(info.file_path, str)
+                    or not info.file_size
+                    or info.file_size > 10 * 1024 * 1024
+                ):
+                    return None
+                buffer = BytesIO()
+                await self._bot.download_file(info.file_path, buffer)
+            data = await asyncio.to_thread(
+                render_offer_cover, buffer.getvalue()
+            )
+        except (TelegramAPIError, ClientError, OSError, ValueError) as exc:
+            logger.warning("Offer photo unavailable (%s)", type(exc).__name__)
+            return None
+        if len(self._covers) >= 32:
+            self._covers.pop(next(iter(self._covers)))
+        self._covers[reference] = data
+        return data
+
+    async def _offer_photo(self, reference: str) -> str | BufferedInputFile:
+        if reference == NEUTRAL_COVER:
+            data = neutral_offer_cover()
+        elif reference.startswith("order-image:"):
+            data = await private_offer_cover(reference)
+        else:
+            rendered = await self._telegram_cover(reference)
+            if rendered is None:
+                return reference
+            data = rendered
+        return BufferedInputFile(data, filename="ugc-offer.jpg")
+
     async def send_offer_card(
         self, chat_id: str, card: OfferCard, cover: str | None
     ) -> str:
@@ -189,11 +243,7 @@ class TelegramMessengerClient(MessengerClient):
                 disable_web_page_preview=True,
             )
             return str(message.message_id)
-        photo = (
-            BufferedInputFile(neutral_offer_cover(), filename="ugc-offer.jpg")
-            if cover == NEUTRAL_COVER
-            else telegram_order_photo(cover)
-        )
+        photo = await self._offer_photo(cover)
         # A timeout can happen after Telegram has accepted the message.
         message = await self._bot.send_photo(
             chat_id=int(chat_id),

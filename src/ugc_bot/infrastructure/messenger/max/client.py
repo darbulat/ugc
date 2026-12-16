@@ -18,8 +18,8 @@ from ugc_bot.application.messenger.dto import (
 from ugc_bot.application.messenger.ports import MessengerClient
 from ugc_bot.infrastructure.messenger.telegram.offer_cover import (
     neutral_offer_cover,
+    private_offer_cover,
 )
-from ugc_bot.infrastructure.order_images import PrivateOrderImageStorage
 
 logger = logging.getLogger(__name__)
 
@@ -269,7 +269,7 @@ class MaxMessengerClient(MessengerClient):
 
     async def _upload_order_image(self, reference: str) -> str:
         token = UUID(reference.removeprefix("order-image:"))
-        data = await PrivateOrderImageStorage().get(token)
+        data = await private_offer_cover(reference)
         return await self._upload_image_bytes(data, f"{token}.jpg")
 
     async def _upload_image_bytes(self, data: bytes, filename: str) -> str:

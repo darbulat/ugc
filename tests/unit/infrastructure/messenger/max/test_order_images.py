@@ -15,6 +15,12 @@ from ugc_bot.infrastructure.messenger.max.client import (
 from ugc_bot.infrastructure.order_images import PrivateOrderImageStorage
 
 
+def order_jpeg():
+    data = io.BytesIO()
+    Image.new("RGB", (1080, 1080)).save(data, "JPEG")
+    return data.getvalue()
+
+
 def response(payload, status=200):
     result = AsyncMock()
     result.status = status
@@ -29,10 +35,8 @@ async def test_private_photo_uses_multipart_upload_and_received_token(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("ORDER_IMAGE_DIRECTORY", str(tmp_path))
-    data = io.BytesIO()
-    Image.new("RGB", (1080, 1080)).save(data, "JPEG")
     token = uuid4()
-    await PrivateOrderImageStorage().put(token, data.getvalue())
+    await PrivateOrderImageStorage().put(token, order_jpeg())
     session = AsyncMock()
     session.request.side_effect = [
         response({"url": "https://iu.oneme.ru/uploadImage?r=synthetic"}),
@@ -66,7 +70,10 @@ async def test_private_photo_uses_multipart_upload_and_received_token(
     await upload.kwargs["data"]().write(writer)
     multipart = b"".join(encoded)
     assert b'name="data"' in multipart and b"image/jpeg" in multipart
-    assert data.getvalue() in multipart
+    with Image.open(
+        io.BytesIO(multipart[multipart.index(b"\xff\xd8") :])
+    ) as cover:
+        assert cover.size == (1024, 576)
     assert send.kwargs["json"]["attachments"][0] == {
         "type": "image",
         "payload": {"token": "received-image-token"},
@@ -104,7 +111,7 @@ async def test_private_upload_rejects_non_provider_destination(
 ):
     monkeypatch.setenv("ORDER_IMAGE_DIRECTORY", str(tmp_path))
     token = uuid4()
-    await PrivateOrderImageStorage().put(token, b"private")
+    await PrivateOrderImageStorage().put(token, order_jpeg())
     session = AsyncMock()
     session.request.return_value = response({"url": url})
     with pytest.raises(ValueError, match="max_image_upload_url_invalid"):
@@ -131,7 +138,7 @@ async def test_private_upload_requires_one_actual_attachment_token(
 ):
     monkeypatch.setenv("ORDER_IMAGE_DIRECTORY", str(tmp_path))
     token = uuid4()
-    await PrivateOrderImageStorage().put(token, b"private")
+    await PrivateOrderImageStorage().put(token, order_jpeg())
     session = AsyncMock()
     session.request.side_effect = [
         response({"url": "https://iu.oneme.ru/image"}),
@@ -162,7 +169,7 @@ async def test_upload_failure_and_missing_image_do_not_send(
             chat_id="42", file_id="order-image:../../secret"
         )
     session.request.assert_not_awaited()
-    await PrivateOrderImageStorage().put(token, b"private")
+    await PrivateOrderImageStorage().put(token, order_jpeg())
     session.request.side_effect = [
         response({"url": "https://iu.oneme.ru/image"}),
         response({}, 500),
@@ -184,7 +191,7 @@ async def test_only_explicit_attachment_not_ready_is_retried(
     monkeypatch.setenv("ORDER_IMAGE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(module.asyncio, "sleep", AsyncMock())
     token = uuid4()
-    await PrivateOrderImageStorage().put(token, b"private")
+    await PrivateOrderImageStorage().put(token, order_jpeg())
     not_ready = response({}, 400)
     not_ready.text.return_value = '{"code":"attachment.not.ready"}'
     rejected = response({}, 400)
