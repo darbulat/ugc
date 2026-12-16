@@ -887,3 +887,38 @@ async def test_plain_start_clears_pending_website_destination(
         client.sent_text[-1]["keyboard"].rows[0][0].callback_data
         == "role:creator"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "private,signup", [(False, False), (True, False), (True, True)]
+)
+async def test_offer_link_start_destination(
+    user_repo,
+    messenger_client,
+    event_adapter,
+    config,
+    bot_texts_service,
+    monkeypatch,
+    private,
+    signup,
+):
+    open_link = AsyncMock(return_value=signup)
+    monkeypatch.setattr("ugc_bot.bot.offer_links.open_link", open_link)
+    message = FakeMessage(
+        text="/start offer_demo", user=FakeUser(1, "demo", "Alice")
+    )
+    if not private:
+        message.chat.id = -10
+    await start_command(
+        message,
+        state=FakeFSMContext(state=None),
+        user_role_service=UserRoleService(user_repo=user_repo),
+        referral_service=FakeReferralService(),
+        config=config,
+        bot_texts_service=bot_texts_service,
+        messenger_client=messenger_client,
+        event_adapter=event_adapter,
+    )
+    assert open_link.await_count == int(private)
+    assert bool(message.answers) == signup

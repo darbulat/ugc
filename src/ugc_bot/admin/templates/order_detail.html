@@ -101,6 +101,7 @@
       {% endif %}
     </section>
 
+    {% if offer_links %}{% include 'offer_links.html' %}{% elif link_status %}<p role="status">{{ link_status }}</p>{% endif %}
     <section class="card order-detail__section" aria-labelledby="order-offer-heading">
       <h2 id="order-offer-heading">Креаторы, отклики и резерв</h2>
       <div id="order-offer-activity" aria-busy="true"

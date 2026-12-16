@@ -874,6 +874,7 @@ def build_bot_services(
         else None,
         "offer_dispatch_service": OfferDispatchService(
             intake_repository=repos.get("order_intake_repo"),
+            instagram_stats_repo=repos.get("instagram_stats_repo"),
             user_repo=repos["user_repo"],
             blogger_repo=repos["blogger_repo"],
             order_repo=repos["order_repo"],

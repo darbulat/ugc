@@ -1331,10 +1331,13 @@ async def _render_order_detail_page(
                     order_id, session=session
                 )
             ]
+    link_panel = getattr(request.app.state, "offer_links", None)
     return templates.TemplateResponse(
         request,
         "order_detail.html",
         {
+            "offer_links": await link_panel(order_id) if link_panel else None,
+            "link_status": request.session.pop("offer_link_status", None),
             "order": order,
             "status_labels": ORDER_STATUS_LABELS,
             "closure_reason_limit": ORDER_CLOSURE_REASON_LIMIT,
@@ -4695,6 +4698,11 @@ def create_admin_app() -> FastAPI:
     from ugc_bot.admin.contact_checks import register_contact_checks
 
     register_contact_checks(app, auth, _require_action_token)
+    from ugc_bot.admin.offer_links import register_offer_links
+
+    register_offer_links(
+        app, auth, _require_action_token, config, container.transaction_manager
+    )
     register_managers(app, auth, engine, templates, _require_action_token)
     register_order_review(app, auth, engine, templates, _require_action_token)
     from ugc_bot.bot.telegram.order_work_results import build_work_results

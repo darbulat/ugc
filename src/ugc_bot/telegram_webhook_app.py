@@ -180,7 +180,10 @@ async def _lifespan(app: FastAPI):
         )
 
         start_checkout_runtime(dispatcher, bot, config)
-        yield
+        from ugc_bot.bot.offer_links import resume_scope
+
+        async with resume_scope(config, dispatcher, messenger_client):
+            yield
     finally:
         if dispatcher is not None:
             await stop_checkout_runtime(dispatcher)

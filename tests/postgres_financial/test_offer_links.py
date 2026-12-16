@@ -1,0 +1,322 @@
+"""Private PostgreSQL schema, stub Telegram provider, real offer receipts."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from aiogram.exceptions import TelegramForbiddenError
+from fastapi import FastAPI
+from sqlalchemy import select, update
+
+from tests.helpers.factories import (
+    create_test_blogger_profile,
+    create_test_user,
+)
+from tests.postgres_financial.test_order_intake import command, service
+from tests.postgres_financial.test_order_intake import intake_env as _intake_env
+from ugc_bot.admin import offer_links as admin
+from ugc_bot.admin.app import _activate_order
+from ugc_bot.application.messenger.dto import IncomingUser
+from ugc_bot.bot import offer_links as links
+from ugc_bot.domain.enums import MessengerType, UserStatus
+from ugc_bot.infrastructure.db.dispatch_control import CLAIMS
+from ugc_bot.infrastructure.db.models import (
+    BloggerProfileModel,
+    OfferDispatchModel,
+    OrderModel,
+    UserModel,
+)
+from ugc_bot.infrastructure.db.offer_links import VISITS
+
+intake_env = _intake_env
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def campaign(intake_env):
+    env = intake_env
+    container = env["container"]
+    tm = container.transaction_manager
+    oid = (await service(env).create(command(env))).order_id
+    async with tm.transaction() as db:
+        order = await db.get(OrderModel, oid)
+        order.creator_offer_card = {
+            "title": "Зимний фестиваль",
+            "task": "Сними ролик про фестиваль",
+            "deadline": "Неделя",
+            "usage": "Соцсети",
+            "contact": "@festival_demo",
+            "barter": "Два билета",
+        }
+    with patch(
+        "ugc_bot.admin.app._get_admin_container", return_value=container
+    ):
+        await _activate_order(oid, geography_update=(None, None))
+    async with tm.transaction() as db:
+        await env["repos"]["dispatch_control"].prepare_audience(
+            oid, [], 1, session=db
+        )
+        await db.execute(
+            update(OrderModel).where(OrderModel.order_id == oid).values(price=0)
+        )
+    cfg = env["config"]
+    cfg.bot.bot_username = "example_bot"
+    roles = container.build_bot_services()["user_role_service"]
+    dispatch = container.build_offer_dispatch_service()
+    user = await create_test_user(
+        dispatch.user_repo, external_id=str(uuid4().int % 10**12 + 1)
+    )
+    handle = "demo" + uuid4().hex[:12]
+
+    async def verify():
+        await create_test_blogger_profile(
+            dispatch.blogger_repo,
+            user.user_id,
+            instagram_url="https://instagram.com/" + handle,
+        )
+        async with tm.transaction() as db:
+            profile = await db.get(BloggerProfileModel, user.user_id)
+            profile.instagram_user_id = uuid4().hex
+
+    async def view():
+        async with tm.transaction() as db:
+            return await admin.panel(db, oid, cfg.bot)
+
+    form = dict(
+        instagram="@" + handle,
+        telegram="demo_tg",
+        operation="send",
+        consent="1",
+        source="threads",
+    )
+    return SimpleNamespace(
+        oid=oid,
+        uid=user.user_id,
+        user=user,
+        tm=tm,
+        config=cfg,
+        bot=cfg.bot,
+        token=cfg.bot.bot_token,
+        service=dispatch,
+        roles=roles,
+        form=form,
+        send=AsyncMock(),
+        view=view,
+        verify=verify,
+        client=env["user"].user_id,
+        args=(dispatch, AsyncMock(), oid, user.user_id),
+    )
+
+
+async def test_personal_and_public_share_one_receipt(campaign):
+    c = campaign
+    with patch.object(admin, "Bot") as bot:
+        assert (
+            await admin.handoff(
+                c.tm, c.oid, {**c.form, "operation": "save"}, c.token
+            )
+            == admin.STATES["saved"]
+        )
+        bot.assert_not_called()
+    data = await c.view()
+    assert data["direct"] and data["sent"] == 0
+    personal = data["leads"][0]["link"].split("=")[1]
+    public = data["link"].split("=")[1]
+    assert len(personal) <= 64 and len(public) <= 64
+    assert links.decode(c.token, public) == (c.oid, False)
+    assert links.decode("wrong", public) is None
+    incoming = SimpleNamespace(
+        chat_id=c.user.telegram_id,
+        user=IncomingUser(c.user.telegram_id, MessengerType.TELEGRAM),
+    )
+    args = (incoming, c.roles, c.service, c.send, c.token)
+    for payload in ("bad", links.link_payload(c.token, uuid4(), True)):
+        assert not await links.open_link(payload, *args)
+        assert c.send.send_text.await_args.kwargs["text"] == links.CLOSED
+    assert await links.open_link(personal, *args)
+    assert await links.open_link(personal, *args)
+    c.send.send_offer_card.assert_not_awaited()
+    await c.verify()
+    c.send.send_offer_card.return_value = "321"
+    await asyncio.gather(
+        links.resume_ready(c.service, c.send),
+        links.resume_ready(c.service, c.send),
+    )
+    c.send.send_offer_card.assert_awaited_once()
+    assert "Два билета" in c.send.send_offer_card.await_args.args[1].text
+    assert not await links.open_link(public, *args)
+    assert c.send.send_text.await_args.kwargs["text"] == links.ALREADY
+    assert (await c.view())["sent"] == 1
+    async with c.tm.transaction() as db:
+        assert not await db.scalar(
+            select(CLAIMS).where(CLAIMS.c.order_id == c.oid)
+        )
+        receipt = await db.scalar(
+            select(OfferDispatchModel).where(
+                OfferDispatchModel.order_id == c.oid
+            )
+        )
+        assert receipt.accepted is None
+        receipt.accepted = True
+    assert "уже связан" in await admin.handoff(c.tm, c.oid, c.form, c.token)
+
+
+async def test_manual_handoff_is_idempotent_and_consent_gated(campaign):
+    c = campaign
+
+    async def submit(**overrides):
+        return await admin.handoff(
+            c.tm, c.oid, {**c.form, **overrides}, c.token
+        )
+
+    with patch.object(admin, "Bot") as bot:
+        transport = bot.return_value.__aenter__.return_value
+        assert "Подтвердите" in await submit(consent="")
+        assert await submit(telegram="invalid!") == admin.INVALID
+        assert await submit(telegram="different") == admin.INVALID
+        bot.assert_not_called()
+        await asyncio.gather(submit(), submit())
+        transport.send_message.assert_awaited_once()
+        data = transport.send_message.await_args.kwargs
+        assert "бартера" in data["text"] and "Оплачивайте" not in data["text"]
+        assert len(data["reply_markup"].inline_keyboard) == 2
+        assert (await c.view())["leads"][0]["state"] == "sent"
+        repo = c.service.offer_dispatch_repo
+        assert (
+            await repo.manual_contact_state(c.oid, c.form["instagram"])
+            == "sent"
+        )
+        assert await repo.manual_contact_state(c.oid, "bad!") is None
+        transport.send_message.side_effect = TelegramForbiddenError(
+            method=None, message="blocked"
+        )
+        other = dict(instagram="demo_other", telegram="demo_other_tg")
+        assert await submit(**other) == admin.STATES["failed"]
+        transport.send_message.side_effect = TimeoutError
+        assert await submit(**other) == admin.STATES["unknown"]
+        assert await submit(**other) == admin.STATES["unknown"]
+        assert transport.send_message.await_count == 3
+    async with c.tm.transaction() as db:
+        (await db.get(UserModel, c.client)).status = UserStatus.BOT_BLOCKED
+    assert "недоступна" in await submit(instagram="more", telegram="more_demo")
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).dispatch_stopped = True
+    assert await c.view() is None
+    assert "недоступна" in await submit()
+
+
+async def test_visit_filters_and_delivery_states(campaign):
+    c = campaign
+    assert await links.deliver(*c.args, resume=True) is None
+    assert await links.deliver(*c.args, uuid4()) == links.CLOSED
+    assert (
+        await links.deliver(c.service, c.send, c.oid, c.client) == links.CLOSED
+    )
+    assert (
+        await links.deliver(c.service, c.send, c.oid, uuid4()) == links.CLOSED
+    )
+    await admin.handoff(
+        c.tm,
+        c.oid,
+        {**c.form, "operation": "save", "instagram": "other_profile"},
+        c.token,
+    )
+    lead = (await c.view())["leads"][0]
+    assert await links.deliver(*c.args, lead["id"]) == links.WAIT
+    await c.verify()
+    await links.resume_ready(c.service, c.send)
+    assert c.send.send_text.await_args.kwargs["text"] == links.MISMATCH
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).min_followers = 999999
+    assert await links.deliver(*c.args) == links.FILTERED
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).min_followers = None
+        await db.execute(
+            CLAIMS.insert().values(
+                order_id=c.oid, blogger_id=c.uid, run=1, rejected=False
+            )
+        )
+    assert await links.deliver(*c.args) == links.PENDING
+    async with c.tm.transaction() as db:
+        await db.execute(
+            update(CLAIMS)
+            .where(CLAIMS.c.order_id == c.oid)
+            .values(rejected=True)
+        )
+    with patch(
+        "ugc_bot.kafka_consumer._send_public_offer", side_effect=[False, None]
+    ) as send:
+        assert "ещё раз" in await links.deliver(*c.args)
+        assert await links.deliver(*c.args) is None
+        assert await links.deliver(*c.args) == links.PENDING
+        assert send.await_count == 2
+
+
+async def test_panel_and_new_signup(campaign):
+    c = campaign
+    app = FastAPI()
+    auth = AsyncMock()
+    csrf = AsyncMock()
+    admin.register_offer_links(app, auth, csrf, c.config, c.tm)
+    data = await app.state.offer_links(c.oid)
+    route = next(r for r in app.routes if r.name == "save_offer_contact")
+    request = AsyncMock()
+    request.url_for = lambda *a, **k: "/admin/order"
+    request.session = {}
+    request.form.return_value = {**c.form, "operation": "save"}
+    result = await route.endpoint(request, c.oid)
+    assert (
+        result.status_code == 303
+        and request.session["offer_link_status"] == admin.STATES["saved"]
+    )
+    csrf.assert_awaited_once()
+    ident = str(uuid4().int % 10**12 + 1)
+    incoming = SimpleNamespace(
+        chat_id=ident, user=IncomingUser(ident, MessengerType.TELEGRAM)
+    )
+    args = (
+        data["link"].split("=")[1],
+        incoming,
+        c.roles,
+        c.service,
+        c.send,
+        c.token,
+    )
+    assert await links.open_link(*args)
+    user = await c.roles.get_user(ident, MessengerType.TELEGRAM)
+    await c.roles.update_status(user.user_id, UserStatus.BOT_BLOCKED)
+    assert await links.open_link(*args)
+    async with c.tm.transaction() as db:
+        assert (
+            await db.scalar(
+                select(VISITS.c.user_id).where(VISITS.c.order_id == c.oid)
+            )
+            == user.user_id
+        )
+        (await db.get(OrderModel, c.oid)).creator_offer_card = {
+            "title": "Incomplete"
+        }
+    assert await c.view() is None
+
+
+async def test_registration_worker_stops_and_recovers(campaign):
+    c = campaign
+    signal = asyncio.Event()
+
+    async def fail(*args):
+        signal.set()
+        raise TimeoutError
+
+    owner = SimpleNamespace(build_offer_dispatch_service=lambda: c.service)
+    real_sleep = asyncio.sleep
+    with (
+        patch.object(links, "resume_ready", fail),
+        patch.object(links.asyncio, "sleep", lambda delay: real_sleep(0)),
+    ):
+        async with links.resume_scope(c.config, {"container": owner}, c.send):
+            await asyncio.wait_for(signal.wait(), timeout=1)
+    await c.service.record_offer_sent(c.oid, c.uid)
+    assert await links.deliver(*c.args) == links.ALREADY

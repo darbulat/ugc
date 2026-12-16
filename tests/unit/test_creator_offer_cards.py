@@ -1643,3 +1643,27 @@ async def test_reserve_access_is_shared_across_list_order_and_invitation(
     assert not response.in_offer
     offer_session.messenger.send_text.assert_not_awaited()
     offer_session.flow.users.get_user_by_id.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior", ["sent", "unknown", "sending", "saved"])
+async def test_manual_barter_contact_is_only_sent_once(
+    order, creator, offer_session, prior
+):
+    flow = offer_session.flow
+    receipt = flow.dispatch.offer_dispatch_repo
+    receipt.manual_contact_state.return_value = prior
+    await flow.finish_direct(
+        click(order),
+        replace(order, price=0),
+        creator,
+        offer_session.interactions,
+        offer_session.alternative,
+    )
+    if prior == "saved":
+        card = offer_session.messenger.send_offer_card.await_args.args[1]
+        assert "бартера" in card.text and "Оплачивайте" not in card.text
+    else:
+        offer_session.messenger.send_offer_card.assert_not_awaited()
+    recorded = offer_session.interactions.reactivate_or_create_for_contacts_sent
+    assert recorded.await_count == int(prior in ("sent", "saved"))

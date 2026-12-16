@@ -1,0 +1,66 @@
+{% macro copy_link(url, label) %}
+  <div class="admin-actions">
+    <input aria-label="{{ label }}" value="{{ url }}" readonly style="width:min(100%,32rem);min-width:0;padding:.6rem">
+    <button class="admin-button" type="button" data-copy-link>Скопировать</button>
+  </div>
+{% endmacro %}
+{% macro contact_form(lead=none) %}
+  <form method="post" action="{{ request.url_for('save_offer_contact', order_id=order.order_id) }}">
+    <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+    {% if lead %}
+      <input type="hidden" name="instagram" value="{{ lead.instagram }}">
+      <input type="hidden" name="telegram" value="{{ lead.telegram }}">
+    {% else %}
+      <div class="admin-actions">
+        <label>Instagram <input name="instagram" placeholder="@username" required maxlength="250"></label>
+        <label>Telegram <input name="telegram" placeholder="@username" required maxlength="100"></label>
+        <button class="admin-button" type="submit" name="operation" value="save">Сохранить и получить ссылку</button>
+      </div>
+      <p class="muted">Сохранение не отправляет сообщения. Ссылку можно скопировать из списка ниже.</p>
+    {% endif %}
+    <div class="admin-actions">
+      <label><input type="checkbox" name="consent" value="1"> Креатор согласился на участие и передачу контактов</label>
+      <select aria-label="Где получено согласие" name="source">
+        <option value="">Где согласился?</option>
+        <option value="threads">Threads</option><option value="instagram">Instagram</option>
+        <option value="telegram">Telegram</option><option value="other">Другое</option>
+      </select>
+      <button class="admin-button admin-button--primary" type="submit" name="operation" value="send">Передать заказчику</button>
+    </div>
+  </form>
+{% endmacro %}
+<section class="card order-detail__section" id="offer-links">
+  <h2>Пригласить креаторов</h2>
+  <p>Общая ссылка на заказ. После подтверждения Instagram подходящий креатор получит карточку в Telegram.</p>
+  {{ copy_link(offer_links.link, 'Общая ссылка на заказ') }}
+  <p class="muted">Карточек отправлено по ссылкам · {{ offer_links.sent }}</p>
+  {% if link_status %}<p role="status">{{ link_status }}</p>{% endif %}
+  {% if offer_links.direct %}
+  <details {% if link_status %}open{% endif %}>
+    <summary class="admin-button">Добавить креатора вручную · {{ offer_links.leads|length }}</summary>
+    <p>Для личной ссылки укажите оба профиля. Ручная передача учитывается в этом списке отдельно от откликов в боте.</p>
+    {{ contact_form() }}
+    {% for lead in offer_links.leads %}
+      <hr>
+      <strong>Instagram @{{ lead.instagram }} · Telegram @{{ lead.telegram }}</strong>
+      <p>{{ lead.label }} · {{ lead.created_at|admin_date }}</p>
+      {% if lead.link %}{{ copy_link(lead.link, 'Личная ссылка на 30 дней для @' ~ lead.instagram) }}{% else %}Срок ссылки истёк{% endif %}
+      {% if lead.state in ['saved', 'failed'] %}<details><summary>Передать контакт</summary>{{ contact_form(lead) }}</details>{% endif %}
+    {% endfor %}
+  </details>
+  {% endif %}
+</section>
+<script>
+document.getElementById('offer-links').addEventListener('click', async event => {
+  const button = event.target.closest('[data-copy-link]');
+  if (!button) return;
+  const field = button.previousElementSibling;
+  field.select();
+  try {
+    await navigator.clipboard.writeText(field.value);
+    button.textContent = 'Скопировано';
+  } catch {
+    button.textContent = 'Скопируйте выделенную ссылку';
+  }
+});
+</script>

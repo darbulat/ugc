@@ -265,11 +265,14 @@ def register_creator_invites(  # noqa: C901
                 if instagram
                 else None
             )
+            handoff = _sent_contact(db, order_id, receipt_id)
+            if handoff:
+                link = f"https://t.me/{bot}?start=oi_{receipt_id.hex}"
             return dict(
                 order_id=order_id,
                 title=public_order_number(order_id),
                 needed=order.bloggers_needed,
-                handoff=_sent_contact(db, order_id, receipt_id),
+                handoff=handoff,
                 items=items,
                 manager=selected_person(db, manager_id),
                 partners_enabled=partners_installed(db),
