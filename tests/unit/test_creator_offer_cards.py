@@ -479,6 +479,24 @@ def _jpeg(image):
     return buffer.getvalue()
 
 
+@pytest.mark.parametrize("fill", ["white", "#eeeeee"])
+def test_white_or_low_contrast_artwork_keeps_margins(fill):
+    image = Image.new("RGB", (480, 480), "white")
+    image.paste(fill, (0, 120, 480, 360))
+    cover = Image.open(BytesIO(render_offer_cover(_jpeg(image))))
+    assert cover.getpixel((512, 70))[0] > 250
+    assert cover.getpixel((512, 288))[0] == (255 if fill == "white" else 238)
+
+
+def test_widescreen_fills_cover_and_extreme_aspect_is_rejected():
+    image = Image.new("RGB", (640, 360), "green")
+    cover = Image.open(BytesIO(render_offer_cover(_jpeg(image))))
+    assert cover.size == (1024, 576)
+    assert cover.getpixel((0, 0)) == cover.getpixel((512, 288))
+    with pytest.raises(ValueError, match="offer_photo_too_large"):
+        render_offer_cover(_jpeg(Image.new("RGB", (640, 12))))
+
+
 @pytest.mark.parametrize("portrait", [True, False])
 def test_offer_cover_removes_only_padding_and_keeps_both_ends(portrait):
     image = Image.new("RGB", (1080, 1080), "white")
@@ -560,6 +578,25 @@ async def test_telegram_stored_photo_reused_only_for_offers(order):
         == render_offer_cover(original)
     )
     assert normal.kwargs["photo"] == "stored"
+
+
+@pytest.mark.asyncio
+async def test_telegram_offer_cache_is_bounded_and_skips_external_urls():
+    bot = AsyncMock()
+    sender = TelegramMessengerClient(bot, offer_photos=True)
+    url = "https://example.invalid/photo.jpg"
+    await sender.send_photo(chat_id="100", file_id=url)
+    bot.get_file.assert_not_awaited()
+    assert bot.send_photo.await_args.kwargs["photo"] == url
+    original = _jpeg(Image.new("RGB", (160, 90), "blue"))
+    bot.get_file.return_value = SimpleNamespace(
+        file_path="photos/example.jpg", file_size=len(original)
+    )
+    bot.download_file.side_effect = lambda path, buffer: buffer.write(original)
+    for i in [*range(33), 32, 0]:
+        await sender.send_photo(chat_id="100", file_id=str(i))
+    assert bot.get_file.await_count == 34
+    bot.get_file.assert_awaited_with("0")
 
 
 @pytest.mark.asyncio
@@ -1071,8 +1108,9 @@ async def test_max_offer_cover_retries_only_explicit_non_delivery(
 
 
 @pytest.mark.asyncio
-async def test_max_offer_has_clickable_text_fallback_if_upload_fails(
-    order, monkeypatch
+@pytest.mark.parametrize("cover", [NEUTRAL_COVER, None])
+async def test_max_offer_has_clickable_text_fallback_without_image(
+    order, monkeypatch, cover
 ):
     transport = MaxMessengerClient("fake", AsyncMock())
     monkeypatch.setattr(
@@ -1081,11 +1119,25 @@ async def test_max_offer_has_clickable_text_fallback_if_upload_fails(
     request = AsyncMock(return_value={"message": {"body": {"mid": "sent"}}})
     monkeypatch.setattr(transport, "_request", request)
     card = render_public_offer(order, "ru")
-    assert await transport.send_offer_card("100", card, NEUTRAL_COVER) == "sent"
+    assert await transport.send_offer_card("100", card, cover) == "sent"
     request.assert_awaited_once()
     assert (
         request.call_args.args[2]["attachments"][0]["type"] == "inline_keyboard"
     )
+
+
+@pytest.mark.asyncio
+async def test_max_rejection_without_photo_does_not_duplicate_card(
+    order, monkeypatch
+):
+    transport = MaxMessengerClient("fake", AsyncMock())
+    request = AsyncMock(side_effect=MaxAPIError(400, "invalid keyboard"))
+    monkeypatch.setattr(transport, "_request", request)
+    with pytest.raises(MaxAPIError):
+        await transport.send_offer_card(
+            "100", render_public_offer(order, "ru"), None
+        )
+    request.assert_awaited_once()
 
 
 @pytest.mark.asyncio
