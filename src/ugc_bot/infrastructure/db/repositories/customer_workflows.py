@@ -56,6 +56,7 @@ from ugc_bot.infrastructure.db.models import (
     PaymentModel,
     UserModel,
 )
+from ugc_bot.infrastructure.db.order_bank_transfers import BANK_TRANSFERS
 from ugc_bot.infrastructure.db.order_funnel_models import FUNNEL
 from ugc_bot.infrastructure.db.reminder_coordination import (
     CLIENT_REMINDER,
@@ -356,7 +357,7 @@ class SqlAlchemyCustomerWorkflowRepository:
                 .where(
                     SERIES.c.user_id == user_id,
                     SERIES.c.created_at < since,
-                    SERIES.c.stop_reason == "paid",
+                    SERIES.c.stop_reason.in_(("paid", "launched")),
                 )
                 .limit(1)
             )
@@ -384,7 +385,7 @@ class SqlAlchemyCustomerWorkflowRepository:
         boundary = await _session(session).scalar(
             select(func.max(SERIES.c.stopped_at)).where(
                 SERIES.c.user_id == user_id,
-                SERIES.c.stop_reason == "paid",
+                SERIES.c.stop_reason.in_(("paid", "launched")),
                 SERIES.c.created_at < since,
             )
         )
@@ -512,7 +513,7 @@ class SqlAlchemyCustomerWorkflowRepository:
             is not None
         )
 
-    async def payment_observed_at(
+    async def followup_stop(
         self,
         user_id: UUID,
         since: datetime,
@@ -520,7 +521,7 @@ class SqlAlchemyCustomerWorkflowRepository:
         order_id: UUID | None = None,
         fallback: datetime,
         session: object,
-    ) -> datetime | None:
+    ) -> tuple[str, datetime] | None:
         # V1 capture outbox creation uses the database clock, unlike its
         # provider timestamp. Legacy payments use the server's paid_at.
         rows = (
@@ -556,12 +557,48 @@ class SqlAlchemyCustomerWorkflowRepository:
                 )
             )
         ).all()
-        if not rows:
+        if rows:
+            return "paid", max(
+                row[3] or (row[2] if row[1] is None else None) or fallback
+                for row in rows
+            )
+        if order_id is None:
             return None
-        return max(
-            row[3] or (row[2] if row[1] is None else None) or fallback
-            for row in rows
-        )
+
+        # A manual launch ends sales nudges without creating a payment.
+        order = (
+            await _session(session).execute(
+                select(
+                    BANK_TRANSFERS.c.recorded_at,
+                    or_(
+                        OrderModel.status.in_(
+                            (OrderStatus.ACTIVE, OrderStatus.CLOSED)
+                        ),
+                        exists().where(CONTROLS.c.order_id == order_id),
+                        exists().where(OfferDispatchModel.order_id == order_id),
+                        exists().where(
+                            OutboxEventModel.aggregate_id == str(order_id),
+                            OutboxEventModel.event_type == "order.activated",
+                        ),
+                    ),
+                )
+                .select_from(OrderModel)
+                .outerjoin(
+                    BANK_TRANSFERS,
+                    BANK_TRANSFERS.c.order_id == OrderModel.order_id,
+                )
+                .where(
+                    OrderModel.order_id == order_id,
+                    OrderModel.advertiser_id == user_id,
+                )
+            )
+        ).one_or_none()
+        if order is None:
+            return None
+        recorded_at, launched = order
+        if recorded_at is not None:
+            return "paid", recorded_at
+        return ("launched", fallback) if launched else None
 
     async def save_series(self, values: dict, *, session: object) -> None:
         await _session(session).execute(
@@ -764,18 +801,19 @@ class SqlAlchemyCustomerWorkflowRepository:
                 .values(stop_reason="cancelled", stopped_at=at)
             )
             return None
-        paid_at = await self.payment_observed_at(
+        stop = await self.followup_stop(
             series["user_id"],
             series["created_at"],
             order_id=series["order_id"],
             fallback=at,
             session=session,
         )
-        if paid_at is not None:
+        if stop is not None:
+            reason, stopped_at = stop
             await db.execute(
                 update(SERIES)
                 .where(SERIES.c.series_id == series["series_id"])
-                .values(stop_reason="paid", stopped_at=paid_at)
+                .values(stop_reason=reason, stopped_at=stopped_at)
             )
             return None
         profile = await db.scalar(
