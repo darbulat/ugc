@@ -21,9 +21,13 @@ from tests.postgres_financial.test_order_intake import intake_env as _intake_env
 from ugc_bot.admin import offer_links as admin
 from ugc_bot.admin.app import _activate_order
 from ugc_bot.application.messenger.dto import IncomingUser
+from ugc_bot.application.services.offer_response_service import (
+    OfferResponseService,
+)
 from ugc_bot.bot import offer_links as links
-from ugc_bot.domain.enums import MessengerType, UserStatus
-from ugc_bot.infrastructure.db.dispatch_control import CLAIMS
+from ugc_bot.domain.enums import MessengerType, OrderStatus, UserStatus
+from ugc_bot.domain.offer_intake import RESERVE_WINDOW
+from ugc_bot.infrastructure.db.dispatch_control import CLAIMS, CONTROLS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     OfferDispatchModel,
@@ -171,6 +175,118 @@ async def test_personal_and_public_share_one_receipt(campaign):
         assert receipt.accepted is None
         receipt.accepted = True
     assert "уже связан" in await admin.handoff(c.tm, c.oid, c.form, c.token)
+
+
+@pytest.mark.parametrize("started_before", [True, False])
+async def test_same_link_across_last_place_and_verification(
+    campaign, started_before
+):
+    c = campaign
+    link = (await c.view())["link"]
+    incoming = SimpleNamespace(
+        chat_id=c.user.telegram_id,
+        user=IncomingUser(c.user.telegram_id, MessengerType.TELEGRAM),
+    )
+    args = (link.split("=")[1], incoming, c.roles, c.service, c.send, c.token)
+    if started_before:
+        assert await links.open_link(*args)
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).bloggers_needed = 1
+    main = await create_test_user(
+        c.service.user_repo, external_id=str(uuid4().int % 10**12 + 1)
+    )
+    await c.service.record_offer_sent(c.oid, main.user_id)
+    responses = OfferResponseService(
+        c.service.order_repo,
+        c.service.offer_dispatch_repo,
+        transaction_manager=c.tm,
+    )
+    last = await responses.respond_and_finalize(c.oid, main.user_id)
+    assert last.accepted and last.order_closed
+    data = await c.view()
+    assert data["link"] == link and not data["direct"]
+    assert data["reserve_until"] == last.completed_at + RESERVE_WINDOW
+    assert "недоступна" in await admin.handoff(c.tm, c.oid, c.form, c.token)
+    if not started_before:
+        assert await links.open_link(*args)
+    c.send.send_offer_card.assert_not_awaited()
+    await c.verify()
+    c.send.send_offer_card.return_value = "321"
+    await links.resume_ready(c.service, c.send)
+    assert not await links.open_link(*args)
+    c.send.send_offer_card.assert_awaited_once()
+    card = c.send.send_offer_card.await_args.args[1]
+    assert "Основной состав набран" in card.text
+    assert card.keyboard.rows[0][0].text == "Встать в резерв"
+    result = await responses.respond_and_finalize(c.oid, c.uid)
+    assert not result.accepted and not result.delivery_queued
+    assert result.response.accepted and not result.response.in_offer
+    after = await c.view()
+    assert after["reserve_until"] == data["reserve_until"]
+    assert after["visitors"][0]["stage"] == "В резерве"
+
+
+async def test_reserve_keeps_filters_and_blocks_inflight_and_expired(campaign):
+    c = campaign
+    await c.verify()
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.offer_reserve_until = datetime.now(timezone.utc) + RESERVE_WINDOW
+        order.min_followers = 999999
+        await db.execute(
+            update(CONTROLS)
+            .where(CONTROLS.c.order_id == c.oid)
+            .values(audience_ready=False)
+        )
+    assert await links.deliver(*c.args) == links.FILTERED
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).min_followers = None
+        await db.execute(
+            CLAIMS.insert().values(
+                order_id=c.oid, blogger_id=c.uid, run=1, rejected=False
+            )
+        )
+    assert await links.deliver(*c.args) == links.PENDING
+    async with c.tm.transaction() as db:
+        await db.execute(
+            update(CLAIMS).where(CLAIMS.c.order_id == c.oid).values(run=0)
+        )
+    c.args[1].send_offer_card.return_value = "123"
+    assert await links.deliver(*c.args) is None
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).offer_reserve_until = datetime.now(
+            timezone.utc
+        )
+    assert await links.deliver(*c.args) == links.CLOSED
+    assert (await c.view())["link"] is None
+    c.args[1].send_offer_card.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "reason", ["paused", "stopped", "expired", "no_window"]
+)
+async def test_closed_order_cannot_resume_after_intake_stops(campaign, reason):
+    c = campaign
+    assert await links.deliver(*c.args) == links.WAIT
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.status = OrderStatus.CLOSED
+        order.dispatch_stopped = reason == "stopped"
+        if reason != "no_window":
+            order.offer_reserve_until = datetime.now(timezone.utc) + (
+                timedelta(0) if reason == "expired" else RESERVE_WINDOW
+            )
+        if reason == "paused":
+            await db.execute(
+                update(CONTROLS)
+                .where(CONTROLS.c.order_id == c.oid)
+                .values(paused=True)
+            )
+    await c.verify()
+    await links.resume_ready(c.service, c.send)
+    c.send.send_offer_card.assert_not_awaited()
+    assert (await c.view())["link"] is None
+    assert await links.deliver(*c.args) == links.CLOSED
 
 
 async def test_manual_handoff_is_idempotent_and_consent_gated(campaign):

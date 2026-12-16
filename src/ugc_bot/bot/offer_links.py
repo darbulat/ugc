@@ -15,7 +15,8 @@ from ugc_bot.application.creator_offer_cards import (
 )
 from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.domain.creator_invites import instagram_handle
-from ugc_bot.domain.enums import OrderStatus, UserStatus
+from ugc_bot.domain.enums import UserStatus
+from ugc_bot.domain.offer_intake import intake_open
 from ugc_bot.infrastructure.db.dispatch_control import CLAIMS, CONTROLS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
@@ -67,9 +68,9 @@ def decode(token, value):
 def active(order):
     return bool(
         order
-        and order.status == OrderStatus.ACTIVE
-        and not order.dispatch_stopped
-        and order.offer_reserve_until is None
+        and intake_open(
+            order.status, order.dispatch_stopped, order.offer_reserve_until
+        )
         and order.creator_offer_card
     )
 
@@ -145,7 +146,7 @@ async def _claim(db, service, order_id, user_id, contact_id, *, resume):
     if resume and previous != "waiting":
         return None
     if previous == "sent":
-        return ALREADY
+        return ALREADY if await available(db, order) else CLOSED
     if previous in ("sending", "unknown"):
         return PENDING
     user = await db.get(UserModel, user_id)
@@ -173,8 +174,10 @@ async def _claim(db, service, order_id, user_id, contact_id, *, resume):
 
 async def _eligible(db, service, order, user_id):
     oid = order.order_id
+    reserve = order.offer_reserve_until is not None
     if (
-        await db.scalar(
+        not reserve
+        and await db.scalar(
             select(CONTROLS.c.audience_ready).where(CONTROLS.c.order_id == oid)
         )
         is False
@@ -201,7 +204,8 @@ async def _eligible(db, service, order, user_id):
             )
         )
     ).first()
-    if claim:
+    # Bulk dispatch stops at capacity. Run zero was queued but never attempted.
+    if claim and not (reserve and claim.run == 0):
         if not claim.rejected:
             return PENDING
         await db.execute(

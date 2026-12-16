@@ -48,7 +48,9 @@ async def _order(db, oid, *, lock=False):
 
 
 def _direct(order):
-    return order.complimentary or not order.financial_version
+    return order.offer_reserve_until is None and (
+        order.complimentary or not order.financial_version
+    )
 
 
 async def panel(db, oid, bot):
@@ -87,6 +89,7 @@ async def panel(db, oid, bot):
     )
     return dict(
         link=link(oid),
+        reserve_until=order.offer_reserve_until,
         direct=_direct(order),
         leads=leads,
         sent=sent,
