@@ -121,6 +121,60 @@ async def prompt_offer_price(
     await messenger.send_text(chat_id=chat_id, text=prompt, keyboard=keyboard)
 
 
+async def invalid_offer_price(texts, locale, minimum, maximum, currency) -> str:
+    if minimum == 0 and locale.startswith("ru"):
+        return f"Укажи сумму больше нуля в {currency}. Например, 1000."
+    template = await texts.get("msg_invalid_price", locale)
+    return template.format(min=minimum, max=maximum, currency=currency)
+
+
+async def leave_card_price(state, expected, order_id: UUID) -> None:
+    """Returning from the prompt must not record a rejection."""
+    if await state.get_state() == expected:
+        data = await state.get_data()
+        if data.get("card_message_id") and data.get("order_id") == str(
+            order_id
+        ):
+            await state.clear()
+
+
+async def finish_card_price(
+    messenger, chat_id, data, result, currency, locale
+) -> bool:
+    message_id = data.get("card_message_id")
+    if (
+        not message_id
+        or result.desired_price is None
+        or result.intake_closed is True
+    ):
+        return False
+    amount = f"{result.desired_price:,.2f}".replace(",", " ").removesuffix(
+        ".00"
+    )
+    title, detail = (
+        (
+            "Твоя цена отправлена",
+            "Если условия подойдут, с тобой свяжутся. "
+            "Участие пока не подтверждено.",
+        )
+        if locale.startswith("ru")
+        else (
+            "Fee submitted",
+            "We'll contact you if your proposal works. "
+            "Participation is not confirmed.",
+        )
+    )
+    card = OfferCard(
+        f"<b>{title}</b> · {amount} {escape(currency)}\n\n{detail}", None
+    )
+    try:
+        await messenger.edit_offer_card(chat_id, message_id, card)
+    except Exception as exc:
+        logger.warning("Could not edit price prompt (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 @dataclass
 class CreatorOfferCardFlow:
     orders: OrderRepository
@@ -133,6 +187,7 @@ class CreatorOfferCardFlow:
     locale: str
     rate_limiter: ResponseRateLimiter | None = None
     start_price_entry: Callable[[UUID], Awaitable[None]] | None = None
+    leave_price_entry: Callable[[UUID], Awaitable[None]] | None = None
 
     async def _answer(
         self,
@@ -168,6 +223,8 @@ class CreatorOfferCardFlow:
         if action not in OFFER_CARD_ACTIONS:
             await self._answer(incoming)
             return None
+        if action in {"open", "skip"} and self.leave_price_entry:
+            await self.leave_price_entry(order_id)
         await self.dispatch.record_card_action(
             order_id,
             user.user_id,
@@ -325,16 +382,13 @@ class CreatorOfferCardFlow:
             await self.dispatch.record_response_started(
                 order.order_id, user.user_id
             )
-        if action == "s_price" and order.price > 0 and self.start_price_entry:
-            await self.start_price_entry(order.order_id)
+        if action == "s_price":
+            if self.start_price_entry is None:
+                return render_public_offer(order, self.locale, "skip")
             await self._answer(incoming)
-            await prompt_offer_price(
-                self.messenger,
-                self.texts,
-                self.locale,
-                incoming.chat_id,
-                order.order_id,
-            )
+            card = render_public_offer(order, self.locale, action)
+            if await self._edit(incoming, order, user, card, terminal=False):
+                await self.start_price_entry(order.order_id)
             return None
         reason = (
             SKIP_REASONS.get(action.removeprefix("s_"))
@@ -497,7 +551,7 @@ class CreatorOfferCardFlow:
         card: OfferCard,
         *,
         terminal: bool,
-    ) -> None:
+    ) -> bool:
         assert incoming.message_id is not None
         if (
             card.saved_offer
@@ -532,8 +586,9 @@ class CreatorOfferCardFlow:
                     "error": type(exc).__name__,
                 },
             )
-            return
+            return False
         if terminal:
             await self.dispatch.offer_dispatch_repo.mark_creator_card_updated(
                 order.order_id, user.user_id, incoming.message_id
             )
+        return True

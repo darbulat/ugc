@@ -58,7 +58,9 @@ def render_offer_preview(
         raise ValueError("Unknown preview action")
     ru = locale.lower().replace("_", "-").split("-", 1)[0] == "ru"
     card = render_public_offer(order, locale, view if view in VIEWS else "open")
-    if view == "full":
+    if view == "s_price":
+        card = render_public_offer(order, locale, view)
+    elif view == "full":
         card = render_full_offer_brief(order, locale)
     elif view in {"done", "result"} or view.startswith("s_"):
         card = _result(order, locale, view in {"done", "result"}, ru)

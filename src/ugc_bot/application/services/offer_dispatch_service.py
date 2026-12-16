@@ -75,6 +75,12 @@ class _DispatchCriteria:
     today: date
 
 
+def _price_ceiling(base: Decimal) -> Decimal:
+    # desired_price is NUMERIC(10, 2). A barter has no cash multiplier.
+    limit = Decimal("99999999.99")
+    return limit if base == 0 else min(base * 10, limit)
+
+
 def _age_from_birth_date(birth_date: date | None, today: date) -> int | None:
     """Return full years age from birth_date, or None if birth_date is None."""
     if birth_date is None:
@@ -720,7 +726,7 @@ class OfferDispatchService:
         ):
             return None
         offer_price = Decimal(str(order.price))
-        return offer_price, offer_price * 10
+        return offer_price, _price_ceiling(offer_price)
 
     async def is_intake_open(self, order_id: UUID) -> bool:
         order = await self.order_repo.get_by_id(order_id)
@@ -761,7 +767,7 @@ class OfferDispatchService:
                 base_price = Decimal(str(order.price))
                 if (
                     not amount.is_finite()
-                    or not base_price < amount <= base_price * 10
+                    or not base_price < amount <= _price_ceiling(base_price)
                 ):
                     return SkipResult()
                 amount = round(amount, 2)
