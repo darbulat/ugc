@@ -19,18 +19,20 @@ from ugc_bot.application.creator_offer_cards import (
 )
 from ugc_bot.bot.offer_links import TTL, available, link_payload
 from ugc_bot.domain.creator_invites import instagram_handle
-from ugc_bot.domain.enums import UserStatus
+from ugc_bot.domain.enums import OrderStatus, UserStatus
+from ugc_bot.domain.offer_intake import RESERVE_WINDOW
 from ugc_bot.infrastructure.db.models import (
     OfferDispatchModel,
     OrderModel,
     UserModel,
 )
 from ugc_bot.infrastructure.db.offer_links import CONTACTS, VISITS
+from ugc_bot.infrastructure.db.order_selection import picked_order_count
 from ugc_bot.infrastructure.db.repositories.creator_invites import (
     matching_creator_profiles,
     telegram_handle,
 )
-from ugc_bot.infrastructure.db.work_cities import check_location, current_order
+from ugc_bot.infrastructure.db.work_cities import check_location
 
 STATES = {
     "saved": "Сохранён без отправки",
@@ -76,7 +78,9 @@ async def panel(db, oid, bot):
     leads = [
         dict(
             **row._mapping,
-            label=STATES[row.state],
+            label="В составе · статус передачи в разделе «Креаторы»"
+            if row.state == "saved" and row.consent
+            else STATES[row.state],
             link=link(row.id, True)
             if row.created_at.replace(tzinfo=timezone.utc) > cutoff
             else None,
@@ -92,7 +96,6 @@ async def panel(db, oid, bot):
         link=link(oid),
         reserve_until=order.offer_reserve_until,
         direct=_direct(order),
-        main_available=_direct(order) and current_order(order),
         leads=leads,
         sent=sent,
         visitors=visitors,
@@ -141,13 +144,19 @@ async def _prepare(db, oid, form):
         )
     ):
         return "Этот профиль уже связан с заказом. Проверьте отклики."
+    main = form.get("operation") == "main"
+    if main and matches:
+        return "Анкета изменилась. Обновите страницу и повторите проверку."
     if matches and form.get("operation") == "send":
         try:
             await db.run_sync(check_location, order, next(iter(matches)))
         except ValueError:
             return "География креатора не подходит для заказа."
     identity, state = await _lead(db, oid, ig, tg)
-    if form.get("operation") != "send" or state not in ("saved", "failed"):
+    if form.get("operation") not in ("main", "send") or state not in (
+        "saved",
+        "failed",
+    ):
         return STATES[state]
     source = form.get("source")
     if form.get("consent") != "1" or source not in (
@@ -157,6 +166,8 @@ async def _prepare(db, oid, form):
         "other",
     ):
         return "Сохранено. Подтвердите согласие и выберите источник."
+    if main and await _picked(db, oid) >= order.bloggers_needed:
+        return "В основном составе нет свободных мест."
     client = await db.get(UserModel, order.advertiser_id)
     if (
         not client
@@ -167,7 +178,12 @@ async def _prepare(db, oid, form):
     await db.execute(
         update(CONTACTS)
         .where(CONTACTS.c.id == identity)
-        .values(state="sending", consent=source)
+        .values(
+            state="sending",
+            consent=source,
+            in_main=main,
+            created_at=datetime.now(timezone.utc),
+        )
     )
     locale = client.language or "ru"
     text = client_contact_text(
@@ -181,6 +197,38 @@ async def _prepare(db, oid, form):
         profile=f"https://instagram.com/{ig}", handle="@" + tg, locale=locale
     )
     return identity, client.telegram_id, text, links
+
+
+async def _picked(db, oid):
+    return await db.scalar(
+        select(picked_order_count()).where(OrderModel.order_id == oid)
+    )
+
+
+async def _finish_delivery(db, oid, identity, state):
+    order = await db.get(OrderModel, oid, with_for_update=True)
+    main = await db.scalar(
+        select(CONTACTS.c.in_main).where(CONTACTS.c.id == identity)
+    )
+    await db.execute(
+        update(CONTACTS)
+        .where(CONTACTS.c.id == identity)
+        .values(state=state, in_main=main and state != "failed")
+    )
+    if not main or order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED):
+        return
+    full = await _picked(db, oid) >= order.bloggers_needed
+    if state == "sent" and full and order.status == OrderStatus.ACTIVE:
+        now = datetime.now(timezone.utc)
+        order.status = OrderStatus.CLOSED
+        order.completed_at = order.completed_at or now
+        order.offer_reserve_until = (
+            order.offer_reserve_until or now + RESERVE_WINDOW
+        )
+    elif state == "failed" and not full and order.offer_reserve_until:
+        # A concurrent response filled the last slot while Telegram was pending.
+        order.status = OrderStatus.ACTIVE
+        order.completed_at = order.offer_reserve_until = None
 
 
 async def handoff(tm, oid, form, token):
@@ -211,11 +259,7 @@ async def handoff(tm, oid, form, token):
     except Exception:
         state = "unknown"
     async with tm.transaction() as db:
-        await db.execute(
-            update(CONTACTS)
-            .where(CONTACTS.c.id == identity)
-            .values(state=state)
-        )
+        await _finish_delivery(db, oid, identity, state)
     return STATES[state]
 
 
@@ -226,12 +270,30 @@ async def add_to_roster(tm, oid, form, config):
     operator = f"admin:{config.admin.admin_username}"
     try:
         async with tm.transaction() as db:
-            state, cid = await manual_pick(db, oid, form, operator)
+            result = await manual_pick(db, oid, form, operator)
+            if result:
+                state, cid = result
+                identity, _ = await _lead(
+                    db,
+                    oid,
+                    instagram_handle(form["instagram"]),
+                    telegram_handle(form["telegram"]),
+                )
+                await db.execute(
+                    update(CONTACTS)
+                    .where(CONTACTS.c.id == identity)
+                    .values(
+                        state="saved",
+                        consent=form["source"],
+                        created_at=datetime.now(timezone.utc),
+                    )
+                )
+        if not result:
+            return await handoff(
+                tm, oid, dict(form, operation="main"), config.bot.bot_token
+            )
     except ValueError:
-        return (
-            "Проверьте согласие, ники, географию и свободное место. "
-            "Если анкеты нет, сохраните контакт и отправьте личную ссылку."
-        )
+        return "Проверьте согласие, ники, географию и свободное место."
     async with Bot(token=config.bot.bot_token) as bot:
         return await finish(state, tm, bot, oid, cid, operator)
 
@@ -257,11 +319,13 @@ def register_offer_links(app, auth, csrf, config, tm):
             return admin_login_redirect(request)
         await csrf(request)
         form = await request.form()
-        request.session["offer_link_status"] = (
-            await add_to_roster(tm, order_id, form, config)
-            if form.get("operation") == "main"
-            else await handoff(tm, order_id, form, bot.bot_token)
-        )
+        if form.get("operation") == "main":
+            status = await add_to_roster(tm, order_id, form, config)
+        elif form.get("operation") == "save":
+            status = await handoff(tm, order_id, form, bot.bot_token)
+        else:
+            status = "Форма изменилась. Проверьте состав и повторите действие."
+        request.session["offer_link_status"] = status
         return RedirectResponse(
             str(request.url_for("admin_order_detail", order_id=order_id))
             + "#offer-links",

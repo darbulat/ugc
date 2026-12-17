@@ -312,7 +312,8 @@ async def test_admin_creates_invite_from_order(intake_env, monkeypatch):
         assert 'id="invite-consent"' in page.text
         assert "<summary>Креатор уже согласился" not in page.text
         assert 'value="send_customer"' in page.text
-        assert 'value="create">Создать ссылку' in page.text
+        assert 'value="create">Создать ссылку' not in page.text
+        assert "Добавить и передать заказчику" in page.text
         position = search(
             r'<option value="([a-f0-9-]{36})"[^>]*>№1</option>', page.text
         )
@@ -360,7 +361,7 @@ async def test_admin_creates_invite_from_order(intake_env, monkeypatch):
                 **known,
                 "operation": "send",
                 "record_consent": "1",
-                "consent_source": "telegram",
+                "consent_source": "threads",
             },
         )
         assert "Ссылка готова" in manual.text
@@ -371,7 +372,7 @@ async def test_admin_creates_invite_from_order(intake_env, monkeypatch):
                 **known,
                 "operation": "send_customer",
                 "record_consent": "1",
-                "consent_source": "telegram",
+                "consent_source": "threads",
             },
         )
         assert sent_customer.status_code == 200

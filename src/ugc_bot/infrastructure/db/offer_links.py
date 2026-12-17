@@ -14,6 +14,7 @@ CONTACTS = sa.Table(
     sa.Column("instagram", sa.String(30), nullable=False),
     sa.Column("telegram", sa.String(32), nullable=False),
     sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+    sa.Column("in_main", sa.Boolean, nullable=False, server_default=sa.false()),
     sa.Column("consent", sa.String(16)),
     sa.Column("state", sa.String(12), nullable=False),
     sa.UniqueConstraint("order_id", "instagram"),
@@ -41,3 +42,23 @@ VISITS = sa.Table(
     sa.Column("state", sa.String(16), nullable=False),
     sa.Index("ix_offer_link_waiting", "state", "opened_at"),
 )
+
+
+async def manual_member(db, order_id, profile):
+    from ugc_bot.domain.creator_invites import instagram_handle
+
+    if not profile or not profile.confirmed:
+        return False
+    try:
+        handle = instagram_handle(profile.instagram_url or "")
+    except ValueError:
+        return False
+    return bool(
+        await db.scalar(
+            sa.select(CONTACTS.c.id).where(
+                CONTACTS.c.order_id == order_id,
+                CONTACTS.c.instagram == handle,
+                CONTACTS.c.in_main.is_(True),
+            )
+        )
+    )

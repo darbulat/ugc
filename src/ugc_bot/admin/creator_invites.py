@@ -87,6 +87,7 @@ def _consent(form, operation):
         if operation != "preview" and source not in {
             "instagram",
             "telegram",
+            "threads",
             "other",
         }:
             error = "Укажите, где получено согласие креатора."

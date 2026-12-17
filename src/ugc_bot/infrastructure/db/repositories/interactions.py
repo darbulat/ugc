@@ -444,7 +444,13 @@ class SqlAlchemyOfferDispatchRepository(OfferDispatchRepository):
                 )
             )
             result = exec_result.scalar_one()
-            return int(result) > 0
+            if result:
+                return True
+            from ugc_bot.infrastructure.db.models import BloggerProfileModel
+            from ugc_bot.infrastructure.db.offer_links import manual_member
+
+            profile = await db_session.get(BloggerProfileModel, blogger_id)
+            return await manual_member(db_session, order_id, profile)
 
     async def count_by_order(
         self, order_id: UUID, session: object | None = None
@@ -470,12 +476,14 @@ class SqlAlchemyOfferDispatchRepository(OfferDispatchRepository):
     async def count_accepted_by_order(
         self, order_id: UUID, session: object | None = None
     ) -> int:
-        """Count in_offer=true by order (accepted within limit)."""
+        """Include manual slots so callbacks cannot overfill the order."""
+        from ugc_bot.infrastructure.db.order_selection import manual_slots
+
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
             exec_result = await db_session.execute(
-                select(func.count())
+                select(func.count() + manual_slots(order_id))
                 .select_from(OfferDispatchModel)
                 .where(
                     OfferDispatchModel.order_id == order_id,

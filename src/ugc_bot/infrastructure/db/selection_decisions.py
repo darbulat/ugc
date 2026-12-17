@@ -311,6 +311,8 @@ async def manual_pick(db, oid, form, operator):
     ig = instagram_handle(str(form.get("instagram", "")))
     tg = telegram_handle(str(form.get("telegram", "")))
     matches = await db.run_sync(matching_creator_profiles, ig, tg)
+    if not matches:
+        return None
     require(len(matches) == 1)
     cid = next(iter(matches))
     owner = await db.scalar(

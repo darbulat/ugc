@@ -175,7 +175,7 @@
     customer.disabled = !consent.checked;
     source.required = consent.checked;
     document.getElementById('invite-source-wrap').hidden = !consent.checked;
-    creator.hidden = consent.checked || profileStatus.dataset.availability !== 'ready';
+    if (creator) creator.hidden = consent.checked || profileStatus.dataset.availability !== 'ready';
     document.getElementById('invite-action-hint').textContent = consent.checked ? 'Отправим имя, Instagram и Telegram креатора.' : 'Для отправки отметьте согласие креатора.';
   }
   const item = document.getElementById('invite-item');
