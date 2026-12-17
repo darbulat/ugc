@@ -90,7 +90,8 @@
         <h3>Оплаты</h3>
         <div class="metric">
           <span class="metric__label">Оплачено заказов</span>
-          <a class="metric__value" href="/admin/payment-model/list?paid_period={{ period }}">{{ payload.get('paid_orders', 0) }}</a>
+          <strong class="metric__value">{{ payload.get('paid_orders', 0) }}</strong>
+          <a href="/admin/payment-model/list?paid_period={{ period }}">Платежи через сервисы</a>
         </div>
         {% for payment in payload.get('payments_by_currency', []) %}
           <div class="metric">

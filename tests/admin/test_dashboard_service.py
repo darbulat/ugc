@@ -71,6 +71,9 @@ class _FakeResult:
             raise ValueError("one() requires exactly one row")
         return self._all[0]
 
+    def mappings(self):
+        return self
+
     def one_or_none(self):
         return self._one_or_none
 

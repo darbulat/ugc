@@ -56,7 +56,10 @@ from ugc_bot.infrastructure.db.models import (
     PaymentModel,
     UserModel,
 )
-from ugc_bot.infrastructure.db.order_bank_transfers import BANK_TRANSFERS
+from ugc_bot.infrastructure.db.order_bank_transfers import (
+    BANK_TRANSFERS,
+    FIRST_ORDER,
+)
 from ugc_bot.infrastructure.db.order_funnel_models import FUNNEL
 from ugc_bot.infrastructure.db.reminder_coordination import (
     CLIENT_REMINDER,
@@ -118,7 +121,7 @@ class SqlAlchemyCustomerWorkflowRepository:
         return "unpaid" if state == "failed" else state
 
     async def order_list_payment_state(
-        self, order_id: UUID, *, session: object
+        self, order_id: UUID, *, session: object, display_receipts=False
     ) -> str:
         """Classify saved payment facts for display in the customer's list."""
         payment = exists().where(PaymentModel.order_id == order_id)
@@ -156,7 +159,20 @@ class SqlAlchemyCustomerWorkflowRepository:
             BROWSER_ATTEMPTS.c.order_id == order_id,
             BROWSER_ATTEMPTS.c.state == "failed",
         )
+        labels = []
+        if display_receipts:
+            receipt = exists().where(
+                BANK_TRANSFERS.c.order_id == order_id,
+                OrderModel.order_id == BANK_TRANSFERS.c.order_id,
+                OrderModel.created_at >= FIRST_ORDER,
+            )
+            free = exists().where(
+                OrderModel.order_id == order_id,
+                OrderModel.complimentary.is_(True),
+            )
+            labels = [(receipt, "paid"), (free, "complimentary")]
         state = case(
+            *labels,
             (paid, "paid"),
             (processing, "processing"),
             (failed, "failed"),
@@ -569,7 +585,9 @@ class SqlAlchemyCustomerWorkflowRepository:
         order = (
             await _session(session).execute(
                 select(
-                    BANK_TRANSFERS.c.recorded_at,
+                    func.coalesce(
+                        BANK_TRANSFERS.c.paid_at, BANK_TRANSFERS.c.recorded_at
+                    ),
                     or_(
                         OrderModel.status.in_(
                             (OrderStatus.ACTIVE, OrderStatus.CLOSED)

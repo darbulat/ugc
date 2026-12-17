@@ -2827,6 +2827,7 @@ async def test_my_orders_uses_order_currency_not_user_currency(
         (OrderStatus.NEW, "failed", False, "Оплата не прошла"),
         (OrderStatus.ACTIVE, "paid", False, "Оплачено"),
         (OrderStatus.ACTIVE, None, True, "Оплата не требуется"),
+        (OrderStatus.ACTIVE, "paid", True, "Оплачено"),
     ],
 )
 async def test_customer_order_list_displays_payment_separately(
@@ -2850,12 +2851,7 @@ async def test_customer_order_list_displays_payment_separately(
     )
     order_label = "Создан" if status == OrderStatus.NEW else "Активен"
     assert f"Статус: {order_label}\n{label}" in text
-    if complimentary:
-        view.payment_states.assert_not_awaited()
-    else:
-        view.payment_states.assert_awaited_once_with(
-            principal, [order.order_id]
-        )
+    view.payment_states.assert_awaited_once_with(principal, [order.order_id])
     assert any(
         button.callback_data and button.callback_data.startswith("pay_order:")
         for row in keyboard.rows
