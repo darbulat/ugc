@@ -90,7 +90,6 @@ RU: dict[str, str] = {
     "msg_user_not_found_start": "Пользователь не найден. Начните с /start.",
     "msg_account_linked": "Мы нашли ваш аккаунт! Все данные сохранены. Теперь вы можете продолжить работу в Max.",
     "btn_retry_instagram": "Указать другой инстаграм",
-    "btn_open_direct": "Открыть директ",
     "msg_registration_blocked": "Заблокированные пользователи не могут регистрироваться.",
     "msg_registration_pause": "Пользователи на паузе не могут регистрироваться.",
     "msg_instagram_blocked": "Заблокированные не могут подтверждать аккаунт.",
@@ -708,13 +707,17 @@ RU: dict[str, str] = {
         "Профиль не заполнен. «Создать профиль» или /creator"
     ),
     "msg_instagram_already_confirmed": "Ваш Instagram‑аккаунт уже подтвержден",
+    "btn_copy_ig_code": "Скопировать код",
+    "btn_renew_ig_code": "Получить новый код",
+    "btn_ig_help": "Не получается? Поддержка",
+    "btn_open_direct": "Открыть Instagram Direct",
     "msg_instagram_verify_instruction": (
         "<b>Чтобы подтвердить Instagram‑аккаунт, сделайте 3 шага:</b>\n\n"
         "1. Скопируйте код ниже\n"
         "2. Отправьте его в личные сообщения Instagram‑аккаунту UMC\n"
         "3. Дождитесь автоматического подтверждения\n\n"
         '🔗 Instagram UMC: <a href="{url}">{url}</a>\n\n'
-        "🔐 Ваш код (код действует 15 минут) 👇"
+        "🔐 Ваш код (код действует 30 минут) 👇"
     ),
     # Messages: complaints
     "msg_invalid_format": "Неверный формат.",

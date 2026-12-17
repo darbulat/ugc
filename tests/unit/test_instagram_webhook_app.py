@@ -2113,10 +2113,11 @@ async def test_first_registration_adds_socials_and_support(platform):
         user,
         SimpleNamespace(confirmed=True),
     )
-    factory, origin, page = (
-        ("_create_max_messenger", "max", "max_app.html")
+    config.referral.max_referral_bot_username = "@sample_bot"
+    factory = (
+        "_create_max_messenger"
         if platform == MessengerType.MAX
-        else ("_create_messenger", "telegram", "app.html")
+        else "_create_messenger"
     )
     messenger = AsyncMock()
     with patch(f"ugc_bot.instagram_webhook_app.{factory}") as create:
@@ -2131,10 +2132,82 @@ async def test_first_registration_adds_socials_and_support(platform):
         call.kwargs for call in messenger.send_text.call_args_list
     ]
     assert "Регистрация завершена" in welcome["text"]
-    assert (
-        welcome["keyboard"].rows[0][0].web_app_url
-        == f"https://{origin}.example.test/miniapp/{page}?view=socials"
-    )
+    button = welcome["keyboard"].rows[0][0]
+    if platform == MessengerType.MAX:
+        from ugc_bot.infrastructure.messenger.max.client import (
+            _build_inline_keyboard,
+        )
+
+        app = _build_inline_keyboard(welcome["keyboard"])["payload"]["buttons"][
+            0
+        ][0]
+        assert app == {
+            "type": "open_app",
+            "text": button.text,
+            "web_app": "sample_bot",
+            "payload": "socials",
+        }
+    else:
+        assert (
+            button.web_app_url
+            == "https://telegram.example.test/miniapp/app.html?view=socials"
+        )
     assert welcome["keyboard"].rows[-1][0].callback_data == "support"
     assert len(reverified["keyboard"].rows) == 1
     assert "Instagram" in reverified["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("target", "status", "code", "reason", "expected_calls"),
+    [
+        ("sample_bot", 404, "not.found", "Bot miniapp not found", 2),
+        ("sample_bot", 404, "chat.not.found", "No chat", 1),
+        ("sample_bot", 404, "not.found", "Missing user", 1),
+        ("sample_bot", 500, "not.found", "Miniapp error", 1),
+        ("", None, "", "", 1),
+    ],
+)
+async def test_max_welcome_fallback_only_for_rejected_app(
+    target, status, code, reason, expected_calls, link_notice_config
+):
+    from ugc_bot.infrastructure.messenger.max.client import MaxAPIError
+
+    user = SimpleNamespace(
+        user_id=uuid4(),
+        messenger_type=MessengerType.MAX,
+        max_chat_id="123",
+        telegram_id=None,
+        language="ru",
+    )
+    link_notice_config.referral.max_referral_bot_username = target
+    service = AsyncMock()
+    service.get_notification_recipient.return_value = (
+        user,
+        SimpleNamespace(confirmed=True),
+    )
+    messenger = AsyncMock()
+    if status:
+        error = MaxAPIError(
+            status, json.dumps({"code": code, "message": reason})
+        )
+        messenger.send_text.side_effect = [error, None]
+    with patch("ugc_bot.instagram_webhook_app._create_max_messenger") as create:
+        create.return_value.__aenter__ = AsyncMock(return_value=messenger)
+        create.return_value.__aexit__ = AsyncMock(return_value=False)
+        await _notify_user_verification_success(
+            user.user_id,
+            service,
+            link_notice_config,
+            registration_completed=True,
+        )
+    calls = messenger.send_text.await_args_list
+    assert len(calls) == expected_calls
+    first = calls[0].kwargs
+    assert bool(first["keyboard"].rows[0][0].web_app_url) == bool(target)
+    assert first["keyboard"].rows[-1][0].callback_data == "support"
+    if expected_calls == 2:
+        assert calls[1].kwargs == {
+            "chat_id": user.max_chat_id,
+            "text": first["text"],
+        }

@@ -253,7 +253,7 @@ class InstagramVerificationService:
                 code_id=uuid4(),
                 user_id=user_id,
                 code=code,
-                expires_at=now + timedelta(minutes=15),
+                expires_at=now + timedelta(minutes=30),
                 used=False,
                 created_at=now,
                 link_max_id=link_max_id,

@@ -385,6 +385,11 @@ async def test_handle_instagram_existing_profile_triggers_verification():
         _incoming_msg("https://instagram.com/existinguser"), deps
     )
     deps["instagram_verification_service"].generate_code.assert_called_once()
+    keyboard = deps["messenger_client"].send_text.call_args.kwargs["keyboard"]
+    assert keyboard.rows[0][0].copy_text == "TEST123"
+    assert [
+        row[0].callback_data for row in keyboard.rows if row[0].callback_data
+    ] == ["support"]
     # State should be cleared, not advanced
     deps["state_store"].clear.assert_called()
 

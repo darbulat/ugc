@@ -1,14 +1,14 @@
-/* Verification feedback reads server state; code issuance and bot messages stay unchanged. */
+/* Only an explicit user action can request a new code. */
 (function () {
   'use strict';
   var bridge = window.__umcAppBridge, screen = document.getElementById('screen-instagram-verification');
   if (!bridge || !screen) return;
   var copies = {
-    ru: {addSocials: 'Добавить соцсети', waiting: 'Ожидаем подтверждения в Instagram…', confirmed: 'Instagram подтверждён', ready: 'Профиль креатора готов. Теперь вы можете получать предложения.', agreement: 'Для завершения регистрации подтвердите условия в личном кабинете.', check: 'Проверить статус', cabinet: 'В личный кабинет', error: 'Не удалось обновить статус. Попробуем ещё раз или нажмите «Проверить статус».', expired: 'Срок действия кода истёк. Вернитесь в кабинет, чтобы получить новый код.', session: 'Откройте Mini App заново, чтобы проверить свой профиль.'},
-    en: {addSocials: 'Add social accounts', waiting: 'Waiting for Instagram confirmation…', confirmed: 'Instagram verified', ready: 'Your creator profile is ready. You can now receive offers.', agreement: 'Accept the terms in your account to complete registration.', check: 'Check status', cabinet: 'Go to my account', error: 'Could not refresh the status. We will retry, or you can select “Check status”.', expired: 'The code has expired. Return to your account to get a new code.', session: 'Reopen the Mini App to check your profile.'},
-    kk: {addSocials: 'Әлеуметтік желілерді қосу', waiting: 'Instagram растауын күтіп жатырмыз…', confirmed: 'Instagram расталды', ready: 'Креатор профилі дайын. Енді ұсыныстар ала аласыз.', agreement: 'Тіркелуді аяқтау үшін жеке кабинетте шарттарды қабылдаңыз.', check: 'Күйді тексеру', cabinet: 'Жеке кабинетке', error: 'Күйді жаңарту мүмкін болмады. Қайта тексереміз немесе «Күйді тексеру» түймесін басыңыз.', expired: 'Кодтың мерзімі аяқталды. Жаңа код алу үшін кабинетке оралыңыз.', session: 'Профильді тексеру үшін Mini App-ты қайта ашыңыз.'},
-    be: {addSocials: 'Дадаць сацсеткі', waiting: 'Чакаем пацвярджэння Instagram…', confirmed: 'Instagram пацверджаны', ready: 'Профіль крэатара гатовы. Цяпер вы можаце атрымліваць прапановы.', agreement: 'Для завяршэння рэгістрацыі прыміце ўмовы ў асабістым кабінеце.', check: 'Праверыць статус', cabinet: 'У асабісты кабінет', error: 'Не ўдалося абнавіць статус. Паўторым праверку або націсніце «Праверыць статус».', expired: 'Тэрмін дзеяння кода скончыўся. Вярніцеся ў кабінет па новы код.', session: 'Адкрыйце Mini App нанова, каб праверыць профіль.'},
-    uz: {addSocials: 'Ijtimoiy tarmoqlarni qo‘shish', waiting: 'Instagram tasdiqlanishini kutyapmiz…', confirmed: 'Instagram tasdiqlandi', ready: 'Kreator profili tayyor. Endi takliflarni olishingiz mumkin.', agreement: 'Ro‘yxatdan o‘tishni yakunlash uchun shaxsiy kabinetda shartlarni qabul qiling.', check: 'Holatni tekshirish', cabinet: 'Shaxsiy kabinetga', error: 'Holat yangilanmadi. Qayta tekshiramiz yoki “Holatni tekshirish” tugmasini bosing.', expired: 'Kod muddati tugadi. Yangi kod olish uchun kabinetga qayting.', session: 'Profilni tekshirish uchun Mini Appni qayta oching.'}
+    ru: {addSocials: 'Добавить соцсети', waiting: 'Ожидаем подтверждения в Instagram…', confirmed: 'Instagram подтверждён', ready: 'Профиль креатора готов. Теперь вы можете получать предложения.', agreement: 'Для завершения регистрации подтвердите условия в личном кабинете.', check: 'Проверить статус', cabinet: 'В личный кабинет', error: 'Не удалось обновить статус. Попробуем ещё раз или нажмите «Проверить статус».', expired: 'Срок действия кода истёк. Запросите новый код.', renew: 'Получить новый код', help: 'Не получается? Поддержка', failed: 'Не удалось получить новый код. Попробуйте ещё раз.', session: 'Откройте Mini App заново, чтобы проверить свой профиль.'},
+    en: {addSocials: 'Add social accounts', waiting: 'Waiting for Instagram confirmation…', confirmed: 'Instagram verified', ready: 'Your creator profile is ready. You can now receive offers.', agreement: 'Accept the terms in your account to complete registration.', check: 'Check status', cabinet: 'Go to my account', error: 'Could not refresh the status. We will retry, or you can select “Check status”.', expired: 'Code expired. Request a new code.', renew: 'Get a new code', help: 'Need help? Contact support', failed: 'Could not get a new code. Try again.', session: 'Reopen the Mini App to check your profile.'},
+    kk: {addSocials: 'Әлеуметтік желілерді қосу', waiting: 'Instagram растауын күтіп жатырмыз…', confirmed: 'Instagram расталды', ready: 'Креатор профилі дайын. Енді ұсыныстар ала аласыз.', agreement: 'Тіркелуді аяқтау үшін жеке кабинетте шарттарды қабылдаңыз.', check: 'Күйді тексеру', cabinet: 'Жеке кабинетке', error: 'Күйді жаңарту мүмкін болмады. Қайта тексереміз немесе «Күйді тексеру» түймесін басыңыз.', expired: 'Код мерзімі аяқталды. Жаңасын сұраңыз.', renew: 'Жаңа код алу', help: 'Көмек керек пе? Қолдау', failed: 'Жаңа код алынбады. Қайталап көріңіз.', session: 'Профильді тексеру үшін Mini App-ты қайта ашыңыз.'},
+    be: {addSocials: 'Дадаць сацсеткі', waiting: 'Чакаем пацвярджэння Instagram…', confirmed: 'Instagram пацверджаны', ready: 'Профіль крэатара гатовы. Цяпер вы можаце атрымліваць прапановы.', agreement: 'Для завяршэння рэгістрацыі прыміце ўмовы ў асабістым кабінеце.', check: 'Праверыць статус', cabinet: 'У асабісты кабінет', error: 'Не ўдалося абнавіць статус. Паўторым праверку або націсніце «Праверыць статус».', expired: 'Тэрмін дзеяння кода скончыўся. Запытайце новы код.', renew: 'Атрымаць новы код', help: 'Не атрымліваецца? Падтрымка', failed: 'Не ўдалося атрымаць код. Паспрабуйце зноў.', session: 'Адкрыйце Mini App нанова, каб праверыць профіль.'},
+    uz: {addSocials: 'Ijtimoiy tarmoqlarni qo‘shish', waiting: 'Instagram tasdiqlanishini kutyapmiz…', confirmed: 'Instagram tasdiqlandi', ready: 'Kreator profili tayyor. Endi takliflarni olishingiz mumkin.', agreement: 'Ro‘yxatdan o‘tishni yakunlash uchun shaxsiy kabinetda shartlarni qabul qiling.', check: 'Holatni tekshirish', cabinet: 'Shaxsiy kabinetga', error: 'Holat yangilanmadi. Qayta tekshiramiz yoki “Holatni tekshirish” tugmasini bosing.', expired: 'Kod muddati tugadi. Yangi kod so‘rang.', renew: 'Yangi kod olish', help: 'Yordam kerakmi? Yordam xizmati', failed: 'Yangi kod olinmadi. Qayta urinib ko‘ring.', session: 'Profilni tekshirish uchun Mini Appni qayta oching.'}
   };
   function words() { return copies[(window._me || {}).locale] || copies.ru; }
   function accountLabel(value) {
@@ -31,6 +31,11 @@
   var check = node('button', 'btn-instagram-verification-check', 'btn btn-secondary'); check.type = 'button';
   var back = document.getElementById('btn-instagram-verification-back');
   screen.insertBefore(status, back); screen.insertBefore(check, back);
+  var renew = node('button', 'btn-instagram-renew', 'btn btn-secondary');
+  renew.type = 'button'; renew.hidden = true;
+  var help = node('a', 'instagram-verification-help', 'btn btn-secondary');
+  help.href = 'https://t.me/usemycontent'; help.target = '_blank'; help.rel = 'noopener noreferrer'; help.hidden = true;
+  screen.insertBefore(renew, back); screen.insertBefore(help, back);
   var pending = ['instagram-verification-instruction', 'instagram-code-hint', 'instagram-verification-code', 'btn-instagram-copy', 'instagram-copy-status', 'btn-instagram-open'].map(function (id) { return document.getElementById(id); }).filter(Boolean);
   var bound = null, generation = 0, timer = null, request = null, expires = 0, complete = false, refreshWanted = false;
   function visible() { return screen.classList.contains('active') && !document.hidden; }
@@ -40,6 +45,7 @@
   function end() {
     generation++; clearTimer(); if (bound) bound.dispose(); bound = null; refreshWanted = false;
     if (request) { clearTimeout(request.timeout); if (request.controller) request.controller.abort(); request = null; }
+    renew.hidden = help.hidden = true; renew.disabled = false;
     complete = false; result.hidden = true; check.disabled = false; clearCode(); sync();
   }
   function invalid() { end(); pending.forEach(function (el) { el.hidden = true; }); status.hidden = false; status.textContent = words().session; check.hidden = true; }
@@ -67,6 +73,7 @@
       complete = data.confirmed;
       result.hidden = !complete; status.hidden = complete; check.hidden = complete;
       if (complete) {
+        renew.hidden = help.hidden = true;
         title.textContent = '✅ ' + words().confirmed;
         account.textContent = accountLabel(data.instagram_url);
         detail.textContent = data.agreement_confirmed ? words().ready : words().agreement;
@@ -100,6 +107,30 @@
     if (!bound.isCurrent()) { invalid(); return; }
     if (visible()) refresh(); else { clearTimer(); if (request && request.controller) request.controller.abort(); }
   }
+  renew.addEventListener('click', async function () {
+    if (!bound || !bound.isCurrent()) { invalid(); return; }
+    if (complete || renew.hidden || renew.disabled || !visible()) return;
+    var context = bound, version = generation;
+    renew.disabled = true;
+    try {
+      var data = await context.request('/blogger/instagram-verification/start', {});
+      if (!current(context, version) || complete) return;
+      if (data.already_confirmed) {
+        renew.hidden = true;
+        pending.forEach(function (el) { el.hidden = true; });
+        clearCode(); refresh(); return;
+      }
+      if (!data.code || !Date.parse(data.expires_at)) throw new Error('invalid_response');
+      bridge.setInstagramCode(data.code);
+      window.UMCInstagramVerification.begin(data);
+    } catch (error) {
+      if (bound !== context || complete) return;
+      if (!current(context, version) || [400, 401, 403, 404].includes(error.status)) { invalid(); return; }
+      status.textContent = words().failed;
+    } finally {
+      if (bound === context) renew.disabled = false;
+    }
+  });
   check.addEventListener('click', refresh);
   function finish(add) {
     if (!bound || !bound.isCurrent()) { invalid(); return; }
@@ -118,7 +149,9 @@
     var code = document.getElementById('instagram-verification-code').value;
     end(); if (bridge.setInstagramCode) bridge.setInstagramCode(code);
     bound = bridge.createRequestContext();
-    expires = Date.parse(data.expires_at) || Date.now() + 15 * 60 * 1000;
+    renew.textContent = words().renew; help.textContent = words().help;
+    renew.hidden = help.hidden = !code;
+    expires = Date.parse(data.expires_at) || Date.now() + 30 * 60 * 1000;
     status.hidden = false; status.textContent = words().waiting;
     check.hidden = false; check.textContent = words().check; done.textContent = words().cabinet;
     pending.forEach(function (el) { el.hidden = !code; });

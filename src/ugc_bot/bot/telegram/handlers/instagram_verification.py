@@ -2,6 +2,7 @@
 
 import html
 import logging
+import re
 
 from aiogram import Router
 from aiogram.filters import Command
@@ -55,6 +56,53 @@ def _format_verification_instruction(
     url = f"{base}{username}/"
     url_escaped = html.escape(url, quote=True)
     return template.format(url=url_escaped)
+
+
+async def send_verification_code(
+    messenger: MessengerClient,
+    chat_id: str,
+    code: str,
+    bot_texts_service: BotTextsService,
+    locale: str,
+    admin_username: str,
+    *,
+    plain_instruction: bool = False,
+    allow_renew: bool = True,
+) -> None:
+    template = await bot_texts_service.get(
+        "msg_instagram_verify_instruction", locale
+    )
+    username = (admin_username or "usemycontent").strip().lstrip("@")
+    instruction = _format_verification_instruction(template, username)
+    if plain_instruction:
+        await messenger.send_text(
+            chat_id=chat_id, text=re.sub(r"<[^>]+>", "", instruction)
+        )
+    else:
+        await messenger.send_text(
+            chat_id=chat_id, text=instruction, parse_mode="HTML"
+        )
+    labels = await bot_texts_service.get_many(
+        [
+            "btn_open_direct",
+            "btn_my_profile",
+            "btn_copy_ig_code",
+            "btn_renew_ig_code",
+            "btn_ig_help",
+        ],
+        locale,
+    )
+    await messenger.send_text(
+        chat_id=chat_id,
+        text=f"<code>{html.escape(code)}</code>",
+        parse_mode="HTML",
+        keyboard=blogger_verification_sent_inline_keyboard(
+            labels,
+            direct_url=f"https://ig.me/m/{username}",
+            code=code,
+            allow_renew=allow_renew,
+        ),
+    )
 
 
 @router.message(Command("verify_instagram"))
@@ -122,30 +170,13 @@ async def start_verification(
     )
     await state_store.clear()
 
-    instruction_template = await bot_texts_service.get(
-        "msg_instagram_verify_instruction", locale
-    )
-    instruction = _format_verification_instruction(
-        instruction_template, config.instagram.admin_instagram_username
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id, text=instruction, parse_mode="HTML"
-    )
-    code_escaped = html.escape(verification.code)
-    admin_username = (config.instagram.admin_instagram_username or "").lstrip(
-        "@"
-    )
-    direct_url = f"https://ig.me/m/{admin_username}" if admin_username else None
-    texts = await bot_texts_service.get_many(
-        ["btn_open_direct", "btn_my_profile"], locale
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=f"<code>{code_escaped}</code>",
-        parse_mode="HTML",
-        keyboard=blogger_verification_sent_inline_keyboard(
-            texts, direct_url=direct_url
-        ),
+    await send_verification_code(
+        messenger_client,
+        incoming.chat_id,
+        verification.code,
+        bot_texts_service,
+        locale,
+        config.instagram.admin_instagram_username,
     )
 
 
@@ -211,26 +242,11 @@ async def start_verification_from_profile_callback(
     )
     state_store = AiogramStateStore(state)
     await state_store.clear()
-    instruction_template = await bot_texts_service.get(
-        "msg_instagram_verify_instruction", locale
-    )
-    instruction = _format_verification_instruction(
-        instruction_template, config.instagram.admin_instagram_username
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id, text=instruction, parse_mode="HTML"
-    )
-    code_escaped = html.escape(verification.code)
-    admin_un = (config.instagram.admin_instagram_username or "").lstrip("@")
-    dm_url = f"https://ig.me/m/{admin_un}" if admin_un else None
-    texts = await bot_texts_service.get_many(
-        ["btn_open_direct", "btn_my_profile"], locale
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=f"<code>{code_escaped}</code>",
-        parse_mode="HTML",
-        keyboard=blogger_verification_sent_inline_keyboard(
-            texts, direct_url=dm_url
-        ),
+    await send_verification_code(
+        messenger_client,
+        incoming.chat_id,
+        verification.code,
+        bot_texts_service,
+        locale,
+        config.instagram.admin_instagram_username,
     )

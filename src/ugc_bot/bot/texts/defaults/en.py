@@ -84,7 +84,6 @@ EN: dict[str, str] = {
     "msg_user_not_found_start": "User not found. Start with /start.",
     "msg_account_linked": "We found your account! All data is preserved. You can now continue working in Max.",
     "btn_retry_instagram": "Enter different Instagram",
-    "btn_open_direct": "Open Direct",
     "msg_registration_blocked": "Blocked users cannot register.",
     "msg_registration_pause": "Paused users cannot register.",
     "msg_instagram_blocked": "Blocked users cannot verify account.",
@@ -645,13 +644,17 @@ EN: dict[str, str] = {
     ),
     "msg_profile_empty_creator": "Profile not filled. «Create profile» or /creator",
     "msg_instagram_already_confirmed": "Your Instagram is already verified",
+    "btn_copy_ig_code": "Copy code",
+    "btn_renew_ig_code": "Get a new code",
+    "btn_ig_help": "Need help? Contact support",
+    "btn_open_direct": "Open Instagram Direct",
     "msg_instagram_verify_instruction": (
         "<b>To verify your Instagram account, follow 3 steps:</b>\n\n"
         "1. Copy the code below\n"
         "2. Send it in a direct message to the UMC Instagram account\n"
         "3. Wait for automatic verification\n\n"
         '🔗 Instagram UMC: <a href="{url}">{url}</a>\n\n'
-        "🔐 Your code (valid for 15 minutes) 👇"
+        "🔐 Your code (valid for 30 minutes) 👇"
     ),
     "msg_invalid_format": "Invalid format.",
     "msg_invalid_id_format": "Invalid identifier format.",

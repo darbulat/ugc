@@ -1,8 +1,6 @@
 """Blogger registration flow handlers for Max messenger."""
 
-import html
 import logging
-import re
 from datetime import date
 from uuid import UUID
 
@@ -36,7 +34,7 @@ from ugc_bot.bot.telegram.handlers.blogger_registration import (
     _get_location_from_incoming,
 )
 from ugc_bot.bot.telegram.handlers.instagram_verification import (
-    _format_verification_instruction,
+    send_verification_code,
 )
 from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_BLOGGER_AGE_0_17,
@@ -59,7 +57,6 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_CREATOR_CREATE,
     CALLBACK_ROLE_CREATOR,
     blogger_after_registration_inline_keyboard,
-    blogger_verification_sent_inline_keyboard,
     creator_filled_profile_inline_keyboard,
     creator_start_keyboard,
     flow_inline_keyboard,
@@ -531,34 +528,17 @@ async def handle_instagram(incoming: IncomingMessage, deps: dict) -> None:
             link_phone=data.get("phone"),
             channel=MessengerType.MAX,
         )
-        instruction_template = await bot_texts_service.get(
-            "msg_instagram_verify_instruction", locale
-        )
-        instruction = _format_verification_instruction(
-            instruction_template,
+        # Linking an existing profile needs the original MAX identity and phone.
+        # The normal profile callback cannot reissue an attachment code.
+        await send_verification_code(
+            messenger_client,
+            incoming.chat_id,
+            verification.code,
+            bot_texts_service,
+            locale,
             config.instagram.admin_instagram_username,
-        )
-        instruction_plain = re.sub(r"<[^>]+>", "", instruction)
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=instruction_plain,
-        )
-        admin_username = (
-            config.instagram.admin_instagram_username or ""
-        ).lstrip("@")
-        direct_url = (
-            f"https://ig.me/m/{admin_username}" if admin_username else None
-        )
-        texts_v = await bot_texts_service.get_many(
-            ["btn_open_direct", "btn_my_profile"], locale
-        )
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=f"<code>{html.escape(verification.code)}</code>",
-            parse_mode="HTML",
-            keyboard=blogger_verification_sent_inline_keyboard(
-                texts_v, direct_url=direct_url
-            ),
+            plain_instruction=True,
+            allow_renew=False,
         )
         await state_store.clear()
         return
