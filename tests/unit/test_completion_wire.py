@@ -17,6 +17,9 @@ from ugc_bot.miniapp.order_intake_api import IntakeTargeting
         dict(min_age=121),
         dict(extra="forged"),
         dict(geography="весь мир"),
+        dict(geography="Москва, весь мир"),
+        dict(geography="Любой регион"),
+        dict(geography="Казань", city="Москва"),
     ],
 )
 def test_targeting_wire_rejects_coercion_and_unknown_fields(values):
@@ -39,3 +42,9 @@ def test_targeting_wire_preserves_optional_exact_filters():
         brief_link=None,
         deadlines=None,
     )
+
+
+def test_explicit_area_round_trips_without_changing_exact_city_requests():
+    area = "Москва, Московская область"
+    assert IntakeTargeting(geography=area).model_dump()["geography"] == area
+    assert "geography" not in IntakeTargeting(city="Казань").model_dump()
