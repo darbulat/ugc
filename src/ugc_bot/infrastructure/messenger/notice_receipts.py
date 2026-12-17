@@ -116,7 +116,13 @@ def _card(message: ReceiptMessage) -> ReceiptCard | None:
             ) from None
         return card
     allowed = (
-        {"blogger:resume", "profile:confirm_ig", "support", "support:chat"}
+        {
+            "role:creator",
+            "blogger:resume",
+            "profile:confirm_ig",
+            "support",
+            "support:chat",
+        }
         if isinstance(card, CreatorReminderCard)
         else {"instagram:refresh"}
     )

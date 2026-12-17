@@ -111,6 +111,11 @@ async def test_migration_protects_old_drafts_and_history_is_idempotent(
             completed = creator(db, 104, old, agreed=now, confirmed=True)
             with Operations.context(MigrationContext.configure(db)):
                 migration.upgrade()
+                # Eligibility now reads visits added in 0162.
+                links = import_module(
+                    "ugc_bot.infrastructure.db.migrations.versions.0162_offer_links"
+                )
+                links.upgrade()
             assert set(db.scalars(sa.select(REMINDERS.c.user_id))) == {
                 one,
                 two,
@@ -151,6 +156,7 @@ async def test_migration_protects_old_drafts_and_history_is_idempotent(
             await factory.kw["bind"].dispose()
         with engine.begin() as db:
             with Operations.context(MigrationContext.configure(db)):
+                links.downgrade()
                 migration.downgrade()
             assert (
                 db.scalar(
@@ -376,3 +382,49 @@ async def test_scheduler_stops_after_completion(
         "401"
     ) == 1
     await factory.kw["bind"].dispose()
+
+
+def test_visit_migration_preserves_history_and_guards_downgrade(
+    financial_pg_engine,
+):
+    migration = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0165_invite_reminders"
+    )
+    now = datetime.now(UTC)
+    url = financial_pg_engine.url.set(query={}).render_as_string(
+        hide_password=False
+    )
+    with (
+        isolated_financial_database(url) as engine,
+        engine.begin() as db,
+        Operations.context(MigrationContext.configure(db)),
+    ):
+        uid = creator(db, 801, now)
+        db.execute(
+            REMINDERS.insert().values(
+                user_id=uid,
+                started_at=now,
+                first_at=now,
+                first_state="accepted",
+            )
+        )
+        migration.downgrade()
+        migration.upgrade()
+        migration.upgrade()
+        db.execute(
+            sa.delete(BloggerProfileModel).where(
+                BloggerProfileModel.user_id == uid
+            )
+        )
+        assert (
+            db.scalar(
+                sa.select(REMINDERS.c.first_state).where(
+                    REMINDERS.c.user_id == uid
+                )
+            )
+            == "accepted"
+        )
+        with pytest.raises(RuntimeError, match="Preserve reminder"):
+            migration.downgrade()
+        db.execute(sa.delete(UserModel).where(UserModel.user_id == uid))
+        assert not db.scalar(sa.select(REMINDERS.c.user_id))

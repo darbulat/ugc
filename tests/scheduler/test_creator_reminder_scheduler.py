@@ -300,3 +300,35 @@ async def test_skip_changed_stage_then_stop_at_end_of_window(monkeypatch):
     ]
     transport.send.assert_awaited_once()
     finish.assert_awaited_once_with(None, rows[1], "unknown")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["ru", "en", "kk", "be", "uz"])
+async def test_first_visit_opens_existing_creator_flow(locale):
+    draft = replace(
+        item(locale=locale), start_profile=True, title="Winter   Festival"
+    )
+    bot = SimpleNamespace(
+        send_message=AsyncMock(
+            return_value=SimpleNamespace(
+                message_id=1, chat=SimpleNamespace(id=42)
+            )
+        )
+    )
+    assert await deliver(
+        draft, settings(), TelegramNoticeReceipts(bot, use_web_app=False)
+    ) == ("accepted", 0)
+    args = bot.send_message.await_args.kwargs
+    assert "Winter Festival" in args["text"] and "Instagram" in args["text"]
+    assert (
+        args["reply_markup"].inline_keyboard[0][0].callback_data
+        == "role:creator"
+    )
+    last = message_for(replace(draft, second=True, channel="max"), settings())
+    assert (
+        _max_message_body(last)["attachments"][0]["payload"]["buttons"][0][0][
+            "payload"
+        ]
+        == "role:creator"
+    )
+    assert last.text != args["text"]

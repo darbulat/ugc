@@ -631,3 +631,110 @@ async def test_unavailable_geo_or_pending_audience_never_sends_offer(campaign):
         )
     assert await links.deliver(*c.args) == links.WAIT
     c.args[1].send_offer_card.assert_not_awaited()
+
+
+async def test_registration_reminder_before_and_after_profile(campaign):
+    from ugc_bot.infrastructure.db.repositories import (
+        creator_reminders as reminders,
+    )
+
+    c = campaign
+    at = datetime.now(timezone.utc)
+    ready = at + timedelta(days=1)
+    async with c.tm.transaction() as db:
+        assert await reminders.reserve(db, c.uid, ready, False) is None
+        await db.execute(
+            VISITS.insert().values(
+                order_id=c.oid, user_id=c.uid, opened_at=at, state="waiting"
+            )
+        )
+        assert (
+            await reminders.reserve(
+                db, c.uid, ready - timedelta(seconds=1), False
+            )
+            is None
+        )
+        rows = await reminders.candidates(db, ready, False, frozenset({c.uid}))
+        assert [r.user_id for r in rows] == [c.uid]
+        await db.execute(
+            CONTROLS.update()
+            .where(CONTROLS.c.order_id == c.oid)
+            .values(paused=True)
+        )
+        assert await reminders.reserve(db, c.uid, ready, False) is None
+        await db.execute(
+            CONTROLS.update()
+            .where(CONTROLS.c.order_id == c.oid)
+            .values(paused=False)
+        )
+
+    async def claim():
+        async with c.tm.transaction() as db:
+            return await reminders.reserve(db, c.uid, ready, False)
+
+    results = await asyncio.gather(claim(), claim())
+    assert results.count(None) == 1
+    first = next(r for r in results if r)
+    assert first.start_profile and first.title == "Зимний фестиваль"
+    async with c.tm.transaction() as db:
+        await reminders.finish(db, first, "accepted")
+    await c.verify()
+    async with c.tm.transaction() as db:
+        profile = await db.get(BloggerProfileModel, c.uid)
+        profile.confirmed = False
+        profile.agreement_confirmed_at = ready
+        await db.flush()
+        assert (
+            await reminders.reserve(db, c.uid, at + timedelta(days=4), False)
+            is None
+        )
+        second = await reminders.reserve(
+            db, c.uid, at + timedelta(days=5), False
+        )
+        assert second.instagram and not second.start_profile and second.second
+        await reminders.finish(db, second, "accepted")
+        assert (
+            await reminders.reserve(db, c.uid, at + timedelta(days=7), False)
+            is None
+        )
+
+
+async def test_invite_deadlines_and_manual_contact_exclusion(campaign):
+    from ugc_bot.infrastructure.db.creator_reminders import REMINDERS
+    from ugc_bot.infrastructure.db.repositories import (
+        creator_reminders as reminders,
+    )
+
+    c = campaign
+    at = datetime.now(timezone.utc)
+
+    async def due(db, when):
+        return await reminders.candidates(db, when, False, frozenset({c.uid}))
+
+    async with c.tm.transaction() as db:
+        await db.execute(
+            VISITS.insert().values(
+                order_id=c.oid, user_id=c.uid, opened_at=at, state="waiting"
+            )
+        )
+        order = await db.get(OrderModel, c.oid)
+        order.status = OrderStatus.CLOSED
+        order.offer_reserve_until = at + RESERVE_WINDOW
+        await db.flush()
+        assert len(await due(db, at + timedelta(days=1))) == 1
+        assert not await due(db, at + RESERVE_WINDOW)
+        order.status = OrderStatus.ACTIVE
+        order.offer_reserve_until = None
+        await db.flush()
+        await db.execute(
+            REMINDERS.insert().values(
+                user_id=c.uid, started_at=at, first_state="manual", first_at=at
+            )
+        )
+        assert not await due(db, at + timedelta(days=2))
+    await c.verify()
+    async with c.tm.transaction() as db:
+        profile = await db.get(BloggerProfileModel, c.uid)
+        profile.confirmed = False
+        await db.flush()
+        assert not await due(db, at + timedelta(days=6))

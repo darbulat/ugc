@@ -18,6 +18,7 @@ EN: dict[str, str] = {
     "receipt_description": "Use My Content platform services",
     "btn_creator": "I'm a creator",
     "btn_advertiser": "I need UGC creators",
+    "msg_creator_reminder_start": "You opened an invitation. Complete your profile and verify Instagram to receive the offer if eligible. Confirm your response on the offer card to apply.",
     "msg_creator_reminder_first": "Your UMC profile has been saved.",
     "msg_creator_reminder_last": "One last reminder from UMC. You can return to your profile anytime.",
     "msg_creator_reminder_terms": "To receive offers from brands, review the terms and accept them if you agree. Then verify Instagram. Contact support if you have questions.",

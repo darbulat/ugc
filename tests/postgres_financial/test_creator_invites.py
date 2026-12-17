@@ -395,3 +395,69 @@ async def test_admin_creates_invite_from_order(intake_env, monkeypatch):
         assert 'id="invite-result"' not in forged.text
         send_customer.assert_awaited_once()
         send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_public_and_personal_visits_have_one_registration_series(
+    intake_env,
+):
+    from tests.helpers.factories import create_test_user
+    from ugc_bot.infrastructure.db.models import OrderModel
+    from ugc_bot.infrastructure.db.offer_links import VISITS
+    from ugc_bot.infrastructure.db.repositories import (
+        creator_reminders as reminders,
+    )
+    from ugc_bot.infrastructure.db.repositories.invite_handoff import (
+        track_visit,
+    )
+
+    env = intake_env
+    summary, oid, *_ = await paid_order(env, interested_creators=0)
+    user = await create_test_user(
+        env["repos"]["user_repo"], external_id="909002421"
+    )
+    at = env["clock"].now()
+    async with summary.transactions.transaction() as db:
+        item = await db.scalar(
+            select(OrderItemModel.paid_item_id).where(
+                OrderItemModel.order_id == oid
+            )
+        )
+        key = uuid4()
+        await db.execute(
+            INVITES.insert().values(
+                id=key,
+                instagram="example",
+                order_id=oid,
+                item_id=item,
+                expires_at=at + timedelta(days=3),
+            )
+        )
+        await track_visit(db, key, user.user_id, at)
+        order = await db.get(OrderModel, oid)
+        order.creator_offer_card = {"title": "Personal"}
+        other = OrderModel(
+            order_id=uuid4(),
+            advertiser_id=order.advertiser_id,
+            product_link="https://example.test",
+            offer_text="Other",
+            price=0,
+            bloggers_needed=1,
+            status="active",
+            creator_offer_card={"title": "Public"},
+        )
+        db.add(other)
+        await db.flush()
+        await db.execute(
+            VISITS.insert().values(
+                order_id=other.order_id,
+                user_id=user.user_id,
+                opened_at=at - timedelta(hours=1),
+                state="waiting",
+            )
+        )
+        for day, title in [(1, "Personal"), (4, "Public")]:
+            rows = await reminders.candidates(
+                db, at + timedelta(days=day), False, frozenset({user.user_id})
+            )
+            assert [r.title for r in rows] == [title]
