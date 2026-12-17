@@ -5,6 +5,7 @@ import hmac
 import logging
 import re
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from ugc_bot.application.creator_offer_cards import (
 from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.domain.creator_invites import instagram_handle
 from ugc_bot.domain.enums import UserStatus
-from ugc_bot.domain.offer_intake import intake_open
+from ugc_bot.domain.offer_intake import intake_open, reserve_notice
 from ugc_bot.infrastructure.db.dispatch_control import CLAIMS, CONTROLS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
@@ -52,6 +53,11 @@ _VISIT_STATE = {
     CLOSED: "finished",
     None: "sending",
 }
+
+
+@dataclass(frozen=True)
+class _ReserveSignup:
+    notice: str
 
 
 def link_payload(token, identity, personal=False):
@@ -175,9 +181,11 @@ async def _claim(db, service, order_id, user_id, contact_id, *, resume):
         await db.execute(
             VISITS.insert().values(order_id=order_id, user_id=user_id, **values)
         )
-    if reason:
-        return reason
-    return order, user.telegram_id, user.language or "ru"
+    if reason == WAIT and not resume and order.offer_reserve_until:
+        return _ReserveSignup(
+            reserve_notice(order.offer_reserve_until, user.language or "ru")
+        )
+    return reason or (order, user.telegram_id, user.language or "ru")
 
 
 async def _eligible(db, service, order, user_id):
@@ -234,7 +242,7 @@ async def deliver(
         result = await _claim(
             db, service, order_id, user_id, contact_id, resume=resume
         )
-        if result is None or isinstance(result, str):
+        if result is None or isinstance(result, (str, _ReserveSignup)):
             return result
         order, chat_id, locale = result
         user = await service.user_repo.get_by_id(user_id, session=db)
@@ -303,6 +311,11 @@ async def open_link(payload, incoming, roles, service, messenger, token):
         user.user_id,
         identity if private else None,
     )
+    if isinstance(outcome, _ReserveSignup):
+        await messenger.send_text(
+            chat_id=incoming.chat_id, text=f"{outcome.notice}\n\n{WAIT}"
+        )
+        return True
     if outcome:
         await messenger.send_text(chat_id=incoming.chat_id, text=outcome)
     return outcome == WAIT
