@@ -159,6 +159,37 @@ class TestValidateBloggerBodyHelper:
         defaults.update(overrides)
         return RegisterBloggerRequest(**defaults)
 
+    def test_work_cities_preserve_omission_and_clear_explicitly(self):
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+
+        city = dict(
+            city="Химки",
+            region="Московская область",
+            country="Россия",
+            lat=55.9,
+            lon=37.45,
+        )
+        assert self._valid_body().travel_preferences() == {}
+        assert self._valid_body(work_cities=[]).travel_preferences() == dict(
+            work_cities=[]
+        )
+        for platform in ("telegram", "max"):
+            body = self._valid_body(
+                platform=platform,
+                work_cities=[city | dict(city=" ХИМКИ "), city],
+            )
+            assert body.travel_preferences() == dict(work_cities=[city])
+            assert body.city == "Moscow" and body.audience_geo == "Moscow"
+        with pytest.raises(HTTPException) as error:
+            self._valid_body(
+                work_cities=[city | dict(city=" ")]
+            ).travel_preferences()
+        assert error.value.status_code == 422
+        for items in ([city | dict(lon=190)], [city] * 11):
+            with pytest.raises(ValidationError):
+                self._valid_body(work_cities=items)
+
     def test_invalid_display_name_returns_error(self) -> None:
         """Invalid display_name (too short) returns error (line 524)."""
         body = self._valid_body(display_name="A")

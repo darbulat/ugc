@@ -1568,3 +1568,19 @@ async def test_regional_holes_union_and_unresolved_parts():
             and shape.area == 16
         )
         assert await geo.get_multipolygon_wkt_for_queries(queries) is None
+
+
+@pytest.mark.asyncio
+async def test_invalid_boundaries_do_not_silently_drop_a_region():
+    geocoder = NominatimGeocoder(enabled=True)
+    with patch.object(
+        NominatimGeocoder,
+        "get_polygon_wkt",
+        return_value="POLYGON((0 0,1 1,1 0,0 1,0 0))",
+    ):
+        assert (
+            await geocoder.get_multipolygon_wkt_for_queries(
+                [("край", None, "")]
+            )
+            is None
+        )
