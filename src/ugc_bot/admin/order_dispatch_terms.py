@@ -16,6 +16,14 @@ class DispatchTermsError(ValueError):
     """A rejected edit suitable for reporting on the order editor."""
 
 
+def _editable(order: Order | None) -> Order:
+    if order is None or order.status == OrderStatus.DELETED:
+        raise DispatchTermsError("missing")
+    if order.financial_version is None:
+        raise DispatchTermsError("unavailable")
+    return order
+
+
 def _validate_terms_changes(
     order: Order, geography: str, previous_geography: str, barter_only: bool
 ) -> tuple[bool, bool]:
@@ -68,12 +76,15 @@ async def save_dispatch_terms(
     if orders is None or intake is None:
         raise DispatchTermsError("unavailable")
 
+    # Geocoding must never block concurrent responses on the order lock.
+    previous_geography = previous_geography.strip()
+    resolved = None
+    if geography != previous_geography:
+        _editable(await orders.get_by_id(order_id))
+        resolved = await _geometry_for_edit(geography, resolve_geometry)
     async with transactions.transaction() as session:
         order = await orders.get_by_id_for_update(order_id, session=session)
-        if order is None or order.status == OrderStatus.DELETED:
-            raise DispatchTermsError("missing")
-        if order.financial_version is None:
-            raise DispatchTermsError("unavailable")
+        order = _editable(order)
 
         geography_changed, price_changed = _validate_terms_changes(
             order, geography, previous_geography.strip(), barter_only
@@ -82,7 +93,7 @@ async def save_dispatch_terms(
             return
         geometry = order.location_geometry
         if geography_changed:
-            geometry = await _geometry_for_edit(geography, resolve_geometry)
+            geometry = resolved
             if not await intake.use_order_geography(order_id, session=session):
                 raise DispatchTermsError("missing_intake")
         updated = replace(

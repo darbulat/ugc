@@ -30,6 +30,7 @@ from ugc_bot.infrastructure.db.repositories.creator_invites import (
     matching_creator_profiles,
     telegram_handle,
 )
+from ugc_bot.infrastructure.db.work_cities import check_location
 
 STATES = {
     "saved": "Сохранён без отправки",
@@ -139,6 +140,11 @@ async def _prepare(db, oid, form):
         )
     ):
         return "Этот профиль уже связан с заказом. Проверьте отклики."
+    if matches and form.get("operation") == "send":
+        try:
+            await db.run_sync(check_location, order, next(iter(matches)))
+        except ValueError:
+            return "География креатора не подходит для заказа."
     identity, state = await _lead(db, oid, ig, tg)
     if form.get("operation") != "send" or state not in ("saved", "failed"):
         return STATES[state]

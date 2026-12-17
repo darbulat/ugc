@@ -75,7 +75,7 @@ def build_cache_key_multipolygon(
     """Build cache key for get_multipolygon_wkt_for_queries(queries)."""
     normalized = sorted(_normalize_queries(queries))
     h = _hash_args(normalized)
-    return f"{_KEY_PREFIX}multipolygon:{h}"
+    return f"{_KEY_PREFIX}multipolygon:boundaries2:{h}"
 
 
 # --- Serialize / deserialize ---

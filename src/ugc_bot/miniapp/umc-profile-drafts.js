@@ -12,7 +12,7 @@
   };
   var fields = {
     advertiser: ['adv-name', 'adv-phone', 'adv-brand', 'adv-site', 'adv-city', 'adv-activity'],
-    blogger: ['blg-name', 'blg-instagram', 'blg-birth-day', 'blg-birth-month', 'blg-birth-year', 'blg-topics', 'blg-city', 'blg-region', 'blg-country', 'blg-lat', 'blg-lon', 'blg-city-search', 'blg-audience-geo', 'blg-age-min', 'blg-age-max', 'blg-audience-gender', 'blg-price', 'blg-barter', 'blg-work-format', 'blg-blogger-gender']
+    blogger: ['blg-name', 'blg-instagram', 'blg-birth-day', 'blg-birth-month', 'blg-birth-year', 'blg-topics', 'blg-city', 'blg-region', 'blg-country', 'blg-lat', 'blg-lon', 'blg-city-search', 'blg-travel', 'blg-audience-geo', 'blg-age-min', 'blg-age-max', 'blg-audience-gender', 'blg-price', 'blg-barter', 'blg-work-format', 'blg-blogger-gender']
   };
   var controllers = {}, account = null;
   function words() { return copy[(window._me || {}).locale] || copy.ru; }
@@ -126,6 +126,7 @@
       });
       if (c.role === 'blogger') {
         var city = document.getElementById('blg-city'), lat = document.getElementById('blg-lat'), lon = document.getElementById('blg-lon');
+        document.getElementById('blg-travel')?.dispatchEvent(new Event('change'));
         var canonical = (window._me || {}).blogger_profile || {};
         var validPoint = lat.value.trim() && lon.value.trim() && Number.isFinite(Number(lat.value)) && Math.abs(Number(lat.value)) <= 90 && Number.isFinite(Number(lon.value)) && Math.abs(Number(lon.value)) <= 180;
         if (!validPoint && !(c.mode === 'edit' && city.value === canonical.city)) {

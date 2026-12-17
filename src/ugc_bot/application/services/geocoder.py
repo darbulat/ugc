@@ -4,6 +4,9 @@ import logging
 from typing import Any, List, Optional, Tuple
 
 import httpx
+from shapely import wkt as shape_wkt  # type: ignore[import-untyped]
+from shapely.geometry import MultiPolygon  # type: ignore[import-untyped]
+from shapely.ops import unary_union  # type: ignore[import-untyped]
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +47,13 @@ def _normalize_place_token(value: str) -> str:
     return (value or "").strip().lower()
 
 
+def _rings(coordinates):
+    return ", ".join(
+        "(" + ", ".join(f"{p[0]} {p[1]}" for p in ring) + ")"
+        for ring in coordinates
+    )
+
+
 def _geojson_geometry_to_wkt(geojson: dict[str, Any]) -> Optional[str]:
     """Convert GeoJSON geometry to WKT (SRID 4326, lon lat order).
 
@@ -60,18 +70,14 @@ def _geojson_geometry_to_wkt(geojson: dict[str, Any]) -> Optional[str]:
         rings = coords
         if not rings or not rings[0]:
             return None
-        exterior = rings[0]
-        pts = ", ".join(f"{c[0]} {c[1]}" for c in exterior)
-        return f"POLYGON(({pts}))"
+        return f"POLYGON({_rings(rings)})"
     if geom_type == "MultiPolygon":
         # MultiPolygon: list of [exterior_ring, holes]; ring = [[lon, lat], ...]
         polygons = []
         for poly in coords:
             if not poly or not poly[0]:
                 continue
-            exterior = poly[0]
-            pts = ", ".join(f"{c[0]} {c[1]}" for c in exterior)
-            polygons.append(f"(({pts}))")
+            polygons.append(f"({_rings(poly)})")
         if not polygons:
             return None
         return "MULTIPOLYGON(" + ",".join(polygons) + ")"
@@ -429,9 +435,19 @@ class NominatimGeocoder:
                 region,
                 country_param,
             )
-            if wkt:
-                wkt_parts.append(wkt)
-        return wkt_multipolygon_from_polygon_wkts(wkt_parts)
+            if not wkt:
+                return None
+            wkt_parts.append(wkt)
+        if not wkt_parts:
+            return None
+        # Adjacent subjects must form a valid union. Preserve interior rings.
+        shapes = [shape_wkt.loads(part) for part in wkt_parts]
+        if any(shape.is_empty or not shape.is_valid for shape in shapes):
+            return None
+        merged = unary_union(shapes)
+        if merged.geom_type == "Polygon":
+            merged = MultiPolygon([merged])
+        return merged.wkt if merged.geom_type == "MultiPolygon" else None
 
     async def reverse_geocode(
         self, lat: float, lon: float

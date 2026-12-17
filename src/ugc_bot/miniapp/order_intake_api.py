@@ -13,9 +13,15 @@ from pydantic import (
     Field,
     StrictBool,
     StrictInt,
+    model_serializer,
     model_validator,
 )
 
+from ugc_bot.application.geography import (
+    WORLD_PHRASES,
+    has_unspecified_geography,
+    parse_geography,
+)
 from ugc_bot.application.native_principal_ports import (
     AuthenticatedMessengerPrincipal,
 )
@@ -34,6 +40,7 @@ from ugc_bot.miniapp.principal import SignedMiniAppRequest
 
 
 class IntakeTargeting(BaseModel):
+    geography: str | None = Field(default=None, min_length=1, max_length=200)
     model_config = ConfigDict(extra="forbid", strict=True)
     min_followers: int | None = Field(default=None, ge=0, le=2147483647)
     max_followers: int | None = Field(default=None, ge=0, le=2147483647)
@@ -50,8 +57,25 @@ class IntakeTargeting(BaseModel):
     brief_link: str | None = Field(default=None, min_length=1, max_length=2048)
     deadlines: str | None = Field(default=None, min_length=1, max_length=4000)
 
+    @model_serializer(mode="wrap")
+    def serialize_targeting(self, handler):
+        # Keep the original payload for existing exact-city requests.
+        values = handler(self)
+        if self.geography is None:
+            values.pop("geography", None)
+        return values
+
     @model_validator(mode="after")
     def valid_targeting(self) -> Self:
+        if self.geography is not None:
+            spec = parse_geography(self.geography)
+            if (
+                not spec
+                or spec.type != "places"
+                or WORLD_PHRASES.intersection(spec.values)
+                or has_unspecified_geography(self.geography)
+            ):
+                raise ValueError("invalid_target_area")
         values = self.model_dump()
         values["platforms"] = tuple(values["platforms"])
         OrderTargeting(**values)

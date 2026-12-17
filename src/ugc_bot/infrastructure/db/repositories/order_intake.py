@@ -44,6 +44,7 @@ from ugc_bot.infrastructure.db.repositories.consultation_checkout import (
 )
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
 from ugc_bot.infrastructure.db.social_models import SocialAccountModel
+from ugc_bot.infrastructure.db.work_cities import matches_city
 
 
 def canonical(value: Any) -> Any:
@@ -193,10 +194,7 @@ class SqlAlchemyOrderIntakeRepository:
             BloggerProfileModel.user_id.in_(creator_ids)
         )
         if criteria.city:
-            statement = statement.where(
-                func.lower(func.trim(BloggerProfileModel.city))
-                == criteria.city.casefold()
-            )
+            statement = statement.where(matches_city(criteria.city))
         if criteria.platforms:
             statement = statement.where(
                 select(SocialAccountModel.account_id)

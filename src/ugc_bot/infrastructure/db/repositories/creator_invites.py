@@ -239,6 +239,10 @@ def create_invite(  # noqa: C901, PLR0912
     if order.advertiser_id in matches:
         raise ValueError("creator_invite_profile_conflict")
     target_id = next(iter(matches), None)
+    if target_id is not None and not order.complimentary:
+        from ugc_bot.infrastructure.db.work_cities import check_location
+
+        check_location(db, order, target_id)
     if consent_source and not telegram:
         raise ValueError("creator_invite_telegram_invalid")
     if (consent_source or direct) and db.scalar(

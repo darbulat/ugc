@@ -40,7 +40,9 @@ def correction():
         filter_by_placement=True,
     )
     orders = SimpleNamespace(
-        get_by_id_for_update=AsyncMock(return_value=order), save=AsyncMock()
+        get_by_id=AsyncMock(return_value=order),
+        get_by_id_for_update=AsyncMock(return_value=order),
+        save=AsyncMock(),
     )
     intake = SimpleNamespace(use_order_geography=AsyncMock(return_value=True))
     session = SimpleNamespace(add=Mock())
@@ -190,6 +192,9 @@ async def test_dispatch_terms_require_an_existing_financial_order(
     env = correction
     env.orders.get_by_id_for_update.return_value = (
         None if fields is None else replace(env.order, **fields)
+    )
+    env.orders.get_by_id.return_value = (
+        env.orders.get_by_id_for_update.return_value
     )
     with pytest.raises(DispatchTermsError, match=expected_error):
         await save_dispatch_terms(

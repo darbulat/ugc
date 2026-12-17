@@ -153,6 +153,16 @@ class BloggerProfileRepository(ABC):
     ) -> Optional[BloggerProfile]:
         """Fetch blogger profile by user id."""
 
+    async def work_cities(
+        self, user_id: UUID, *, session: object | None
+    ) -> list[dict]:
+        return []
+
+    async def replace_work_cities(
+        self, user_id: UUID, cities: list[dict], *, session: object | None
+    ) -> None:
+        raise NotImplementedError
+
     async def current_legacy_profile(
         self, user_id: UUID, *, session: object | None
     ) -> Optional[BloggerProfile]:

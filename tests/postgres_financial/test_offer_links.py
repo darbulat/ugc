@@ -502,3 +502,132 @@ async def test_visit_registration_and_outcomes(campaign):
     async with c.tm.transaction() as db:
         (await db.get(UserModel, c.uid)).status = UserStatus.DELETED
     assert await c.view() is None
+
+
+async def test_extra_city_matches_once_for_link_dispatch_and_manual(campaign):
+    from geoalchemy2.elements import WKTElement
+
+    from ugc_bot.infrastructure.db.work_cities import check_location
+
+    c = campaign
+    await c.verify()
+    repo = c.service.blogger_repo
+    cities = [
+        dict(city="Москва", region="Москва", country="Россия", lat=1.0, lon=1.0)
+    ]
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.geography = "Москва, Московская область"
+        order.location_geometry = WKTElement(
+            "MULTIPOLYGON(((0 0,0 3,3 3,3 0,0 0)))", srid=4326
+        )
+        profile = await db.get(BloggerProfileModel, c.uid)
+        profile.city = "Тула"
+        profile.location_geometry = WKTElement("MULTIPOINT((5 5))", srid=4326)
+    assert await links.deliver(*c.args) == links.FILTERED
+    before = await c.service.count_eligible_bloggers(c.oid)
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, c.uid)
+        await repo.replace_work_cities(c.uid, cities, session=db)
+        await db.run_sync(check_location, order, c.uid)
+    assert await c.service.count_eligible_bloggers(c.oid) == before + 1
+    assert await repo.work_cities(c.uid, session=None) == cities
+    c.args[1].send_offer_card.return_value = "123"
+    assert await links.deliver(*c.args) is None
+    assert await links.deliver(*c.args) == links.ALREADY
+    async with c.tm.transaction() as db:
+        await repo.replace_work_cities(c.uid, [], session=db)
+        assert (await db.get(BloggerProfileModel, c.uid)).city == "Тула"
+        assert await repo.work_cities(c.uid, session=db) == []
+    c.args[1].send_offer_card.assert_awaited_once()
+
+
+async def test_home_and_work_cities_survive_profile_edits(campaign):
+    from ugc_bot.application.services.blogger_registration_service import (
+        BloggerRegistrationService,
+    )
+    from ugc_bot.domain.enums import AudienceGender, BloggerGender, WorkFormat
+    from ugc_bot.miniapp.api import _include_work_cities
+
+    c = campaign
+    registration = BloggerRegistrationService(
+        c.service.user_repo, c.service.blogger_repo, transaction_manager=c.tm
+    )
+    cities = [
+        dict(
+            city="Москва",
+            region="Москва",
+            country="Россия",
+            lat=55.75,
+            lon=37.62,
+        )
+    ]
+    await registration.save_blogger_before_agreement(
+        c.uid,
+        instagram_url="https://instagram.com/" + c.form["instagram"][1:],
+        city="Химки",
+        topics={"selected": ["fitness"]},
+        audience_gender=AudienceGender.ALL,
+        audience_age_min=18,
+        audience_age_max=45,
+        audience_geo="Россия",
+        price=1000,
+        barter=True,
+        work_format=WorkFormat.UGC_ONLY,
+        blogger_gender=BloggerGender.MALE,
+        location_geometry="MULTIPOINT((37.45 55.89))",
+        work_cities=cities,
+    )
+    result = await registration.update_blogger_profile(c.uid, price=2000)
+    assert (
+        result.profile.city == "Химки"
+        and result.profile.audience_geo == "Россия"
+    )
+    data = {}
+    await _include_work_cities(data, registration, c.uid)
+    assert data["work_cities"] == cities
+    await registration.update_blogger_profile(c.uid, work_cities=[])
+    assert await registration.work_cities(c.uid) == []
+
+
+async def test_manual_geo_rejection_does_not_send_or_create_lead(campaign):
+    from ugc_bot.infrastructure.db.work_cities import check_location
+
+    c = campaign
+    await c.verify()
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.geography = "Тула"
+        order.location_geometry = None
+        (await db.get(BloggerProfileModel, c.uid)).city = "Москва"
+    with patch.object(admin, "Bot") as bot:
+        assert "География" in await admin.handoff(c.tm, c.oid, c.form, c.token)
+        bot.assert_not_called()
+    assert not (await c.view())["leads"]
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.created_at = datetime(2026, 11, 30, 20, 59, tzinfo=timezone.utc)
+        await db.run_sync(check_location, order, c.uid)
+
+
+async def test_unavailable_geo_or_pending_audience_never_sends_offer(campaign):
+    from ugc_bot.application.errors import OrderGeographyUnavailableError
+
+    c = campaign
+    await c.verify()
+    with patch.object(
+        type(c.service),
+        "_get_initial_data_for_order",
+        side_effect=OrderGeographyUnavailableError("missing"),
+    ):
+        assert await links.deliver(*c.args) == links.CLOSED
+    async with c.tm.transaction() as db:
+        await db.execute(
+            update(CONTROLS)
+            .where(CONTROLS.c.order_id == c.oid)
+            .values(audience_ready=False)
+        )
+    assert await links.deliver(*c.args) == links.WAIT
+    c.args[1].send_offer_card.assert_not_awaited()

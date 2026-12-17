@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 def _target_geography(targeting: OrderTargeting | None) -> str | None:
     if targeting is None:
         return None
-    if has_unspecified_geography(targeting.city):
+    if has_unspecified_geography(targeting.city or targeting.geography):
         raise ValueError("geography_unspecified")
     return targeting.geography
 

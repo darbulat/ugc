@@ -253,6 +253,13 @@ class SqlAlchemyPaidSelectionRepository:
         _require(available is not None, "selection_instagram_review_required")
         manual = None
         if invite_id is not None:
+            from types import SimpleNamespace
+
+            from ugc_bot.infrastructure.db.work_cities import check_location
+
+            await db.run_sync(
+                check_location, SimpleNamespace(**order), creator_id
+            )
             manual = await invitation(db, invite_id, at, creator_id, lock=True)
             _require(
                 manual["order_id"] == order_id, "creator_invite_unavailable"

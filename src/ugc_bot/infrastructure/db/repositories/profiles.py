@@ -7,7 +7,6 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from geoalchemy2.elements import WKTElement
-from geoalchemy2.functions import ST_Intersects
 from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
@@ -49,6 +48,7 @@ from ugc_bot.infrastructure.db.repositories._shared import (
     _resolve_session,
     _wkt_to_geometry_element,
 )
+from ugc_bot.infrastructure.db.work_cities import CITIES, matches_area
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +60,35 @@ class SqlAlchemyBloggerProfileRepository(
     """SQLAlchemy-backed blogger profile repository."""
 
     session_factory: async_sessionmaker[AsyncSession]
+
+    async def work_cities(self, user_id, *, session):
+        async with _resolve_session(self.session_factory, session) as db:
+            rows = await db.execute(
+                select(
+                    CITIES.c.city,
+                    CITIES.c.region,
+                    CITIES.c.country,
+                    CITIES.c.lat,
+                    CITIES.c.lon,
+                )
+                .where(CITIES.c.user_id == user_id)
+                .order_by(CITIES.c.city, CITIES.c.region)
+            )
+            return [dict(row) for row in rows.mappings()]
+
+    async def replace_work_cities(self, user_id, cities, *, session):
+        db = _require_session(session)
+        await db.flush()
+        await db.execute(
+            select(BloggerProfileModel.user_id)
+            .where(BloggerProfileModel.user_id == user_id)
+            .with_for_update()
+        )
+        await db.execute(CITIES.delete().where(CITIES.c.user_id == user_id))
+        if cities:
+            await db.execute(
+                CITIES.insert(), [dict(row, user_id=user_id) for row in cities]
+            )
 
     async def current_legacy_profile(self, user_id, *, session):
         if (
@@ -323,12 +352,7 @@ class SqlAlchemyBloggerProfileRepository(
                     "Order geography filter requires PostGIS."
                 )
             order_geom = WKTElement(location_geometry_wkt.strip(), srid=4326)
-            stmt = stmt.where(
-                BloggerProfileModel.location_geometry.isnot(None),
-                ST_Intersects(
-                    BloggerProfileModel.location_geometry, order_geom
-                ),
-            )
+            stmt = stmt.where(matches_area(order_geom))
         exec_result = await db_session.execute(stmt)
         result = list(exec_result.scalars())
         if len(result) > 5000:

@@ -1540,3 +1540,47 @@ def test_nominatim_accepts_as_place_or_region() -> None:
     assert (
         geocoder.accepts_as_place_or_region("highway", "residential") is False
     )
+
+
+@pytest.mark.asyncio
+async def test_regional_holes_union_and_unresolved_parts():
+    from shapely import wkt
+    from shapely.geometry import Point
+
+    geo = NominatimGeocoder(enabled=True)
+    outer = [[0, 0], [0, 4], [4, 4], [4, 0], [0, 0]]
+    inner = [[1, 1], [2, 1], [2, 2], [1, 2], [1, 1]]
+    area = _geojson_geometry_to_wkt(
+        {"type": "Polygon", "coordinates": [outer, inner]}
+    )
+    city = _geojson_geometry_to_wkt({"type": "Polygon", "coordinates": [inner]})
+    assert not wkt.loads(area).covers(Point(1.5, 1.5))
+    queries = [("регион", None, ""), ("город", None, "")]
+    with patch.object(
+        NominatimGeocoder,
+        "get_polygon_wkt",
+        side_effect=[area, city, area, None],
+    ):
+        shape = wkt.loads(await geo.get_multipolygon_wkt_for_queries(queries))
+        assert (
+            shape.geom_type == "MultiPolygon"
+            and shape.is_valid
+            and shape.area == 16
+        )
+        assert await geo.get_multipolygon_wkt_for_queries(queries) is None
+
+
+@pytest.mark.asyncio
+async def test_invalid_boundaries_do_not_silently_drop_a_region():
+    geocoder = NominatimGeocoder(enabled=True)
+    with patch.object(
+        NominatimGeocoder,
+        "get_polygon_wkt",
+        return_value="POLYGON((0 0,1 1,1 0,0 1,0 0))",
+    ):
+        assert (
+            await geocoder.get_multipolygon_wkt_for_queries(
+                [("край", None, "")]
+            )
+            is None
+        )

@@ -292,8 +292,13 @@
       <div class="order-editor__fields">
         <div>
           <label class="form-label" for="dispatch-terms-geography">Город, регион или страна</label>
-          <input class="form-control" id="dispatch-terms-geography" name="geography" value="{{ obj.geography or '' }}" maxlength="200" aria-describedby="dispatch-terms-geography-hint">
-          <small class="form-hint" id="dispatch-terms-geography-hint">Например, Россия. Пустое поле снимает ограничение по географии. Счётчик обновится после сохранения.</small>
+          <input class="form-control" id="dispatch-terms-geography" name="geography" value="{{ obj.geography or '' }}" maxlength="200" aria-describedby="dispatch-terms-geography-hint" list="dispatch-areas">
+          <datalist id="dispatch-areas">
+            {% for area in ["Москва", "Московская область", "Москва, Московская область", "Санкт-Петербург", "Ленинградская область", "Санкт-Петербург, Ленинградская область"] %}
+              <option value="{{ area }}"></option>
+            {% endfor %}
+          </datalist>
+          <small class="form-hint" id="dispatch-terms-geography-hint">Перечислите территории через запятую. Подходит любая из них. Пустое поле снимает ограничение. Изменение не запускает рассылку.</small>
         </div>
         {% if obj.price == 0 %}
         <p>Только бартер · 0 ₽ автору</p>
