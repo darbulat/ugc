@@ -70,7 +70,12 @@ class CreatorTransferService:
                 symbol = (
                     "₽" if attempt["currency"] == "RUB" else attempt["currency"]
                 )
-                text += f"\nПредложенная цена: {price} {symbol}."
+                label = (
+                    "Согласованная цена"
+                    if attempt.get("agreed")
+                    else "Предложенная цена"
+                )
+                text += f"\n{label}: {price} {symbol}."
             if attempt["source"] == "counteroffer":
                 text += "\nЦена требует согласования с вами."
             links = client_contact_links(

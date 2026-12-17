@@ -45,3 +45,11 @@ def use_financial_positions():
     return OrderModel.financial_version.is_not(
         None
     ) & OrderModel.complimentary.is_(False)
+
+
+async def filled_count(db, oid):
+    """Use the same manual and assigned slots in the order list and admin."""
+    from ugc_bot.admin.order_progress import admin_picked_order_sort
+
+    count = await db.run_sync(admin_picked_order_sort)
+    return await db.scalar(select(count).where(OrderModel.order_id == oid)) or 0

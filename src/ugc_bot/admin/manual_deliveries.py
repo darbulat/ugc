@@ -120,3 +120,57 @@ def merge_manual_history(history, manual):
         else:
             result[key] = row
     return list(result.values())
+
+
+def direct_contacts(order_ids):
+    """Match the Instagram handle recorded on a sent direct handoff once."""
+    from ugc_bot.infrastructure.db.models import BloggerProfileModel as Profile
+    from ugc_bot.infrastructure.db.offer_links import CONTACTS
+    from ugc_bot.infrastructure.db.order_bank_transfers import FIRST_ORDER
+
+    c = CONTACTS.c
+    handle = func.lower(
+        func.split_part(
+            func.split_part(Profile.instagram_url, "instagram.com/", 2), "/", 1
+        )
+    )
+    creator = (
+        select(Profile.user_id)
+        .where(
+            Profile.confirmed.is_(True),
+            (handle == c.instagram)
+            | (func.lower(Profile.instagram_username) == c.instagram),
+        )
+        .order_by(Profile.user_id)
+        .limit(1)
+        .correlate(CONTACTS)
+        .scalar_subquery()
+    )
+    return (
+        select(c.order_id, c.instagram, c.telegram, creator.label("user_id"))
+        .join(OrderModel, OrderModel.order_id == c.order_id)
+        .where(
+            c.order_id.in_(order_ids),
+            c.state == "sent",
+            OrderModel.created_at >= FIRST_ORDER,
+        )
+    )
+
+
+def direct_history(db, order_id):
+    return [
+        dict(
+            creator_id=r.user_id or "instagram:" + r.instagram,
+            profile_id=r.user_id,
+            contact=dict(
+                name="@" + r.instagram,
+                instagram="https://instagram.com/" + r.instagram,
+                telegram=r.telegram,
+            ),
+            source="extra",
+            manual=True,
+            ordinal=None,
+            sent_at=None,
+        )
+        for r in db.execute(direct_contacts([order_id]))
+    ]

@@ -30,7 +30,7 @@ from ugc_bot.infrastructure.db.repositories.creator_invites import (
     matching_creator_profiles,
     telegram_handle,
 )
-from ugc_bot.infrastructure.db.work_cities import check_location
+from ugc_bot.infrastructure.db.work_cities import check_location, current_order
 
 STATES = {
     "saved": "Сохранён без отправки",
@@ -92,6 +92,7 @@ async def panel(db, oid, bot):
         link=link(oid),
         reserve_until=order.offer_reserve_until,
         direct=_direct(order),
+        main_available=_direct(order) and current_order(order),
         leads=leads,
         sent=sent,
         visitors=visitors,
@@ -218,6 +219,23 @@ async def handoff(tm, oid, form, token):
     return STATES[state]
 
 
+async def add_to_roster(tm, oid, form, config):
+    from ugc_bot.bot.selection_decisions import finish
+    from ugc_bot.infrastructure.db.selection_decisions import manual_pick
+
+    operator = f"admin:{config.admin.admin_username}"
+    try:
+        async with tm.transaction() as db:
+            state, cid = await manual_pick(db, oid, form, operator)
+    except ValueError:
+        return (
+            "Проверьте согласие, ники, географию и свободное место. "
+            "Если анкеты нет, сохраните контакт и отправьте личную ссылку."
+        )
+    async with Bot(token=config.bot.bot_token) as bot:
+        return await finish(state, tm, bot, oid, cid, operator)
+
+
 def register_offer_links(app, auth, csrf, config, tm):
     bot = config.bot
     if not (
@@ -238,8 +256,11 @@ def register_offer_links(app, auth, csrf, config, tm):
         if not await auth.authenticate(request):
             return admin_login_redirect(request)
         await csrf(request)
-        request.session["offer_link_status"] = await handoff(
-            tm, order_id, await request.form(), bot.bot_token
+        form = await request.form()
+        request.session["offer_link_status"] = (
+            await add_to_roster(tm, order_id, form, config)
+            if form.get("operation") == "main"
+            else await handoff(tm, order_id, form, bot.bot_token)
         )
         return RedirectResponse(
             str(request.url_for("admin_order_detail", order_id=order_id))

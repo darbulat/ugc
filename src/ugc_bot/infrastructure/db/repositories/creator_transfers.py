@@ -49,7 +49,7 @@ async def transfers_installed(db):
 async def can_transfer_from_order(db, order):
     if order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED):
         return False
-    if order.complimentary:
+    if order.complimentary or not order.financial_version:
         return True
     return bool(order.financial_version) and await db.scalar(
         select(
@@ -65,7 +65,7 @@ def transfer_candidate(order):
     """Use the same dispatch rules in the admin list and under the send lock."""
     offer = OfferDispatchModel
     reserve = offer.accepted.is_(True)
-    if order.complimentary:
+    if order.complimentary or not order.financial_version:
         # A manager can move a previously introduced creator back to reserve.
         eligible = reserve & ~exists().where(
             InteractionModel.order_id == offer.order_id,
@@ -296,7 +296,30 @@ async def delivery_history(db, order_id):
     )
 
 
+async def _handoff_candidate(db, order, creator_id):
+    order_id = order.order_id
+    condition = transfer_candidate(order)
+    if order.complimentary or not order.financial_version:
+        from ugc_bot.infrastructure.db.selection_decisions import histories
+
+        events = (await histories(db, order_id)).get(str(creator_id), [])
+        if events and events[-1]["action"] in ("main", "approve"):
+            condition |= (
+                (OfferDispatchModel.order_id == order_id)
+                & OfferDispatchModel.in_offer.is_(True)
+                & OfferDispatchModel.accepted.is_(True)
+                & ~exists().where(
+                    InteractionModel.order_id == order_id,
+                    InteractionModel.blogger_id == creator_id,
+                )
+            )
+    return condition
+
+
 class SqlCreatorTransfers:
+    def __init__(self, *, require_approval=False):
+        self.require_approval = require_approval
+
     async def _order(self, db, order_id, creator_id):
         client_id = await db.scalar(
             select(OrderModel.advertiser_id).where(
@@ -329,10 +352,11 @@ class SqlCreatorTransfers:
 
     async def _source(self, db, order, creator_id, client_id):
         order_id = order.order_id
+        condition = await _handoff_candidate(db, order, creator_id)
         offer = await db.scalar(
             select(OfferDispatchModel)
             .where(
-                transfer_candidate(order),
+                condition,
                 OfferDispatchModel.blogger_id == creator_id,
             )
             .with_for_update()
@@ -370,7 +394,11 @@ class SqlCreatorTransfers:
             or not str(client.telegram_id).isdigit()
         ):
             raise ValueError("transfer_customer_unavailable")
+        from ugc_bot.infrastructure.db.work_cities import current_order
+
         counteroffer = offer.accepted is False
+        if self.require_approval and counteroffer and current_order(order):
+            raise ValueError("transfer_candidate_required")
         if not counteroffer:
             available = await db.scalar(
                 select(BloggerProfileModel.user_id).where(
@@ -381,7 +409,7 @@ class SqlCreatorTransfers:
             if available is None:
                 raise ValueError("transfer_instagram_review_required")
             # Only paid selection records an identity snapshot in INTERESTS.
-            if not order.complimentary:
+            if order.financial_version and not order.complimentary:
                 await self._check_paid_interest(
                     db, order_id, client_id, profile
                 )
@@ -395,7 +423,11 @@ class SqlCreatorTransfers:
             telegram=creator.telegram,
             phone=profile.phone,
         )
-        price = offer.desired_price if counteroffer else order.price
+        price = (
+            offer.desired_price
+            if offer.desired_price is not None
+            else order.price
+        )
         return contact, price, counteroffer, client
 
     @staticmethod
@@ -504,6 +536,7 @@ class SqlCreatorTransfers:
             await db.execute(TRANSFERS.insert().values(**payload))
         return "sending", dict(
             payload,
+            agreed=not counteroffer and price != order.price,
             address=client.telegram_id,
             title=(order.creator_offer_card or {}).get("title")
             or order.offer_text[:120],

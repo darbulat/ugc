@@ -135,11 +135,20 @@ def snapshot():
 
 
 def open_workspace(
-    page, monkeypatch, *, payment_state="paid", picked=10, complimentary=False
+    page,
+    monkeypatch,
+    *,
+    payment_state="paid",
+    picked=10,
+    complimentary=False,
+    decisions=False,
 ):
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     monkeypatch.setenv("USE_REDIS_STORAGE", "false")
     card, activity, transfers = snapshot()
+    if decisions:
+        transfers["history"].pop()
+        transfers["candidates"][4]["state"] = None
     if complimentary:
         card.update(complimentary=True, financial_selection=False)
         main = [
@@ -180,6 +189,12 @@ def open_workspace(
                 row["can_report"] = row["delivered"]
                 row["history"] = {"alert": True, "summary": "Без ответа · 1"}
         workspace["picked_count"] = transfers.get("picked_count", picked)
+        if decisions:
+            from ugc_bot.admin.order_creators import _row_decisions
+
+            for row in workspace["rows"]:
+                _row_decisions(row, [], True, True, True)
+            workspace.update(remaining=1, pending_count=1, extra_count=0)
         return dict(
             activity=deepcopy(activity),
             transfers=deepcopy(transfers),
@@ -598,3 +613,22 @@ def test_manual_handoff_badge_updates_and_remains_distinct_from_over_plan(
     expect(manual).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     screenshot(page, "manual-delivery-progress-mobile")
+
+
+def test_operator_sees_different_actions_for_quote_and_reserve(
+    page, monkeypatch
+):
+    open_workspace(page, monkeypatch, decisions=True, picked=9)
+    page.locator('[data-creator-filter="price"]').click()
+    for title in (
+        "Отправить на согласование",
+        "Согласовано вручную",
+        "Отклонить цену",
+    ):
+        expect(page.get_by_role("button", name=title).first).to_be_visible()
+    expect(
+        page.get_by_role("button", name="Передать дополнительно")
+    ).to_have_count(0)
+    page.locator('[data-creator-filter="reserve"]').click()
+    for title in ("Включить в подбор", "Передать дополнительно"):
+        expect(page.get_by_role("button", name=title).first).to_be_visible()

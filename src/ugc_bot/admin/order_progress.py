@@ -88,8 +88,10 @@ def load_order_progress(session, order_ids):
         REPLACEMENTS["contacts"].name,
     }
     interactions = InteractionModel.__tablename__
+    from ugc_bot.infrastructure.db.offer_links import CONTACTS
+
     installed, manual_available = delivery_schema(
-        session, tables | {interactions}
+        session, tables | {interactions, CONTACTS.name}
     )
     if not tables <= installed:
         return {}
@@ -104,13 +106,21 @@ def load_order_progress(session, order_ids):
         )
     ]
     manual = manual_delivery_rows(order_ids).cte() if manual_available else None
-    if manual is not None:
+    from ugc_bot.admin.manual_deliveries import direct_contacts
+
+    handoffs = [manual] if manual is not None else []
+    if (
+        CONTACTS.name in installed
+        and session.get_bind().dialect.name == "postgresql"
+    ):
+        handoffs.append(direct_contacts(order_ids).subquery())
+    for source in handoffs:
         sources.append(
             select(
-                manual.c.order_id,
+                source.c.order_id,
                 func.coalesce(
-                    cast(manual.c.user_id, String),
-                    literal("instagram:") + func.lower(manual.c.instagram),
+                    cast(source.c.user_id, String),
+                    literal("instagram:") + func.lower(source.c.instagram),
                 ).label("creator_key"),
                 literal(1).label("manual"),
             )
