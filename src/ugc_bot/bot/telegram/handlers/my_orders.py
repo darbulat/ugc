@@ -689,7 +689,7 @@ async def _payment_states(
 ) -> dict[UUID, str]:
     if payment_view is None or principal is None:
         return {}
-    order_ids = [order.order_id for order in orders if not order.complimentary]
+    order_ids = [order.order_id for order in orders]
     if not order_ids:
         return {}
     try:
@@ -703,7 +703,7 @@ async def _payment_states(
 
 
 def _payment_label(order: Order, state: str | None, locale: str) -> str:
-    if order.complimentary:
+    if order.complimentary and state != "paid":
         state = "complimentary"
     elif state == "unpaid" and order.status == OrderStatus.NEW:
         state = "awaiting"

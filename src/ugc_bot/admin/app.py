@@ -1667,13 +1667,30 @@ def _register_bank_transfer_action(
     )
     async def confirm_order_bank_transfer(request: Request, order_id: UUID):
         await _require_action_token(request)
-        value = (await request.form()).get("amount_minor")
-        if not isinstance(value, str) or not re.fullmatch(
+        from ugc_bot.infrastructure.db.order_bank_transfers import (
+            parse_bank_details,
+        )
+
+        form = await request.form()
+        value = form.get("amount_minor")
+        details = {}
+        if value is None:
+            try:
+                details = parse_bank_details(form)
+                amount = details.pop("amount_minor")
+            except ValueError:
+                raise HTTPException(
+                    422,
+                    "Проверьте реквизиты и подтвердите поступление.",
+                ) from None
+        elif isinstance(value, str) and re.fullmatch(
             r"[1-9][0-9]{0,18}", value
         ):
+            amount = int(value)
+        else:
             raise HTTPException(422, "Обновите карточку и проверьте сумму.")
         saved = await dashboard_service.confirm_bank_transfer(
-            order_id, int(value), admin_username
+            order_id, amount, admin_username, **details
         )
         if not saved:
             raise HTTPException(

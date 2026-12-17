@@ -41,11 +41,63 @@ from ugc_bot.infrastructure.db.models import (
     PaymentModel,
     UserModel,
 )
+from ugc_bot.infrastructure.db.order_bank_transfers import (
+    BANK_TRANSFERS,
+    FIRST_ORDER,
+)
 
 # These are the shop's own requester accounts for orders launched before the
 # admin workflow began recording complimentary activations.
 _ADMIN_ORDER_ACCOUNTS = ("kamil_bakhteev", "usemycontent")
 _TEST_MANAGER_HANDLES = ("oneday_support",)
+
+
+def bank_date():
+    return func.coalesce(BANK_TRANSFERS.c.paid_at, BANK_TRANSFERS.c.recorded_at)
+
+
+def _has_receipt():
+    return (OrderModel.created_at >= FIRST_ORDER) & select(
+        BANK_TRANSFERS.c.order_id
+    ).where(BANK_TRANSFERS.c.order_id == OrderModel.order_id).correlate(
+        OrderModel
+    ).exists()
+
+
+def paid_orders():
+    """One economic event per order. A captured payment always has priority."""
+    p = PaymentModel
+    b = BANK_TRANSFERS.c
+    at = func.coalesce(p.paid_at, p.created_at)
+    provider = (
+        select(
+            p.order_id, p.currency, p.amount, at.label("paid_at"), p.provider
+        )
+        .join(OrderModel, OrderModel.order_id == p.order_id)
+        .where(
+            *business_order_conditions(),
+            p.status == PaymentStatus.PAID,
+            or_(OrderModel.complimentary.is_(False), _has_receipt()),
+        )
+    )
+    transfer = (
+        select(
+            b.order_id,
+            b.currency,
+            (b.amount_minor / 100).label("amount"),
+            bank_date().label("paid_at"),
+            literal("manual").label("provider"),
+        )
+        .join(OrderModel, OrderModel.order_id == b.order_id)
+        .where(
+            *business_order_conditions(),
+            OrderModel.created_at >= FIRST_ORDER,
+            ~select(p.order_id)
+            .where(p.order_id == b.order_id, p.status == PaymentStatus.PAID)
+            .exists(),
+        )
+    )
+    return provider.union_all(transfer).subquery()
 
 
 def _legacy_creator_picks():
@@ -303,6 +355,7 @@ async def admin_launches(
         .select_from(OrderModel)
         .where(
             *business_order_conditions(),
+            ~_has_receipt(),
             or_(
                 OrderModel.complimentary.is_(True),
                 _legacy_admin_launch(handle, first_dispatch),
@@ -317,11 +370,9 @@ async def admin_launches(
     return [(row.account, row.orders) for row in result.all()]
 
 
-def _valid_order_payment_date(paid_at):
+def _valid_order_payment_date(paid_at, provider):
     # Manual entries can record a prepayment linked to the order.
-    return or_(
-        paid_at >= OrderModel.created_at, PaymentModel.provider == "manual"
-    )
+    return or_(paid_at >= OrderModel.created_at, provider == "manual")
 
 
 class CohortRate(TypedDict):
@@ -362,10 +413,11 @@ def _activation_counts(first_event_at, as_of: datetime):
 
 
 def _paid_history(as_of: datetime):
-    paid_at = func.coalesce(PaymentModel.paid_at, PaymentModel.created_at)
+    paid = paid_orders()
+    paid_at = paid.c.paid_at
     # A single payment per order makes the rank an order rank.
     payment_order = (paid_at, OrderModel.order_id)
-    paid_orders = (
+    ranked = (
         select(
             OrderModel.advertiser_id,
             OrderModel.order_id,
@@ -377,19 +429,16 @@ def _paid_history(as_of: datetime):
             .over(partition_by=OrderModel.advertiser_id, order_by=payment_order)
             .label("sequence"),
         )
-        .select_from(PaymentModel)
-        .join(OrderModel, OrderModel.order_id == PaymentModel.order_id)
+        .select_from(paid)
+        .join(OrderModel, OrderModel.order_id == paid.c.order_id)
         .where(
-            *business_order_conditions(),
-            OrderModel.complimentary.is_(False),
-            PaymentModel.status == PaymentStatus.PAID,
-            PaymentModel.amount > 0,
-            _valid_order_payment_date(paid_at),
+            paid.c.amount > 0,
+            _valid_order_payment_date(paid_at, paid.c.provider),
             paid_at < as_of,
         )
         .subquery()
     )
-    return select(paid_orders).where(paid_orders.c.sequence == 1).subquery()
+    return select(ranked).where(ranked.c.sequence == 1).subquery()
 
 
 def _repeat_order_ids(paid_history, as_of: datetime):
@@ -476,22 +525,27 @@ async def cohort_metrics(
 def _customer_application_conditions():
     return (
         *business_order_conditions(),
-        OrderModel.complimentary.is_(False),
-        ~_legacy_admin_launch(_admin_requester_handle(), _first_dispatch_at()),
+        _has_receipt()
+        | (
+            OrderModel.complimentary.is_(False)
+            & ~_legacy_admin_launch(
+                _admin_requester_handle(), _first_dispatch_at()
+            )
+        ),
     )
 
 
 async def order_conversion(
     session: AsyncSession, start: datetime, end: datetime
 ) -> dict[str, int | float | None]:
-    paid_at = func.coalesce(PaymentModel.paid_at, PaymentModel.created_at)
+    receipts = paid_orders()
+    paid_at = receipts.c.paid_at
     paid = (
-        select(PaymentModel.payment_id)
+        select(receipts.c.order_id)
         .where(
-            PaymentModel.order_id == OrderModel.order_id,
-            PaymentModel.status == PaymentStatus.PAID,
+            receipts.c.order_id == OrderModel.order_id,
             paid_at >= start,
-            _valid_order_payment_date(paid_at),
+            _valid_order_payment_date(paid_at, receipts.c.provider),
             paid_at < end,
         )
         .correlate(OrderModel)

@@ -2608,3 +2608,47 @@ def test_closed_order_bank_transfer_action(monkeypatch):
     )
     assert client.post(url, data=data).status_code == 401
     assert action.await_count == 2
+
+
+def test_bank_transfer_requires_explicit_confirmation(monkeypatch):
+    from uuid import uuid4
+
+    oid = uuid4()
+    client = _build_admin_client(
+        monkeypatch,
+        dashboard_payload={},
+        creators=[],
+        advertisers=[],
+        orders=[],
+        order_card=dict(
+            order_id=str(oid),
+            status_label="active",
+            bank_transfer=dict(
+                manual=True, recorded_at=None, today="2026-12-17"
+            ),
+        ),
+    )
+    action = AsyncMock(return_value=True)
+    monkeypatch.setattr(AdminDashboardService, "confirm_bank_transfer", action)
+    path = f"/admin/orders/{oid}"
+    page = client.get(path).text
+    assert "Подтверждаю поступление" in page
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page)[1]
+    form = dict(
+        csrf_token=token,
+        amount="1200,70",
+        paid_on="2025-01-02",
+        document_number="001-b",
+    )
+    assert client.post(path + "/bank-transfer", data=form).status_code == 422
+    action.assert_not_awaited()
+    assert (
+        client.post(
+            path + "/bank-transfer",
+            data=form | dict(confirmed="yes"),
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    assert action.await_args.args[:2] == (oid, 120070)
+    assert action.await_args.kwargs["document_number"] == "001-b"

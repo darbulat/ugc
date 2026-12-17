@@ -28,12 +28,14 @@ from sqlalchemy.sql import ColumnElement
 
 from ugc_bot.admin.business_metrics import (
     admin_launches,
+    bank_date,
     cohort_metrics,
     count_completed_creators,
     count_managers,
     count_picked_creators,
     creator_metrics,
     order_conversion,
+    paid_orders,
 )
 from ugc_bot.admin.complaints import (
     COMPLAINT_STATUS_LABELS,
@@ -119,6 +121,7 @@ from ugc_bot.infrastructure.db.models import (
     UserReferralBindingModel,
 )
 from ugc_bot.infrastructure.db.order_bank_transfers import (
+    BANK_TRANSFERS,
     bank_transfer_view,
     record_bank_transfer,
 )
@@ -616,16 +619,20 @@ class AdminDashboardService:
         window: PeriodWindow,
     ) -> list[dict]:
         """Total paid orders and amount per currency for the period."""
+        receipts = paid_orders()
         query = (
             select(
-                PaymentModel.currency,
-                func.count(distinct(PaymentModel.order_id)),
-                func.sum(PaymentModel.amount),
+                receipts.c.currency,
+                func.count(distinct(receipts.c.order_id)),
+                func.sum(receipts.c.amount),
             )
-            .select_from(PaymentModel)
-            .where(paid_in_period(window.current_start, window.current_end))
-            .group_by(PaymentModel.currency)
-            .order_by(PaymentModel.currency)
+            .select_from(receipts)
+            .where(
+                receipts.c.paid_at >= window.current_start,
+                receipts.c.paid_at < window.current_end,
+            )
+            .group_by(receipts.c.currency)
+            .order_by(receipts.c.currency)
         )
         result = await session.execute(query)
         return [
@@ -645,21 +652,20 @@ class AdminDashboardService:
         end: datetime,
     ) -> list[dict]:
         """Sum paid payment amounts by day (paid_at or created_at)."""
-        date_col = func.coalesce(PaymentModel.paid_at, PaymentModel.created_at)
+        receipts = paid_orders()
+        date_col = receipts.c.paid_at
         day = self._chart_day(date_col)
         query = (
             select(
                 day.label("day"),
-                PaymentModel.currency,
-                func.coalesce(func.sum(PaymentModel.amount), 0).label("amount"),
-                func.count(distinct(PaymentModel.order_id)).label(
-                    "orders_paid"
-                ),
+                receipts.c.currency,
+                func.coalesce(func.sum(receipts.c.amount), 0).label("amount"),
+                func.count(distinct(receipts.c.order_id)).label("orders_paid"),
             )
-            .select_from(PaymentModel)
-            .where(paid_in_period(start, end))
-            .group_by(day, PaymentModel.currency)
-            .order_by(day, PaymentModel.currency)
+            .select_from(receipts)
+            .where(date_col >= start, date_col < end)
+            .group_by(day, receipts.c.currency)
+            .order_by(day, receipts.c.currency)
         )
         result = await session.execute(query)
         rows = result.all()
@@ -852,11 +858,11 @@ class AdminDashboardService:
             return await transfer_activity(session, order_id)
 
     async def confirm_bank_transfer(
-        self, order_id: UUID, amount_minor: int, admin: str
+        self, order_id: UUID, amount_minor: int, admin: str, **details
     ) -> bool:
         async with self._session_factory.begin() as session:
             return await record_bank_transfer(
-                session, order_id, amount_minor, admin
+                session, order_id, amount_minor, admin, **details
             )
 
     async def get_order_card(
@@ -867,7 +873,10 @@ class AdminDashboardService:
             card = await self._get_order_card(
                 session, order_id, include_responses=include_responses
             )
-            if card and card["lifecycle_status"] == OrderStatus.CLOSED:
+            if card and card["lifecycle_status"] in (
+                OrderStatus.ACTIVE,
+                OrderStatus.CLOSED,
+            ):
                 card["bank_transfer"] = await bank_transfer_view(
                     session, order_id
                 )
@@ -1579,7 +1588,7 @@ class AdminDashboardService:
                 ).label("advertiser_name"),
                 PaymentModel.status.label("payment_status"),
                 func.coalesce(
-                    PaymentModel.paid_at, selection.c.captured_at
+                    PaymentModel.paid_at, selection.c.captured_at, bank_date()
                 ).label("paid_at"),
                 selection.c.due_at.label("selection_due_at"),
                 CONTROLS.c.paused.label("paused"),
@@ -1598,6 +1607,9 @@ class AdminDashboardService:
             )
             .outerjoin(
                 PaymentModel, PaymentModel.order_id == OrderModel.order_id
+            )
+            .outerjoin(
+                BANK_TRANSFERS, BANK_TRANSFERS.c.order_id == OrderModel.order_id
             )
             .outerjoin(selection, selection.c.order_id == OrderModel.order_id)
             .outerjoin(CONTROLS, CONTROLS.c.order_id == OrderModel.order_id)

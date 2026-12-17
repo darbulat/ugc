@@ -27,7 +27,7 @@ class SqlAlchemyClientOrderViewRepository:
     async def payment_state(self, order_id: UUID, *, session: object) -> str:
         workflow = SqlAlchemyCustomerWorkflowRepository()
         return await workflow.order_list_payment_state(
-            order_id, session=session
+            order_id, session=session, display_receipts=True
         )
 
     async def _progress(self, order, session, delivered):
@@ -85,11 +85,7 @@ class SqlAlchemyClientOrderViewRepository:
 
     async def _summary(self, order, session, *, delivered=None):
         db = _session(session)
-        payment = (
-            "complimentary"
-            if order.complimentary
-            else await self.payment_state(order.order_id, session=db)
-        )
+        payment = await self.payment_state(order.order_id, session=db)
         totals = (
             await db.execute(
                 select(
@@ -101,6 +97,23 @@ class SqlAlchemyClientOrderViewRepository:
                 ).where(OrderItemModel.order_id == order.order_id)
             )
         ).one()
+        transfer = None
+        if payment == "paid":
+            from ugc_bot.infrastructure.db.order_bank_transfers import (
+                BANK_TRANSFERS,
+                FIRST_ORDER,
+            )
+
+            transfer = await db.scalar(
+                select(BANK_TRANSFERS.c.amount_minor)
+                .join(
+                    OrderModel, OrderModel.order_id == BANK_TRANSFERS.c.order_id
+                )
+                .where(
+                    OrderModel.order_id == order.order_id,
+                    OrderModel.created_at >= FIRST_ORDER,
+                )
+            )
         if order.complimentary:
             totals = (0, 0, None)
         if delivered is None:
@@ -136,7 +149,7 @@ class SqlAlchemyClientOrderViewRepository:
             "progress": progress,
             "selection_base_minor": totals[0],
             "accompaniment_minor": totals[1],
-            "total_minor": totals[0] + totals[1],
+            "total_minor": transfer or totals[0] + totals[1],
             "currency_symbol": "₽"
             if order.currency == "RUB"
             else order.currency,

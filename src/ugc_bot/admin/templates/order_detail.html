@@ -41,7 +41,9 @@
         <div>
           <div class="order-detail__badges">
             <span class="badge order-detail__status">{{ status_labels.get(status, status) }}</span>
-            {% if browser_payment %}
+            {% if order.get("bank_transfer") and order.bank_transfer.recorded_at %}
+              <a class="badge badge--ok" href="#bank-transfer">Оплачено по счёту</a>
+            {% elif browser_payment %}
               {% if browser_payment.state == 'paid' %}<span class="badge badge--ok" role="status">Оплачен</span>
               {% elif browser_payment.state in ('review', 'telegram_pending') %}<a class="badge badge--alert" href="#browser-payment">Проверка оплаты</a>
               {% else %}<a class="badge" href="#browser-payment">Ожидает оплаты</a>{% endif %}
@@ -116,27 +118,41 @@
 
     {% if order.get('bank_transfer') %}
     {% set transfer = order.bank_transfer %}
-    {% set amount = (transfer.amount_minor|rubles_from_minor) ~ " ₽" %}
+    {% set amount = (transfer.amount_minor|rubles_from_minor) ~ " ₽" if transfer.amount_minor else "" %}
     <section class="card order-detail__section" id="bank-transfer">
       <h2>Банковский перевод</h2>
       {% if transfer.recorded_at %}
         <p role="status"><strong>Оплачено переводом · {{ amount }}</strong></p>
+        {% if transfer.paid_at %}
+        <p>Дата оплаты {{ transfer.paid_at|admin_date }} · Документ № {{ transfer.document_number }}</p>
+        {% if transfer.comment %}<p>{{ transfer.comment }}</p>{% endif %}
+        {% endif %}
         <p>Учтено {{ transfer.recorded_at|admin_date }} · {{ transfer.recorded_by }}</p>
       {% else %}
         <details>
           <summary class="admin-button">Получен банковский перевод</summary>
           <form method="post" action="{{ request.url_for('confirm_order_bank_transfer', order_id=order.order_id).include_query_params(return_to=back_url) }}">
             <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+            {% if transfer.manual %}
+            <p>Запишите поступление на расчётный счёт. Подбор продолжится без перезапуска и уведомлений.</p>
+            <p><label>Сумма, ₽ <input name="amount" inputmode="decimal" maxlength="17" required></label></p>
+            <p><label>Дата оплаты <input name="paid_on" type="date" max="{{ transfer.today }}" required></label></p>
+            <p><label>Номер платёжного документа <input name="document_number" maxlength="100" required></label></p>
+            <p><label>Комментарий <textarea name="comment" maxlength="1000"></textarea></label></p>
+            <p><label><input type="checkbox" name="confirmed" value="yes" required> Подтверждаю поступление по выписке</label></p>
+            <button type="submit" class="admin-button admin-button--primary">Учесть перевод</button>
+            {% else %}
             <input type="hidden" name="amount_minor" value="{{ transfer.amount_minor }}">
             <p>Подтвердите поступление {{ amount }} по заказу {{ order.order_id|public_order_number }}. Заказ останется закрытым. Клиенту сообщение не отправляется.</p>
             <button type="submit" class="admin-button admin-button--primary">Учесть {{ amount }}</button>
+            {% endif %}
           </form>
         </details>
       {% endif %}
     </section>
     {% endif %}
 
-    {% if (browser_payment and browser_payment.state != 'paid') or (browser_payment_message and not browser_payment) %}
+    {% if not (order.bank_transfer and order.bank_transfer.recorded_at) and ((browser_payment and browser_payment.state != 'paid') or (browser_payment_message and not browser_payment)) %}
     <section class="card order-detail__section" id="browser-payment" aria-labelledby="browser-payment-heading">
       <h2 id="browser-payment-heading">Оплата заказа</h2>
       {% if browser_payment_message %}<p role="alert">{{ browser_payment_message }}</p>{% endif %}
