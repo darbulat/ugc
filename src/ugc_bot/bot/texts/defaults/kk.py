@@ -671,13 +671,17 @@ KK: dict[str, str] = {
         "Профиль толтырылмаған. «Профиль жасау» немесе /creator"
     ),
     "msg_instagram_already_confirmed": "Instagram‑аккаунтыңыз әлі расталған",
+    "btn_copy_ig_code": "Кодты көшіру",
+    "btn_renew_ig_code": "Жаңа код алу",
+    "btn_ig_help": "Көмек керек пе? Қолдау",
+    "btn_open_direct": "Instagram Direct ашу",
     "msg_instagram_verify_instruction": (
         "<b>Instagram‑аккаунтыңызды растау үшін 3 қадамды орындаңыз:</b>\n\n"
         "1. Төмендегі коды көшіріңіз\n"
         "2. Оны UMC Instagram тіркелгісіне жеке хабарламада жіберіңіз\n"
         "3. Автоматты растауды күтіңіз\n\n"
         '🔗 Instagram UMC: <a href="{url}">{url}</a>\n\n'
-        "🔐 Сіздің кодыңыз (15 минутқа жарамды) 👇"
+        "🔐 Сіздің кодыңыз (30 минутқа жарамды) 👇"
     ),
     "msg_invalid_format": "Қате формат.",
     "msg_invalid_id_format": "Идентификатор форматы қате.",

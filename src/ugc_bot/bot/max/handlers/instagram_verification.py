@@ -1,8 +1,6 @@
 """Max handlers for Instagram verification flow."""
 
-import html
 import logging
-import re
 
 from ugc_bot.application.messenger.dto import IncomingCallback, IncomingMessage
 from ugc_bot.application.services.instagram_verification_service import (
@@ -12,11 +10,10 @@ from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
 from ugc_bot.bot.max.router import MaxRouter
 from ugc_bot.bot.telegram.handlers.instagram_verification import (
-    _format_verification_instruction,
+    send_verification_code,
 )
 from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_PROFILE_CONFIRM_INSTAGRAM,
-    blogger_verification_sent_inline_keyboard,
 )
 from ugc_bot.domain.enums import MessengerType, UserStatus
 
@@ -100,34 +97,14 @@ async def start_verification(incoming: IncomingMessage, deps: dict) -> None:
     )
     await state_store.clear()
 
-    instruction_template = await bot_texts_service.get(
-        "msg_instagram_verify_instruction", locale
-    )
-    # Strip HTML formatting for Max — just format the URL as plain text
-    instruction = _format_verification_instruction(
-        instruction_template, config.instagram.admin_instagram_username
-    )
-    # Remove HTML tags for plain-text delivery
-    instruction_plain = re.sub(r"<[^>]+>", "", instruction)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=instruction_plain,
-    )
-
-    admin_username = (config.instagram.admin_instagram_username or "").lstrip(
-        "@"
-    )
-    direct_url = f"https://ig.me/m/{admin_username}" if admin_username else None
-    texts = await bot_texts_service.get_many(
-        ["btn_open_direct", "btn_my_profile"], locale
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=f"<code>{html.escape(verification.code)}</code>",
-        parse_mode="HTML",
-        keyboard=blogger_verification_sent_inline_keyboard(
-            texts, direct_url=direct_url
-        ),
+    await send_verification_code(
+        messenger_client,
+        incoming.chat_id,
+        verification.code,
+        bot_texts_service,
+        locale,
+        config.instagram.admin_instagram_username,
+        plain_instruction=True,
     )
 
 
@@ -206,28 +183,12 @@ async def start_verification_from_profile_callback(
     )
     await state_store.clear()
 
-    instruction_template = await bot_texts_service.get(
-        "msg_instagram_verify_instruction", locale
-    )
-    instruction = _format_verification_instruction(
-        instruction_template, config.instagram.admin_instagram_username
-    )
-    instruction_plain = re.sub(r"<[^>]+>", "", instruction)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=instruction_plain,
-    )
-
-    admin_un = (config.instagram.admin_instagram_username or "").lstrip("@")
-    dm_url = f"https://ig.me/m/{admin_un}" if admin_un else None
-    texts = await bot_texts_service.get_many(
-        ["btn_open_direct", "btn_my_profile"], locale
-    )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=f"<code>{html.escape(verification.code)}</code>",
-        parse_mode="HTML",
-        keyboard=blogger_verification_sent_inline_keyboard(
-            texts, direct_url=dm_url
-        ),
+    await send_verification_code(
+        messenger_client,
+        incoming.chat_id,
+        verification.code,
+        bot_texts_service,
+        locale,
+        config.instagram.admin_instagram_username,
+        plain_instruction=True,
     )

@@ -286,6 +286,9 @@ async def test_verify_code_by_instagram_sender_success(
 
     verification = await service.generate_code(user_id, channel=channel)
     assert verification.request_channel == channel
+    assert verification.expires_at - verification.created_at == timedelta(
+        minutes=30
+    )
 
     # Verify via Instagram sender
     result = await service.verify_code_by_instagram_sender(

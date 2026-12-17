@@ -684,13 +684,17 @@ UZ: dict[str, str] = {
         "Profil to'ldirilmagan. «Profil yaratish» yoki /creator"
     ),
     "msg_instagram_already_confirmed": "Sizning Instagram-akkauntingiz allaqachon tasdiqlangan",
+    "btn_copy_ig_code": "Kodni nusxalash",
+    "btn_renew_ig_code": "Yangi kod olish",
+    "btn_ig_help": "Yordam kerakmi? Yordam xizmati",
+    "btn_open_direct": "Instagram Directni ochish",
     "msg_instagram_verify_instruction": (
         "<b>Instagram-akkauntni tasdiqlash uchun 3 qadam bajaring:</b>\n\n"
         "1. Quyidagi kodni nusxalang\n"
         "2. Uni UMC Instagram-akkauntiga shaxsiy xabar sifatida yuboring\n"
         "3. Avtomatik tasdiqlashni kuting\n\n"
         '🔗 Instagram UMC: <a href="{url}">{url}</a>\n\n'
-        "🔐 Sizning kodingiz (kod 15 daqiqa amal qiladi) 👇"
+        "🔐 Sizning kodingiz (kod 30 daqiqa amal qiladi) 👇"
     ),
     # Messages: complaints
     "msg_invalid_format": "Noto'g'ri format.",

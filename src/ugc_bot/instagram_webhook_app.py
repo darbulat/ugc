@@ -7,7 +7,6 @@ import logging
 from contextlib import asynccontextmanager
 from functools import partial
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
@@ -25,12 +24,14 @@ from ugc_bot.application.services.instagram_verification_service import (
     VerificationSuccess,
     VerificationUnavailable,
 )
+from ugc_bot.bot.max.miniapp import max_bot_name
 from ugc_bot.config import AppConfig, load_config
 from ugc_bot.container import Container
 from ugc_bot.domain.enums import MessengerType
 from ugc_bot.infrastructure.db.repositories.manager_applications import (
     ManagerApplications,
 )
+from ugc_bot.infrastructure.messenger.max.client import MaxAPIError
 from ugc_bot.logging_setup import configure_logging
 from ugc_bot.manager_application_delivery import ManagerApplicationDelivery
 from ugc_bot.readiness import readiness_response
@@ -326,6 +327,20 @@ async def _invitation_resume_button(
     )
 
 
+def _max_app_not_found(exc: MaxAPIError) -> bool:
+    if exc.status != 404:
+        return False
+    try:
+        error = json.loads(exc.body)
+    except json.JSONDecodeError:
+        return False
+    return (
+        isinstance(error, dict)
+        and error.get("code") == "not.found"
+        and "miniapp" in str(error.get("message", "")).lower()
+    )
+
+
 async def _notify_user_verification_success(
     user_id: UUID,
     verification_service: InstagramVerificationService,
@@ -375,25 +390,27 @@ async def _notify_user_verification_success(
         keyboard = blogger_menu_inline_keyboard(
             texts, confirmed=confirmed, verification_started=False
         )
+        max_app_added = False
         if registration_completed:
             message = locale_texts["msg_creator_registration_complete"]
             max_route = user.messenger_type == MessengerType.MAX and bool(
                 user.max_chat_id
             )
-            if max_route and config.max_bot:
-                url = urlsplit(config.max_bot.webhook_url)
-                base = f"{url.scheme}://{url.netloc}" if url.netloc else ""
-                page = "max_app.html"
+            if max_route:
+                # MAX opens the bot by name, with a separate screen payload.
+                target = max_bot_name(config)
             else:
                 base = config.webhook.webhook_base_url.rstrip("/")
-                page = "app.html"
-            if base:
+                target = f"{base}/miniapp/app.html?view=socials" if base else ""
+            if target:
+                max_app_added = max_route
                 keyboard.rows.insert(
                     0,
                     [
                         Button(
                             text=locale_texts["btn_creator_add_socials"],
-                            web_app_url=f"{base}/miniapp/{page}?view=socials",
+                            web_app_url=target,
+                            max_app_payload="socials" if max_route else None,
                         )
                     ],
                 )
@@ -411,9 +428,16 @@ async def _notify_user_verification_success(
         if resume is not None:
             keyboard.rows.insert(0, [resume])
         async with messenger_cm as messenger_client:
-            await messenger_client.send_text(
-                chat_id=chat_id, text=message, keyboard=keyboard
-            )
+            try:
+                await messenger_client.send_text(
+                    chat_id=chat_id, text=message, keyboard=keyboard
+                )
+            except MaxAPIError as exc:
+                # Never resend on timeout, missing chat or uncertain delivery.
+                if not max_app_added or not _max_app_not_found(exc):
+                    raise
+                logger.warning("MAX rejected the registration Mini App button")
+                await messenger_client.send_text(chat_id=chat_id, text=message)
     except Exception:
         logger.warning(
             "Error sending verification notification to user",

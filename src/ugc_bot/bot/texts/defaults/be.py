@@ -695,13 +695,17 @@ BE: dict[str, str] = {
         "Профіль не запоўнены. «Стварыць профіль» або /creator"
     ),
     "msg_instagram_already_confirmed": "Ваш Instagram‑акаўнт ужо пацверджаны",
+    "btn_copy_ig_code": "Скапіяваць код",
+    "btn_renew_ig_code": "Атрымаць новы код",
+    "btn_ig_help": "Не атрымліваецца? Падтрымка",
+    "btn_open_direct": "Адкрыць Instagram Direct",
     "msg_instagram_verify_instruction": (
         "<b>Каб пацвердзіць Instagram‑акаўнт, зрабіце 3 крокі:</b>\n\n"
         "1. Скапіруйце код ніжэй\n"
         "2. Адпраўце яго ў асабістыя паведамленні Instagram‑акаўнту UMC\n"
         "3. Дачакайцеся аўтаматычнага пацверджання\n\n"
         '🔗 Instagram UMC: <a href="{url}">{url}</a>\n\n'
-        "🔐 Ваш код (код дзейнічае 15 хвілін) 👇"
+        "🔐 Ваш код (код дзейнічае 30 хвілін) 👇"
     ),
     # Messages: complaints
     "msg_invalid_format": "Няверны фармат.",

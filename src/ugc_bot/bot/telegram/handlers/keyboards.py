@@ -458,31 +458,57 @@ def blogger_after_registration_inline_keyboard(
 def blogger_verification_sent_inline_keyboard(
     texts: dict[str, str],
     direct_url: str | None = None,
+    *,
+    code: str | None = None,
+    allow_renew: bool = True,
 ) -> Keyboard:
-    """Inline after code sent: open DM link or My profile fallback."""
-    if direct_url:
-        return Keyboard(
-            kind=KeyboardKind.INLINE,
-            rows=[
-                [
-                    Button(
-                        text=texts.get("btn_open_direct", "Открыть директ"),
-                        url=direct_url,
-                    )
-                ]
-            ],
-        )
-    return Keyboard(
-        kind=KeyboardKind.INLINE,
-        rows=[
+    rows: list[list[Button]] = []
+    if code:
+        rows.append(
             [
                 Button(
-                    text=texts["btn_my_profile"],
+                    texts.get("btn_copy_ig_code", "Скопировать код"),
+                    copy_text=code,
+                )
+            ]
+        )
+    if direct_url:
+        rows.append(
+            [
+                Button(
+                    texts.get("btn_open_direct", "Открыть Direct"),
+                    url=direct_url,
+                )
+            ]
+        )
+    else:
+        rows.append(
+            [
+                Button(
+                    texts["btn_my_profile"],
                     callback_data=CALLBACK_PROFILE_MY_PROFILE,
                 )
             ]
-        ],
-    )
+        )
+    if code:
+        if allow_renew:
+            rows.append(
+                [
+                    Button(
+                        texts.get("btn_renew_ig_code", "Получить новый код"),
+                        callback_data=CALLBACK_PROFILE_CONFIRM_INSTAGRAM,
+                    )
+                ]
+            )
+        rows.append(
+            [
+                Button(
+                    texts.get("btn_ig_help", "Не получается? Поддержка"),
+                    callback_data=CALLBACK_SUPPORT,
+                )
+            ]
+        )
+    return Keyboard(kind=KeyboardKind.INLINE, rows=rows)
 
 
 def advertiser_menu_inline_keyboard(texts: dict[str, str]) -> Keyboard:

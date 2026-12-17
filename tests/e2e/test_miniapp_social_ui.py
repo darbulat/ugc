@@ -521,7 +521,13 @@ def test_registration_message_opens_social_editor(
     network = SocialNetwork()
     network.registered = also_advertiser
     errors = open_app(
-        page, network, platform, init_data=SIGNED_DATA, query="?view=socials"
+        page,
+        network,
+        platform,
+        init_data=SIGNED_DATA + "&start_param=socials"
+        if platform == "max"
+        else SIGNED_DATA,
+        query="" if platform == "max" else "?view=socials",
     )
     expect(page.locator("#screen-social-accounts")).to_be_visible()
     page.locator('[data-social-add="youtube"]').click()

@@ -25,7 +25,7 @@ MAX_HOST = """    window.__miniapp_platform = 'max';
             'checkout', 'selection', 'summary', 'campaign'
           ];
           var views = [
-            'subscriptions', 'partner',
+            'subscriptions', 'partner', 'socials',
             'register-blogger', 'register-advertiser'
           ];
           var rating = /^ratings_[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;

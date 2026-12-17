@@ -291,6 +291,17 @@ async def test_profile_confirm_instagram_callback_sends_code():
         _incoming_cb(CALLBACK_PROFILE_CONFIRM_INSTAGRAM), deps
     )
     deps["instagram_verification_service"].generate_code.assert_called_once()
+    from ugc_bot.infrastructure.messenger.max.client import (
+        _build_inline_keyboard,
+    )
+
+    msg = deps["messenger_client"].send_text.call_args.kwargs
+    rows = _build_inline_keyboard(msg["keyboard"])["payload"]["buttons"]
+    assert rows[0][0]["type"] == "clipboard"
+    assert rows[0][0]["payload"] == "ABC123"
+    assert rows[1][0]["url"] == "https://ig.me/m/admin_test"
+    assert rows[2][0]["payload"] == CALLBACK_PROFILE_CONFIRM_INSTAGRAM
+    assert rows[3][0]["payload"] == "support"
     # answer_callback + 2 send_text (instruction + code)
     assert deps["messenger_client"].send_text.call_count == 2
 

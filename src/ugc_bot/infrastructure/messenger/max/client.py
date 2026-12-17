@@ -75,7 +75,10 @@ def _build_inline_keyboard(keyboard: Keyboard) -> dict[str, Any]:
                 "text": btn.text,
                 "type": "callback",
             }
-            if btn.web_app_url:
+            if btn.copy_text:
+                max_btn["type"] = "clipboard"
+                max_btn["payload"] = btn.copy_text
+            elif btn.web_app_url:
                 max_btn["type"] = "open_app"
                 max_btn["web_app"] = btn.web_app_url
                 if btn.max_app_payload:

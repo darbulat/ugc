@@ -203,6 +203,7 @@ def test_verification_instruction_format() -> None:
     instruction = _format_verification_instruction(template_ru, admin_username)
 
     assert "Чтобы подтвердить Instagram" in instruction
+    assert "30 минут" in instruction
     assert "Скопируйте код ниже" in instruction
     assert "Отправьте его в личные сообщения" in instruction
     assert "Instagram" in instruction
@@ -408,6 +409,16 @@ async def test_start_verification_from_profile_callback_sends_instruction(
         messenger_client=messenger_client,
         event_adapter=event_adapter,
     )
+    from ugc_bot.infrastructure.messenger.telegram.client import (
+        build_keyboard_markup,
+    )
+
+    msg = messenger_client.sent_text[-1]
+    rows = build_keyboard_markup(msg["keyboard"]).inline_keyboard
+    assert f"<code>{rows[0][0].copy_text.text}</code>" == msg["text"]
+    assert rows[1][0].url.startswith("https://ig.me/m/")
+    assert rows[2][0].callback_data == CALLBACK_PROFILE_CONFIRM_INSTAGRAM
+    assert rows[3][0].callback_data == "support"
     assert messenger_client.sent_text
     assert any(
         "Чтобы подтвердить Instagram" in s["text"]

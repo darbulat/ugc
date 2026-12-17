@@ -359,3 +359,46 @@ def test_account_change_clears_previous_success(page, platform):
         "Откройте Mini App заново"
     )
     assert not errors
+
+
+def test_new_code_without_leaving_verification(page, platform):
+    network = FeedbackNetwork()
+    network.expires = datetime.now(UTC) - timedelta(minutes=1)
+    errors = start(page, network, platform)
+    renew = page.locator("#btn-instagram-renew")
+    help_link = page.locator("#instagram-verification-help")
+    expect(page.locator("#instagram-verification-status")).to_contain_text(
+        "Срок действия кода истёк"
+    )
+    expect(help_link).to_have_attribute("href", "https://t.me/usemycontent")
+    expect(help_link).to_be_visible()
+    assert network.count(START) == 1
+    network.code = "NEXT1234"
+    network.expires = datetime.now(UTC) + timedelta(minutes=30)
+    renew.evaluate("(el) => { el.click(); el.click(); }")
+    expect(page.locator("#instagram-verification-code")).to_have_value(
+        network.code
+    )
+    expect(page.locator("#instagram-code-hint")).to_contain_text("30 минут")
+    expect(page.locator("#btn-instagram-copy")).to_be_enabled()
+    assert network.count(START) == 2
+    network.confirmed = True
+    page.locator("#btn-instagram-verification-check").click()
+    confirmed(page)
+    expect(renew).to_be_hidden()
+    expect(help_link).to_be_hidden()
+    assert not errors
+
+
+def test_renew_after_confirmation_rechecks_status_and_hides_code(
+    page, platform
+):
+    network = FeedbackNetwork()
+    errors = start(page, network, platform)
+    expect(page.locator("#btn-instagram-verification-check")).to_be_enabled()
+    network.confirmed = network.already_confirmed = True
+    page.locator("#btn-instagram-renew").click()
+    confirmed(page)
+    expect(page.locator("#btn-instagram-renew")).to_be_hidden()
+    assert network.count(START) == 2
+    assert not errors
