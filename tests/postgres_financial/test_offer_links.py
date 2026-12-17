@@ -26,7 +26,7 @@ from ugc_bot.application.services.offer_response_service import (
 )
 from ugc_bot.bot import offer_links as links
 from ugc_bot.domain.enums import MessengerType, OrderStatus, UserStatus
-from ugc_bot.domain.offer_intake import RESERVE_WINDOW
+from ugc_bot.domain.offer_intake import RESERVE_WINDOW, reserve_notice
 from ugc_bot.infrastructure.db.dispatch_control import CLAIMS, CONTROLS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
@@ -177,19 +177,21 @@ async def test_personal_and_public_share_one_receipt(campaign):
     assert "уже связан" in await admin.handoff(c.tm, c.oid, c.form, c.token)
 
 
-@pytest.mark.parametrize("started_before", [True, False])
-async def test_same_link_across_last_place_and_verification(
-    campaign, started_before
-):
+@pytest.mark.parametrize("entry", ["before", "after", "reopen_personal"])
+async def test_same_link_across_last_place_and_verification(campaign, entry):
     c = campaign
-    link = (await c.view())["link"]
+    await admin.handoff(c.tm, c.oid, c.form | {"operation": "save"}, c.token)
+    data = await c.view()
+    link = data["link"]
+    personal = data["leads"][0]["link"].split("=")[1]
     incoming = SimpleNamespace(
         chat_id=c.user.telegram_id,
         user=IncomingUser(c.user.telegram_id, MessengerType.TELEGRAM),
     )
     args = (link.split("=")[1], incoming, c.roles, c.service, c.send, c.token)
-    if started_before:
+    if entry != "after":
         assert await links.open_link(*args)
+        assert c.send.send_text.await_args.kwargs["text"] == links.WAIT
     async with c.tm.transaction() as db:
         (await db.get(OrderModel, c.oid)).bloggers_needed = 1
     main = await create_test_user(
@@ -207,8 +209,14 @@ async def test_same_link_across_last_place_and_verification(
     assert data["link"] == link and not data["direct"]
     assert data["reserve_until"] == last.completed_at + RESERVE_WINDOW
     assert "недоступна" in await admin.handoff(c.tm, c.oid, c.form, c.token)
-    if not started_before:
-        assert await links.open_link(*args)
+    if entry != "before":
+        c.send.send_text.reset_mock()
+        payload = personal if entry == "reopen_personal" else args[0]
+        assert await links.open_link(payload, *args[1:])
+        notice = reserve_notice(data["reserve_until"], "ru")
+        c.send.send_text.assert_awaited_once_with(
+            chat_id=incoming.chat_id, text=f"{notice}\n\n{links.WAIT}"
+        )
     c.send.send_offer_card.assert_not_awaited()
     await c.verify()
     c.send.send_offer_card.return_value = "321"
