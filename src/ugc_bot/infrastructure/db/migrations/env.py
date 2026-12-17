@@ -20,6 +20,7 @@ from ugc_bot.infrastructure.db import (  # noqa: F401
     order_summary_models,
     publication_result_models,
     social_models,
+    work_cities,
 )
 from ugc_bot.infrastructure.db.base import Base
 

@@ -34,6 +34,7 @@ from ugc_bot.miniapp.principal import SignedMiniAppRequest
 
 
 class IntakeTargeting(BaseModel):
+    geography: str | None = Field(default=None, min_length=1, max_length=200)
     model_config = ConfigDict(extra="forbid", strict=True)
     min_followers: int | None = Field(default=None, ge=0, le=2147483647)
     max_followers: int | None = Field(default=None, ge=0, le=2147483647)

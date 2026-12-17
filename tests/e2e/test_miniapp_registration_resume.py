@@ -321,6 +321,18 @@ def test_creator_profile_waits_for_lookup_and_keeps_the_saved_pin(
     expect(page.locator("#blg-error")).to_have_text("Загрузка…")
     assert not any(path == "/register/blogger" for path, _ in network.requests)
     network.held[1].fulfill(json={"city": "New city", "lat": 3, "lon": 4})
+    for i in (2, 3):
+        page.locator("#blg-travel-search").fill("Казань")
+        with page.expect_request("**/geocode/forward"):
+            page.locator("#blg-travel-add").click()
+        expect(page.locator("#blg-travel-add")).to_be_disabled()
+        network.held[i].fulfill(json={"city": "Казань", "lat": 55, "lon": 49})
+        expect(page.locator("#blg-travel-hint")).to_contain_text("Казань")
+        page.locator("#blg-travel-add").click()
+        expect(page.locator("#blg-travel-list button")).to_have_count(1)
+        if i == 2:
+            page.locator("#blg-travel-list button").click()
+            expect(page.locator("#blg-travel-list button")).to_have_count(0)
     expect(page.locator("#blg-city")).to_have_value("New city")
     page.locator("#btn-submit-blogger").click()
     expect(page.locator("#blg-error")).to_have_text(
@@ -340,6 +352,9 @@ def test_creator_profile_waits_for_lookup_and_keeps_the_saved_pin(
     payload = next(
         body for path, body in network.requests if path == "/register/blogger"
     )
+    assert payload["work_cities"] == [
+        dict(city="Казань", region="", country="", lat=55, lon=49)
+    ]
     assert (payload["city"], payload["lat"], payload["lon"]) == (
         "New city",
         3,

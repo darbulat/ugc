@@ -124,6 +124,9 @@ class BloggerRegistrationService:
     geocoder: Optional[GeocoderPort] = None
     country_repo: Optional[CountryRepository] = None
 
+    async def work_cities(self, user_id: UUID) -> list[dict]:
+        return await self.blogger_repo.work_cities(user_id, session=None)
+
     async def get_profile_by_instagram_url(
         self, instagram_url: str
     ) -> BloggerProfile | None:
@@ -383,6 +386,7 @@ class BloggerRegistrationService:
         country: Optional[str] = None,
         phone: Optional[str] = None,
         preserve_location: bool | None = False,
+        work_cities: list[dict] | None = None,
     ) -> BloggerProfile:
         """Save blogger profile and update user before consent confirmation.
 
@@ -513,6 +517,10 @@ class BloggerRegistrationService:
                     phone=phone,
                 )
             await self.blogger_repo.save(profile, session=session)
+            if work_cities is not None:
+                await self.blogger_repo.replace_work_cities(
+                    user_id, work_cities, session=session
+                )
 
             now = datetime.now(timezone.utc)
             role_chosen_at = (
@@ -602,6 +610,7 @@ class BloggerRegistrationService:
         blogger_gender: Optional[BloggerGender] = None,
         birth_date: Optional[date] = None,
         country: Optional[str] = None,
+        work_cities: list[dict] | None = None,
     ) -> UpdateBloggerProfileResult:
         """Update blogger profile. When city is set without location_geometry,
         if geocoding does not resolve to a populated place, profile is not
@@ -697,6 +706,10 @@ class BloggerRegistrationService:
                 else profile.birth_date,
             )
             await self.blogger_repo.save(updated, session=session)
+            if work_cities is not None:
+                await self.blogger_repo.replace_work_cities(
+                    user_id, work_cities, session=session
+                )
             return UpdateBloggerProfileResult(profile=updated)
 
         return await with_optional_tx(self.transaction_manager, _run)

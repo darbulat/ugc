@@ -187,7 +187,10 @@
     });
     result.gender=id('intake-gender').value||null;
     var city=id('intake-city').value.trim();
-    if(city) result.city=city;
+    if(city) {
+      if (id('intake-area').checked) result.geography=city;
+      else result.city=city;
+    }
     var platforms=Array.from(document.querySelectorAll('[data-intake-platform]:checked'))
       .map(function(el){return el.value;});
     if(platforms.length) result.platforms=platforms;
@@ -198,10 +201,20 @@
     cityName.dataset.targetCopy='9';city.id='intake-city';city.type='text';city.maxLength=200;city.autocomplete='off';
     city.setAttribute('aria-describedby','intake-city-hint');cityLabel.append(cityName,city);box.appendChild(cityLabel);
     var cityHint=node('p',words().cityHint,'hint');cityHint.id='intake-city-hint';cityHint.setAttribute('role','status');box.appendChild(cityHint);
+    var areaLabel=node('label','','umc-selection-choice'),area=document.createElement('input');
+    area.type='checkbox';area.id='intake-area';
+    areaLabel.append(area,document.createTextNode((window._me||{}).locale==='en'?'Region or multiple places':'Регион или несколько территорий'));
+    box.appendChild(areaLabel);
+    area.addEventListener('change',lookupCity);
     var cityResult=node('button','','btn btn-secondary');cityResult.type='button';cityResult.hidden=true;box.appendChild(cityResult);
     var timer, confirmed='', sequence=0;
     function lookupCity(){
       clearTimeout(timer);cityResult.hidden=true;var entered=city.value.trim(), turn=++sequence, request=binding();
+      if(area.checked){
+        city.setCustomValidity('');
+        cityHint.textContent=(window._me||{}).locale==='en'?'Enter regions and cities separated by commas':'Укажите город и/или регион через запятую. Например, Москва, Московская область';
+        return;
+      }
       if(!entered||entered===confirmed){city.setCustomValidity('');cityHint.textContent=words().cityHint;return;}
       city.setCustomValidity(words().citySelect);cityHint.textContent=words().citySelect;
       if(entered.length<2)return;

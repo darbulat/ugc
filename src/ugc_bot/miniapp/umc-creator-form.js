@@ -98,7 +98,96 @@
       if (error.textContent === text('loading')) error.textContent = '';
     }
 
-    function reset() {
+    var travel = byId('blg-travel');
+    var travelInput = byId('blg-travel-search');
+    var travelButton = byId('blg-travel-add');
+    var travelHint = byId('blg-travel-hint');
+    var travelSequence = 0, proposal;
+    function english() { return (window._me || {}).locale === 'en'; }
+    function workCities() {
+      if (!travel) return undefined;
+      try { return JSON.parse(travel.value || '[]'); } catch (_) { return []; }
+    }
+    function refreshTravel() {
+      if (!travel) return;
+      byId('blg-travel-title').textContent = english() ? 'Where else can you travel?' : 'Куда ещё готовы приехать?';
+      travelInput.placeholder = english() ? 'Another city' : 'Ещё один город';
+      travelButton.textContent = proposal ? (english() ? 'Add' : 'Добавить') : (english() ? 'Find' : 'Найти');
+      var list = byId('blg-travel-list');
+      list.replaceChildren();
+      workCities().forEach(function (item, i) {
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-secondary';
+        remove.textContent = [item.city, item.region].filter(Boolean).join(' · ') + '  ×';
+        remove.setAttribute('aria-label', (english() ? 'Remove ' : 'Убрать ') + item.city);
+        remove.onclick = function () {
+          setTravel(workCities().filter(function (_, index) { return index !== i; }));
+        };
+        list.appendChild(remove);
+      });
+    }
+    function setTravel(items) {
+      travel.value = JSON.stringify(items);
+      refreshTravel();
+      travel.dispatchEvent(new Event('change', {bubbles:true}));
+    }
+    function clearTravelSearch() {
+      travelSequence++;
+      proposal = null;
+      travelButton.disabled = false;
+      travelHint.textContent = '';
+      refreshTravel();
+    }
+    function travelReady() {
+      if (!travel || !travelInput.value.trim()) return true;
+      travelHint.textContent = english() ? 'Add the city or clear the search' : 'Добавьте город или очистите поиск';
+      travelInput.focus();
+      return false;
+    }
+    if (travel) {
+      byId('blg-work-locations').hidden = false;
+      travelInput.oninput = clearTravelSearch;
+      travelInput.onkeydown = function (event) {
+        if (event.key === 'Enter') { event.preventDefault(); travelButton.click(); }
+      };
+      travelButton.onclick = async function () {
+        var query = travelInput.value.trim();
+        if (!query) { travelInput.focus(); return; }
+        var items = workCities();
+        if (proposal) {
+          var key = function (item) {return [item.city,item.region,item.country].join('|').toLowerCase();};
+          if (!items.some(function (item) { return key(item) === key(proposal); })) items.push(proposal);
+          travelInput.value = '';
+          clearTravelSearch();
+          setTravel(items);
+          return;
+        }
+        if (items.length >= 10) { travelHint.textContent = english() ? 'Up to 10 cities' : 'До 10 дополнительных городов'; return; }
+        var turn = ++travelSequence;
+        travelButton.disabled = true;
+        try {
+          var place = await request('/geocode/forward', {city:query});
+          if (turn !== travelSequence) return;
+          if (!place.city || !Number.isFinite(place.lat) || !Number.isFinite(place.lon)) throw new Error('location');
+          proposal = {city:place.city, region:place.region || '', country:place.country || '',lat:place.lat,lon:place.lon};
+          travelHint.textContent = [proposal.city,proposal.region,proposal.country].filter(Boolean).join(' · ');
+          refreshTravel();
+        } catch (_) {
+          if (turn === travelSequence) travelHint.textContent = text('city_not_found');
+        } finally {
+          if (turn === travelSequence) travelButton.disabled = false;
+        }
+      };
+      travel.addEventListener('change', refreshTravel);
+    }
+
+    function reset(saved) {
+      if (travel) {
+        travel.value = JSON.stringify(saved || []);
+        travelInput.value = '';
+        clearTravelSearch();
+      }
       candidate = null;
       confirm.hidden = true;
       finish(++generation);
@@ -217,6 +306,7 @@
 
     return {
       reset: reset,
+      workCities: workCities, travelReady: travelReady, refreshTravel: refreshTravel,
       get pending() { return pending; },
       get needsConfirmation() { return !!candidate; }
     };

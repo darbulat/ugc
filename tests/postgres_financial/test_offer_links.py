@@ -502,3 +502,43 @@ async def test_visit_registration_and_outcomes(campaign):
     async with c.tm.transaction() as db:
         (await db.get(UserModel, c.uid)).status = UserStatus.DELETED
     assert await c.view() is None
+
+
+async def test_extra_city_matches_once_for_link_dispatch_and_manual(campaign):
+    from geoalchemy2.elements import WKTElement
+
+    from ugc_bot.infrastructure.db.work_cities import check_location
+
+    c = campaign
+    await c.verify()
+    repo = c.service.blogger_repo
+    cities = [
+        dict(city="Москва", region="Москва", country="Россия", lat=1.0, lon=1.0)
+    ]
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        order.geography = "Москва, Московская область"
+        order.location_geometry = WKTElement(
+            "MULTIPOLYGON(((0 0,0 3,3 3,3 0,0 0)))", srid=4326
+        )
+        profile = await db.get(BloggerProfileModel, c.uid)
+        profile.city = "Тула"
+        profile.location_geometry = WKTElement("MULTIPOINT((5 5))", srid=4326)
+    assert await links.deliver(*c.args) == links.FILTERED
+    before = await c.service.count_eligible_bloggers(c.oid)
+    async with c.tm.transaction() as db:
+        order = await db.get(OrderModel, c.oid)
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, c.uid)
+        await repo.replace_work_cities(c.uid, cities, session=db)
+        await db.run_sync(check_location, order, c.uid)
+    assert await c.service.count_eligible_bloggers(c.oid) == before + 1
+    assert await repo.work_cities(c.uid, session=None) == cities
+    c.args[1].send_offer_card.return_value = "123"
+    assert await links.deliver(*c.args) is None
+    assert await links.deliver(*c.args) == links.ALREADY
+    async with c.tm.transaction() as db:
+        await repo.replace_work_cities(c.uid, [], session=db)
+        assert (await db.get(BloggerProfileModel, c.uid)).city == "Тула"
+        assert await repo.work_cities(c.uid, session=db) == []
+    c.args[1].send_offer_card.assert_awaited_once()

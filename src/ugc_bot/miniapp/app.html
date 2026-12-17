@@ -22,7 +22,7 @@
   <script src="/miniapp/umc-payout-state.js" defer></script>
   <script src="/miniapp/umc-shell.js" defer></script>
   <script src="/miniapp/umc-instagram-verification.js" defer></script>
-  <script src="/miniapp/umc-profile-drafts.js" defer></script>
+  <script src="/miniapp/umc-profile-drafts.js?v=work-cities" defer></script>
   <script src="/miniapp/umc-payout-admin.js" defer></script>
   <script src="/miniapp/umc-payouts.js" defer></script>
   <script src="/miniapp/umc-collaborations.js" defer></script>
@@ -32,7 +32,7 @@
   <script src="/miniapp/umc-leads.js" defer></script>
   <script src="/miniapp/umc-replacements.js" defer></script>
   <script src="/miniapp/umc-intake-store.js" defer></script>
-  <script src="/miniapp/umc-selection.js" defer></script>
+  <script src="/miniapp/umc-selection.js?v=work-cities" defer></script>
   <script src="/miniapp/umc-invite-handoff.js" defer></script>
   <script src="/miniapp/umc-manager-position-queue.js" defer></script>
   <script src="/miniapp/umc-intake-progress.js" defer></script>
@@ -147,6 +147,16 @@
         </div>
         <div id="blg-city-map-status" role="status"></div>
         <div id="blogger-city-map"></div>
+      </div>
+      <div id="blg-work-locations" hidden>
+      <label for="blg-travel-search" id="blg-travel-title">Куда ещё готовы приехать?</label>
+      <input type="hidden" id="blg-travel" value="[]">
+      <div id="blg-travel-list" aria-live="polite"></div>
+      <div class="city-search-row" style="display:flex;gap:8px;align-items:center">
+        <input type="text" id="blg-travel-search" maxlength="150" autocomplete="off" placeholder="Ещё один город" style="min-width:0;flex:1">
+        <button type="button" class="btn btn-secondary" id="blg-travel-add" style="width:auto;margin:0">Найти</button>
+      </div>
+      <p class="hint" id="blg-travel-hint" role="status"></p>
       </div>
       <label id="lbl-blg-audience-geo" for="blg-audience-geo">География аудитории *</label>
       <input type="text" id="blg-audience-geo" name="audience_geo" required placeholder="Например, Россия, Казань" aria-describedby="blg-geo-hint">
@@ -675,7 +685,7 @@
     <button type="button" class="btn btn-secondary" id="btn-publication-results-back" data-umc-back>Назад</button>
   </div>
   </main>
-  <script src="/miniapp/umc-creator-form.js"></script>
+  <script src="/miniapp/umc-creator-form.js?v=work-cities"></script>
   <script>
     (function() {
       function _getWebApp() {
@@ -911,7 +921,7 @@
           set('blg-instagram', window.UMCCreatorForm.instagramUrl(profile.instagram_url) || profile.instagram_url);
         }
         document.getElementById('blg-city').value = profile.city || '';
-        bloggerLocation.reset();
+        bloggerLocation.reset(profile.work_cities);
         set('blg-audience-geo', profile.audience_geo);
         set('blg-age-min', profile.audience_age_min);
         set('blg-age-max', profile.audience_age_max);
@@ -1891,6 +1901,7 @@
         setText('lbl-blg-birthdate', L.lbl_blg_birthdate);
         setText('lbl-blg-topics', L.lbl_blg_topics);
         setText('lbl-blg-city-field', L.lbl_blg_city);
+        if (typeof bloggerLocation !== 'undefined' && bloggerLocation) bloggerLocation.refreshTravel?.();
         setText('lbl-blg-audience-geo', L.lbl_blg_audience_geo);
         setText('lbl-blg-age-min', L.lbl_blg_age_min);
         setText('lbl-blg-age-max', L.lbl_blg_age_max);
@@ -2317,6 +2328,7 @@
           return;
         }
         var city = document.getElementById('blg-city').value.trim();
+        if (bloggerLocation.travelReady && !bloggerLocation.travelReady()) return;
         if (!city || bloggerLocation.needsConfirmation) {
           errEl.textContent = tx(city ? 'city_confirm_required' : 'city_enter');
           document.getElementById(city ? 'btn-blogger-city-confirm' : 'btn-blogger-city-map').focus();
@@ -2336,6 +2348,7 @@
           birth_date: birthDateStr,
           topics: topicsList,
           city: city,
+          work_cities: bloggerLocation.workCities?.(),
           audience_geo: document.getElementById('blg-audience-geo').value.trim(),
           audience_age_min: parseInt(document.getElementById('blg-age-min').value, 10) || 18,
           audience_age_max: parseInt(document.getElementById('blg-age-max').value, 10) || 35,

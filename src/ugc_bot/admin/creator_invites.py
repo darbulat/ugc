@@ -51,6 +51,7 @@ AVAILABILITY = {
     "unavailable": "Профиль из базы · отправка в бот недоступна",
 }
 ERRORS = {
+    "creator_outside_geography": "География креатора не подходит для заказа.",
     "creator_invite_direct_unavailable": (
         "Проверьте профиль заново. Отправка в бот недоступна."
     ),

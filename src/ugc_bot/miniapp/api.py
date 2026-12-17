@@ -232,6 +232,14 @@ class RegisterAdvertiserRequest(BaseModel):
     display_name: str | None = None
 
 
+class WorkCity(BaseModel):
+    city: str = Field(min_length=1, max_length=150)
+    region: str = Field(default="", max_length=150)
+    country: str = Field(default="", max_length=100)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class RegisterBloggerRequest(BaseModel):
     """Blogger registration payload (all fields as in bot flow)."""
 
@@ -256,6 +264,23 @@ class RegisterBloggerRequest(BaseModel):
     lat: float | None = None  # from map picker; skip geocoder when set
     lon: float | None = None
     preserve_location: bool | None = None
+    work_cities: list[WorkCity] | None = Field(default=None, max_length=10)
+
+    def travel_preferences(self) -> dict:
+        if self.work_cities is None:
+            return {}
+        unique = {}
+        for item in self.work_cities:
+            data = item.model_dump()
+            key = tuple(
+                data[k].strip().casefold()
+                for k in ("city", "region", "country")
+            )
+            if not key[0]:
+                raise HTTPException(422, "Укажите город")
+            data["city"] = item.city.strip()
+            unique[key] = data
+        return {"work_cities": list(unique.values())}
 
 
 def _location_geometry_from_blogger_request(
@@ -891,6 +916,13 @@ def _blogger_profile_to_dict(blogger, user) -> dict | None:
     }
 
 
+async def _include_work_cities(profile, registration, user_id):
+    if profile is not None and isinstance(
+        registration, BloggerRegistrationService
+    ):
+        profile["work_cities"] = await registration.work_cities(user_id)
+
+
 @router.post("/me", response_model=MeResponse)
 async def me(request: Request, body: InitDataBody) -> MeResponse:
     """Return current user, profile flags and profile data for pre-fill."""
@@ -936,6 +968,8 @@ async def me(request: Request, body: InitDataBody) -> MeResponse:
             is not None,
         }
     blg_profile = _blogger_profile_to_dict(blogger, user)
+    registration = dispatcher.get("blogger_registration_service")
+    await _include_work_cities(blg_profile, registration, user_id)
     # Resolve currency from country
     user_country = getattr(user, "country", None)
     currency_code: str | None = None
@@ -1264,6 +1298,7 @@ async def _blogger_register_update(
         blogger_gender=blogger_gender,
         birth_date=birth_date_val,
         location_geometry=location_geometry,
+        **body.travel_preferences(),
     )
     if result.profile is None and not result.location_geometry_resolved:
         raise HTTPException(
@@ -1314,6 +1349,7 @@ async def _blogger_register_create(
         country=body.country,
         location_geometry=location_geometry,
         preserve_location=body.preserve_location,
+        **body.travel_preferences(),
     )
     return {"ok": True, "user_id": str(user_id), "needs_agreement": True}
 
