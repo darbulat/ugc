@@ -19,7 +19,7 @@ REMINDERS = sa.Table(
     sa.Column(
         "user_id",
         sa.Uuid(),
-        sa.ForeignKey("blogger_profiles.user_id", ondelete="CASCADE"),
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
         primary_key=True,
     ),
     sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),

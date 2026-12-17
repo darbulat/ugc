@@ -11,6 +11,7 @@ UZ: dict[str, str] = {
     "receipt_description": "Use My Content platforma xizmatlari",
     "btn_creator": "Men kreatorman",
     "btn_advertiser": "Menga UGC-kreatorlar kerak",
+    "msg_creator_reminder_start": "Taklifni ochdingiz. Talablarga mos kelsangiz, taklifni olish uchun anketani to‘ldiring va Instagram hisobingizni tasdiqlang. Ishtirok etish uchun taklif kartasida arizani tasdiqlang.",
     "msg_creator_reminder_first": "UMC anketangiz saqlandi.",
     "msg_creator_reminder_last": "UMC’dan so‘nggi eslatma. Anketaga istalgan vaqtda qaytishingiz mumkin.",
     "msg_creator_reminder_terms": "Brendlardan takliflar olish uchun shartlarni o‘qing va rozi bo‘lsangiz, qabul qiling. So‘ng Instagram akkauntingizni tasdiqlang. Savollaringiz bo‘lsa, yordam xizmatiga yozing.",

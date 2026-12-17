@@ -20,6 +20,7 @@ from ugc_bot.application.notice_delivery_ports import (
 from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_BLOGGER_RESUME,
     CALLBACK_PROFILE_CONFIRM_INSTAGRAM,
+    CALLBACK_ROLE_CREATOR,
     CALLBACK_SUPPORT,
     build_support_telegram_url,
 )
@@ -55,7 +56,13 @@ def message_for(item: repo.Reservation, config: AppConfig) -> ReminderMessage:
         if item.second
         else "msg_creator_reminder_first"
     ]
-    if item.instagram:
+    if item.start_profile:
+        heading = texts["msg_creator_reminder_last"] if item.second else ""
+        body = texts["msg_creator_reminder_start"]
+        primary = ReceiptCallback(
+            texts["btn_create_profile"], CALLBACK_ROLE_CREATOR
+        )
+    elif item.instagram:
         body = texts["msg_creator_reminder_instagram"]
         primary = ReceiptCallback(
             texts["btn_confirm_instagram"], CALLBACK_PROFILE_CONFIRM_INSTAGRAM
@@ -66,6 +73,9 @@ def message_for(item: repo.Reservation, config: AppConfig) -> ReminderMessage:
             texts["btn_creator_review_terms"], CALLBACK_BLOGGER_RESUME
         )
 
+    title = " ".join((item.title or "").split())[:100]
+    if title:
+        heading = f"«{title}»\n{heading}".strip()
     callbacks: tuple[ReceiptCallback, ...] = (primary,)
     support_url = None
     support = texts.get("btn_support_write", texts["btn_support"])
@@ -84,7 +94,7 @@ def message_for(item: repo.Reservation, config: AppConfig) -> ReminderMessage:
     return ReminderMessage(
         item.channel,
         item.address,
-        f"{heading}\n\n{body}",
+        f"{heading}\n\n{body}".strip(),
         CreatorReminderCard(callbacks=callbacks),
         support_url,
         support if support_url else None,
