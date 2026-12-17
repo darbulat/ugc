@@ -88,6 +88,13 @@ async def transfer_activity(db, order_id):
             for row in await db.execute(main_contact_rows([order_id]))
             if row.creator_id not in saved
         )
+        from ugc_bot.admin.manual_deliveries import direct_history
+        from ugc_bot.infrastructure.db.work_cities import current_order
+
+        if current_order(order) and db.get_bind().dialect.name == "postgresql":
+            history = merge_manual_history(
+                history, await db.run_sync(direct_history, order_id)
+            )
     states = {
         row.creator_id: (
             "unknown"
@@ -142,6 +149,18 @@ async def transfer_activity(db, order_id):
     )
 
 
+async def _operator_choice(tm, bot, oid, cid, choice, operator):
+    from ugc_bot.bot.selection_decisions import ask, finish
+    from ugc_bot.infrastructure.db.selection_decisions import decide
+
+    if choice == "ask":
+        state = await ask(tm, bot, oid, cid, operator)
+    else:
+        async with tm.transaction() as db:
+            state = await decide(db, oid, cid, choice, operator)
+    return await finish(state, tm, bot, oid, cid, operator)
+
+
 def register_creator_transfers(
     app,
     auth,
@@ -171,28 +190,34 @@ def register_creator_transfers(
         ):
             raise HTTPException(503, "Ручная отправка сейчас недоступна.")
         try:
+            choice = (await request.form()).get("decision")
             if (
-                instagram_offer_check is not None
+                choice not in ("reject", "reserve")
+                and instagram_offer_check is not None
                 and not await instagram_offer_check.before_contact(
                     order_id, creator_id
                 )
             ):
                 raise ValueError("transfer_instagram_review_required")
             async with Bot(token=config.bot.bot_token).context() as bot:
-                service = CreatorTransferService(
-                    SqlCreatorTransfers(),
-                    transactions,
-                    TelegramNoticeReceipts(bot),
-                    SystemClock(),
-                )
-                state = await service.send(
-                    order_id,
-                    creator_id,
-                    operator=f"admin:{config.admin.admin_username}",
-                )
-            message = STATES[state]
+                if choice:
+                    message = await _operator_choice(
+                        transactions,
+                        bot,
+                        order_id,
+                        creator_id,
+                        choice,
+                        f"admin:{config.admin.admin_username}",
+                    )
+                else:
+                    message = await _send_extra(
+                        bot, transactions, order_id, creator_id, config
+                    )
         except ValueError as exc:
-            message = ERRORS.get(str(exc), "Не удалось подготовить отправку.")
+            message = ERRORS.get(
+                str(exc),
+                "Проверьте актуальность отклика, географию и наличие места.",
+            )
         request.session["creator_transfer_result"] = {
             "order_id": str(order_id),
             "message": message,
@@ -201,3 +226,18 @@ def register_creator_transfers(
             str(request.url_for("admin_order_detail", order_id=order_id)),
             status_code=303,
         )
+
+
+async def _send_extra(bot, transactions, order_id, creator_id, config):
+    service = CreatorTransferService(
+        SqlCreatorTransfers(require_approval=True),
+        transactions,
+        TelegramNoticeReceipts(bot),
+        SystemClock(),
+    )
+    state = await service.send(
+        order_id,
+        creator_id,
+        operator=f"admin:{config.admin.admin_username}",
+    )
+    return STATES[state]

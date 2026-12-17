@@ -5,6 +5,9 @@
 <div class="order-creators" data-creator-workspace
      {% if workspace.picked_count is defined %}data-picked-count="{{ workspace.picked_count }}" data-picked-needed="{{ workspace.needed }}"{% endif %}
      {% if workspace.transfer_count is not none %}data-transferred-count="{{ workspace.transfer_count }}" data-transfer-needed="{{ workspace.needed }}" data-manual-transferred-count="{{ workspace.manual_count }}"{% endif %}>
+  {% if workspace.remaining is defined %}
+  <p>Подобрано <strong>{{ workspace.picked_count }} из {{ workspace.needed }}</strong> · Осталось {{ workspace.remaining }} · Цена на согласовании {{ workspace.pending_count }} · Резерв {{ workspace.reserve_count }} · Дополнительно {{ workspace.extra_count }} · Уникальных контактов {{ workspace.transfer_count }}</p>
+  {% endif %}
   <div class="order-creators__toolbar">
     <div class="order-creators__filters" role="group" aria-label="Показать креаторов">
       {% for filter in workspace.filters %}
@@ -66,7 +69,7 @@
             {% if row.group == 'reserve' %}<small>В резерве</small>{% endif %}
           </td>
           <td data-label="Цена">
-            {% if row.price is not none %}<span class="order-creators__price">{{ amount(row.price) }}</span><small>{{ 'Предложена автором' if row.price_proposed else 'По офферу' }}</small>
+            {% if row.price is not none %}<span class="order-creators__price">{{ amount(row.price) }}</span><small>{{ 'Согласована' if row.decisions and row.decisions|selectattr('action','equalto','approve')|list else ('Предложена автором' if row.price_proposed else 'По офферу') }}</small>
             {% elif workspace.offer_price is not none and row.response in ('Согласен', 'Назначен') %}<span class="order-creators__price">{{ amount(workspace.offer_price) }}</span><small>По офферу</small>
             {% else %}—{% endif %}
             {% if row.delivered_price is not none and row.price != row.delivered_price %}<small>При передаче: {{ amount(row.delivered_price) }}</small>{% endif %}
@@ -76,7 +79,7 @@
               <span class="badge {{ 'order-creators__manual' if row.manual else 'badge--ok' }}">{{ 'Передан вручную' if row.manual else 'Передан' }}</span>
               {% if row.sent_at %}<small>{{ row.sent_at|admin_date }}</small>{% endif %}
               {% if row.manual and row.ordinal %}<small>Позиция №{{ row.ordinal }}</small>{% endif %}
-              <small>{{ {'selection':'Основной подбор','interaction':'Основной подбор · текущие контакты','replacement':'Ранее переданная замена','reserve':'Дополнительно из резерва','counteroffer':'Дополнительно · новая цена','manual':'Ручной контакт команды'}.get(row.source, '') }}</small>
+              <small>{{ {'extra':'Дополнительно вручную','selection':'Основной подбор','interaction':'Основной подбор · текущие контакты','replacement':'Ранее переданная замена','reserve':'Дополнительно из резерва','counteroffer':'Дополнительно · новая цена','manual':'Ручной контакт команды'}.get(row.source, '') }}</small>
             {% elif row.state %}
               <span class="order-creators__delivery-state" role="status">{{ {'sent':'Отправлено заказчице','sending':'Отправка началась','failed':'Не доставлено','unknown':'Результат неизвестен'}.get(row.state, row.state) }}</span>
               {% if row.state == 'unknown' %}<small>Проверьте Telegram перед повтором</small>{% endif %}
@@ -99,10 +102,28 @@
               </details>
               {% endif %}
             {% endif %}
+            {% if workspace.paid_positions and row.group == "reserve" %}
+            <a class="admin-button" href="{{ request.url_for('admin_order_review').include_query_params(order_id=order_id,stage='all') }}">Замена по позиции</a>
+            {% endif %}
+            {% if row.decisions %}
+            <details><summary>{{ row.decisions[-1].label }}</summary>
+            {% for event in row.decisions %}<small>{{ event.at|admin_date }} · {{ event.actor }} · {{ event.label }}{% if event.price %} · {{ event.price }} {{ workspace.currency }}{% endif %}</small>{% endfor %}
+            </details>
+            {% endif %}
+            {% if row.decide_price %}<small>При согласовании займём свободное место и отправим контакт. Если мест нет, оставим автора в резерве.</small>{% endif %}
+            {% for allowed, action, label in [(row.ask_price, "ask", "Отправить на согласование"),(row.decide_price,"approve","Согласовано вручную"),(row.decide_price,"reject","Отклонить цену"),(row.can_pick,"main","Включить в подбор"),(row.can_reserve,"reserve","Вернуть в резерв")] %}
+            {% if allowed %}
+            <form method="post" action="{{ request.url_for('admin_send_creator_to_customer', order_id=order_id, creator_id=row.creator_id) }}" data-creator-transfer-form>
+              <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+              <input type="hidden" name="decision" value="{{ action }}">
+              <button type="submit" class="admin-button">{{ label }}</button>
+            </form>
+            {% endif %}
+            {% endfor %}
             {% if row.can_send %}
             <form method="post" action="{{ request.url_for('admin_send_creator_to_customer', order_id=order_id, creator_id=row.creator_id) }}" data-creator-transfer-form>
               <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
-              <button type="submit" class="admin-button admin-button--primary">{{ 'Повторить отправку' if row.state == 'failed' else 'Отправить заказчице' }}</button>
+              <button type="submit" class="admin-button admin-button--primary">{{ 'Повторить отправку' if row.state == 'failed' else ('Передать дополнительно' if workspace.remaining is defined and not row.in_offer else 'Отправить заказчице') }}</button>
             </form>
             {% endif %}
           </td>

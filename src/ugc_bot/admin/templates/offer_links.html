@@ -25,7 +25,11 @@
         <option value="threads">Threads</option><option value="instagram">Instagram</option>
         <option value="telegram">Telegram</option><option value="other">Другое</option>
       </select>
-      <button class="admin-button admin-button--primary" type="submit" name="operation" value="send">Передать заказчику</button>
+      {% if offer_links.main_available %}
+      <button class="admin-button admin-button--primary" type="submit" name="operation" value="main">Включить в подбор и передать</button>
+      <span class="muted">Для основного состава нужна подтверждённая анкета с этими никами.</span>
+      {% endif %}
+      <button class="admin-button" type="submit" name="operation" value="send">{{ 'Передать дополнительно' if offer_links.main_available else 'Передать заказчику' }}</button>
     </div>
   </form>
 {% endmacro %}

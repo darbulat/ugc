@@ -30,7 +30,7 @@ class SqlAlchemyClientOrderViewRepository:
             order_id, session=session, display_receipts=True
         )
 
-    async def _progress(self, order, session, delivered):
+    async def _progress(self, order, session, delivered, assigned):
         db = _session(session)
         if order.financial_version and not order.complimentary:
             active = (
@@ -45,9 +45,10 @@ class SqlAlchemyClientOrderViewRepository:
                     ItemAssignmentModel.valid_to.is_(None),
                 )
             )
-            assigned = await db.scalar(
-                select(func.count()).select_from(active.subquery())
-            )
+            if assigned is None:
+                assigned = await db.scalar(
+                    select(func.count()).select_from(active.subquery())
+                )
             completed = await db.scalar(
                 select(func.count())
                 .select_from(CollaborationModel)
@@ -60,14 +61,15 @@ class SqlAlchemyClientOrderViewRepository:
                 )
             )
         else:
-            assigned = await db.scalar(
-                select(func.count())
-                .select_from(InteractionModel)
-                .where(
-                    InteractionModel.order_id == order.order_id,
-                    InteractionModel.status != InteractionStatus.DELETED,
+            if assigned is None:
+                assigned = await db.scalar(
+                    select(func.count())
+                    .select_from(InteractionModel)
+                    .where(
+                        InteractionModel.order_id == order.order_id,
+                        InteractionModel.status != InteractionStatus.DELETED,
+                    )
                 )
-            )
             completed = await db.scalar(
                 select(func.count())
                 .select_from(InteractionModel)
@@ -83,7 +85,7 @@ class SqlAlchemyClientOrderViewRepository:
             "total": order.bloggers_needed,
         }
 
-    async def _summary(self, order, session, *, delivered=None):
+    async def _summary(self, order, session, *, delivered=None, assigned=None):
         db = _session(session)
         payment = await self.payment_state(order.order_id, session=db)
         totals = (
@@ -118,7 +120,7 @@ class SqlAlchemyClientOrderViewRepository:
             totals = (0, 0, None)
         if delivered is None:
             delivered = await delivered_count(db, order.order_id)
-        progress = await self._progress(order, session, delivered)
+        progress = await self._progress(order, session, delivered, assigned)
         status = order.status.value
         customer_status = (
             "selecting"
@@ -176,13 +178,50 @@ class SqlAlchemyClientOrderViewRepository:
                 .limit(limit)
             )
         ).all()
-        counts = await delivered_counts(db, [order.order_id for order in rows])
-        items = [
-            await self._summary(
-                order, session, delivered=counts.get(order.order_id, 0)
-            )
-            for order in rows
+        from ugc_bot.admin.order_progress import load_async_order_progress
+        from ugc_bot.infrastructure.db.models import OfferDispatchModel
+        from ugc_bot.infrastructure.db.work_cities import current_order
+
+        progress = await load_async_order_progress(
+            db, [row for row in rows if current_order(row)]
+        )
+        legacy = [row.order_id for row in rows if row.order_id not in progress]
+        counts = await delivered_counts(db, legacy) if legacy else {}
+        # An older manual introduction may exist without a dispatch record.
+        fallback = [
+            row.order_id
+            for row in rows
+            if row.order_id in progress
+            and not row.financial_version
+            and not progress[row.order_id].picked_count
         ]
+        tracked = (
+            set(
+                await db.scalars(
+                    select(OfferDispatchModel.order_id)
+                    .where(OfferDispatchModel.order_id.in_(fallback))
+                    .distinct()
+                )
+            )
+            if fallback
+            else set()
+        )
+        items = []
+        for order in rows:
+            oid = order.order_id
+            item = progress.get(oid)
+            items.append(
+                await self._summary(
+                    order,
+                    session,
+                    delivered=item.transferred_count
+                    if item
+                    else counts.get(oid, 0),
+                    assigned=item.picked_count
+                    if item and (oid not in fallback or oid in tracked)
+                    else None,
+                )
+            )
         return {
             "orders": items,
             "total": count,

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import suppress
+from decimal import Decimal
 from unicodedata import normalize
 from uuid import UUID
 
@@ -286,6 +287,70 @@ def _contact_identity(key, value):
     return cleaned.casefold()
 
 
+def _row_decisions(row, events, active, direct, free):
+    row["decisions"] = events
+    action = events[-1]["action"] if events else None
+    row["returned_to_reserve"] = action == "reserve"
+    if row["returned_to_reserve"]:
+        row.update(group="reserve", response="В резерве")
+    if events and events[-1]["price"]:
+        row["price"] = Decimal(events[-1]["price"])
+    if action == "reject":
+        row.update(group="declined", response="Цена отклонена", can_send=False)
+    elif row["group"] == "price":
+        row.update(
+            can_send=False,
+            ask_price=active and action != "ask",
+            decide_price=active,
+        )
+    elif direct and active and not row["manual"]:
+        if row["in_offer"]:
+            row["can_reserve"] = row["state"] not in ("sending", "unknown")
+            if action in ("main", "approve") and not row["delivered"]:
+                row["can_send"] = row["state"] in (None, "failed")
+        elif free and (row["group"] == "reserve" or action == "reserve"):
+            row["can_pick"] = True
+
+
+async def _decisions(session, order, workspace, enabled):
+    from ugc_bot.domain.offer_intake import intake_open
+    from ugc_bot.infrastructure.db.selection_decisions import histories
+    from ugc_bot.infrastructure.db.work_cities import current_order
+
+    if not current_order(order):
+        return
+    by_creator = await histories(session, order.order_id)
+    active = enabled and intake_open(
+        order.status, order.dispatch_stopped, order.offer_reserve_until
+    )
+    direct = order.complimentary or not order.financial_version
+    picked = workspace.get("picked_count", 0)
+    for row in workspace["rows"]:
+        events = by_creator.get(row["creator_id"], [])
+        _row_decisions(
+            row, events, active, direct, picked < order.bloggers_needed
+        )
+    counts = Counter(row["group"] for row in workspace["rows"])
+    for item in workspace["filters"]:
+        if item["key"] != "all":
+            item["count"] = counts[item["key"]]
+    workspace.update(
+        paid_positions=not direct and active,
+        reserve_count=counts["reserve"],
+        remaining=max(0, order.bloggers_needed - picked),
+        pending_count=counts["price"],
+        extra_count=sum(
+            bool(
+                r["delivered"]
+                and not r["in_offer"]
+                and r["source"] in ("reserve", "counteroffer", "extra")
+                and not r["returned_to_reserve"]
+            )
+            for r in workspace["rows"]
+        ),
+    )
+
+
 async def load_creator_workspace(session, order_id, activity, transfers):
     order = await session.get(OrderModel, order_id)
     responses, _ = await load_order_responses(session, order)
@@ -314,5 +379,8 @@ async def load_creator_workspace(session, order_id, activity, transfers):
     if session.get_bind().dialect.name == "postgresql":
         from ugc_bot.admin.contact_checks import annotate
 
+        await _decisions(
+            session, order, workspace, bool(transfers and transfers["can_send"])
+        )
         await annotate(session, workspace["rows"], order_id)
     return workspace

@@ -464,6 +464,11 @@ class OfferDispatchRepository(ABC):
     ) -> int:
         """Count dispatches by order (all rows)."""
 
+    async def picked_count(
+        self, order_id: UUID, session: object | None = None
+    ) -> int:
+        return await self.count_accepted_by_order(order_id, session=session)
+
     @abstractmethod
     async def count_accepted_by_order(
         self, order_id: UUID, session: object | None = None

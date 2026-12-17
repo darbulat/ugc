@@ -37,6 +37,48 @@ router = Router(name="contact_checks")
 logger = logging.getLogger(__name__)
 
 
+@router.callback_query(
+    lambda query: (query.data or "").startswith("pricepick:")
+)
+async def choose_price(
+    callback: CallbackQuery, user_role_service, order_work_results_service=None
+):
+    from ugc_bot.bot.selection_decisions import finish
+    from ugc_bot.infrastructure.db.selection_decisions import owner_choice
+
+    service = order_work_results_service
+    if (
+        not service
+        or not isinstance(callback.message, Message)
+        or callback.message.chat.id != callback.from_user.id
+    ):
+        await callback.answer("Откройте личный чат с ботом.")
+        return
+    try:
+        _, choice, key = (callback.data or "").split(":")
+        principal = await _principal(callback.from_user, user_role_service)
+        if principal is None:
+            raise PermissionError
+        async with service.transactions.transaction() as db:
+            await service.verify(principal, session=db)
+            state, oid, cid = await owner_choice(
+                db, UUID(key), principal, choice
+            )
+    except (ValueError, PermissionError):
+        await callback.answer(
+            "Предложение уже обработано или недоступно.", show_alert=True
+        )
+        return
+    message = await finish(
+        state, service.transactions, callback.bot, oid, cid, "client"
+    )
+    await callback.answer(message, show_alert=True)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception:
+        logger.info("Price decision saved, keyboard unavailable")
+
+
 @router.callback_query(lambda query: (query.data or "").startswith("cc:"))
 async def handle_contact(
     callback: CallbackQuery, user_role_service, order_work_results_service=None

@@ -461,6 +461,12 @@ class SqlAlchemyOfferDispatchRepository(OfferDispatchRepository):
             result = exec_result.scalar_one()
             return int(result)
 
+    async def picked_count(self, order_id, session=None):
+        from ugc_bot.infrastructure.db.order_selection import filled_count
+
+        async with _resolve_session(self.session_factory, session) as db:
+            return await filled_count(db, order_id)
+
     async def count_accepted_by_order(
         self, order_id: UUID, session: object | None = None
     ) -> int:

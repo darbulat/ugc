@@ -94,10 +94,10 @@ class OfferResponseService:
         return await with_optional_tx(self.transaction_manager, _run)
 
     async def count_by_order(self, order_id: UUID) -> int:
-        """Count dispatches for an order."""
+        """Count filled positions for the customer order list."""
 
         async def _run(session: object | None):
-            return await self.dispatch_repo.count_by_order(
+            return await self.dispatch_repo.picked_count(
                 order_id, session=session
             )
 

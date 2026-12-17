@@ -1207,6 +1207,8 @@ class InMemoryOfferDispatchRepository(OfferDispatchRepository):
             if oid == order_id and d.in_offer
         )
 
+    picked_count = count_accepted_by_order
+
     async def count_completed_orders_by_blogger_ids(
         self,
         blogger_ids: List[UUID],
