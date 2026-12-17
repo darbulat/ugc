@@ -162,7 +162,7 @@ def test_upgrade_existing_bank_table_and_protect_dated_receipts(
                 timeout=60,
             )
 
-        assert migrate("downgrade", "-1").returncode == 0
+        assert migrate("downgrade", "0163_creator_work_cities").returncode == 0
         table = "order_bank_transfer_receipts"
         assert "paid_at" not in {
             col["name"] for col in inspect(engine).get_columns(table)
@@ -196,7 +196,7 @@ def test_upgrade_existing_bank_table_and_protect_dated_receipts(
                 ),
                 dict(i=order),
             )
-        result = migrate("downgrade", "-1")
+        result = migrate("downgrade", "0163_creator_work_cities")
         assert (
             result.returncode
             and b"Preserve recorded bank transfers" in result.stderr
