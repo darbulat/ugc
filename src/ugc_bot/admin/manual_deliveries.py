@@ -147,7 +147,13 @@ def direct_contacts(order_ids):
         .scalar_subquery()
     )
     return (
-        select(c.order_id, c.instagram, c.telegram, creator.label("user_id"))
+        select(
+            c.order_id,
+            c.instagram,
+            c.telegram,
+            c.in_main,
+            creator.label("user_id"),
+        )
         .join(OrderModel, OrderModel.order_id == c.order_id)
         .where(
             c.order_id.in_(order_ids),
@@ -167,7 +173,7 @@ def direct_history(db, order_id):
                 instagram="https://instagram.com/" + r.instagram,
                 telegram=r.telegram,
             ),
-            source="extra",
+            source="main" if r.in_main else "extra",
             manual=True,
             ordinal=None,
             sent_at=None,

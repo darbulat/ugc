@@ -106,9 +106,7 @@ def directory(page, people, *, referrer=None):
 
 
 @pytest.mark.parametrize("availability", [None, "ready", "blocked", "external"])
-def test_customer_send_requires_visible_consent_and_preserves_link_action(
-    page, availability
-):
+def test_single_customer_action_requires_consent_and_source(page, availability):
     root, html = render_invite(availability=availability)
     open_form(page, root, html)
     page.evaluate("""() => {
@@ -126,24 +124,23 @@ def test_customer_send_requires_visible_consent_and_preserves_link_action(
     customer = page.locator("#invite-customer-action")
     link = page.get_by_role("button", name="Создать ссылку", exact=True)
     expect(customer).to_be_disabled()
-    expect(link).to_be_enabled()
+    expect(link).to_have_count(0)
+    expect(customer).to_contain_text("Добавить и передать заказчику")
     expect(page.locator('[name="manager_id"]')).to_have_value("")
     expect(page.locator("#invite-source-wrap")).to_be_hidden()
-    link.click()
-    assert page.evaluate("submissions[0].operation") == "create"
     consent.check()
     expect(customer).to_be_enabled()
     if availability == "ready":
         expect(page.locator("#invite-creator-action")).to_be_hidden()
     customer.click()
-    assert page.evaluate("submissions.length") == 1
-    page.get_by_label("Где получено согласие").select_option("telegram")
+    assert page.evaluate("submissions.length") == 0
+    page.get_by_label("Где получено согласие").select_option("threads")
     customer.click()
-    assert page.evaluate("submissions[1].operation") == "send_customer"
-    assert page.evaluate("submissions[1].record_consent") == "1"
+    assert page.evaluate("submissions[0].operation") == "send_customer"
+    assert page.evaluate("submissions[0].record_consent") == "1"
     expect(page.locator("#invite-submit-status")).to_contain_text("Отправляем")
     customer.click()
-    assert page.evaluate("submissions.length") == 2
+    assert page.evaluate("submissions.length") == 1
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -447,12 +444,19 @@ def test_direct_order_link_and_separate_handoff(page):
     assert page.evaluate("window.copied").endswith("author_demo")
     page.locator("input[name=instagram]").first.fill("example")
     page.locator("input[name=telegram]").first.fill("example")
-    page.get_by_text("Сохранить и получить ссылку").click()
+    form = page.locator("#offer-links form").first
+    expect(form.locator("button")).to_have_count(1)
+    submit = form.get_by_role("button", name="Добавить и передать заказчику")
+    submit.click()
+    assert not page.evaluate("window.actions")
+    form.locator("[name=consent]").check()
+    form.locator("[name=source]").select_option("threads")
+    submit.click()
     page.get_by_text("Передать контакт", exact=True).click()
     page.locator("[name=consent]").last.check()
     page.locator("[name=source]").last.select_option("threads")
-    page.get_by_text("Передать заказчику", exact=True).last.click()
+    page.get_by_text("Добавить и передать заказчику", exact=True).last.click()
     saved, sent = page.evaluate("window.actions")
-    assert saved["operation"] == "save" and "consent" not in saved
-    assert sent["operation"] == "send" and sent["consent"] == "1"
+    assert saved["operation"] == "main" and saved["source"] == "threads"
+    assert sent["operation"] == "main" and sent["consent"] == "1"
     assert sent["instagram"] == "inst_demo" and sent["telegram"] == "tg_demo"

@@ -254,6 +254,8 @@ def _apply_history(row, item):
         manual=bool(item.get("manual")),
         ordinal=item.get("ordinal"),
     )
+    if item.get("manual") and item.get("source") == "main":
+        row["in_offer"] = True
     if "profile_id" in item:
         row["profile_id"] = item["profile_id"]
     if row["price"] is None and item.get("requested_price") is not None:

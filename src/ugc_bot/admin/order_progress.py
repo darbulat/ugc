@@ -15,6 +15,7 @@ from ugc_bot.infrastructure.db.models import (
     OrderItemModel,
     OrderModel,
 )
+from ugc_bot.infrastructure.db.offer_links import CONTACTS
 from ugc_bot.infrastructure.db.order_selection import (
     picked_order_count,
     use_financial_positions,
@@ -40,9 +41,9 @@ async def load_async_order_progress(session, orders):
     return await session.run_sync(load_order_progress, order_ids)
 
 
-def admin_picked_order_count(manual=None):
+def admin_picked_order_count(manual=None, *, include_direct=True):
     if manual is None:
-        return picked_order_count()
+        return picked_order_count(include_direct=include_direct)
     assigned = (
         select(ItemAssignmentModel.assignment_id)
         .where(
@@ -68,14 +69,16 @@ def admin_picked_order_count(manual=None):
     )
     return case(
         (use_financial_positions(), filled),
-        else_=picked_order_count(),
+        else_=picked_order_count(include_direct=include_direct),
     )
 
 
 def admin_picked_order_sort(session):
-    _, manual_available = delivery_schema(session, set())
+    installed, manual_available = delivery_schema(session, {CONTACTS.name})
     manual = manual_delivery_rows().subquery() if manual_available else None
-    return admin_picked_order_count(manual)
+    return admin_picked_order_count(
+        manual, include_direct=CONTACTS.name in installed
+    )
 
 
 def load_order_progress(session, order_ids):
@@ -88,7 +91,6 @@ def load_order_progress(session, order_ids):
         REPLACEMENTS["contacts"].name,
     }
     interactions = InteractionModel.__tablename__
-    from ugc_bot.infrastructure.db.offer_links import CONTACTS
 
     installed, manual_available = delivery_schema(
         session, tables | {interactions, CONTACTS.name}
@@ -142,7 +144,9 @@ def load_order_progress(session, order_ids):
         select(
             OrderModel.order_id,
             func.count(unique.c.creator_key),
-            admin_picked_order_count(manual),
+            admin_picked_order_count(
+                manual, include_direct=CONTACTS.name in installed
+            ),
             func.coalesce(func.sum(unique.c.manual), 0),
         )
         .outerjoin(unique, unique.c.order_id == OrderModel.order_id)

@@ -491,7 +491,8 @@ class SqlAlchemyPaidSelectionRepository:
                 .where(
                     OrderModel.order_id == order_id,
                     OrderModel.offer_reserve_until.is_(None),
-                    picked_order_count() >= OrderModel.bloggers_needed,
+                    picked_order_count(include_direct=False)
+                    >= OrderModel.bloggers_needed,
                 )
                 .values(offer_reserve_until=at + RESERVE_WINDOW)
             )

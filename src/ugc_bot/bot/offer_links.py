@@ -23,13 +23,18 @@ from ugc_bot.infrastructure.db.models import (
     OfferDispatchModel,
     UserModel,
 )
-from ugc_bot.infrastructure.db.offer_links import CONTACTS, VISITS
+from ugc_bot.infrastructure.db.offer_links import (
+    CONTACTS,
+    VISITS,
+    manual_member,
+)
 
 logger = logging.getLogger(__name__)
 CLOSED = "Набор недоступен. Уточните ссылку у организатора."
 ALREADY = (
     "Приглашение уже отправлено. Откройте карточку заказа в переписке с ботом."
 )
+IN_ROSTER = "Вы уже в основном составе этого заказа. Повторный отклик не нужен."
 MISMATCH = (
     "Эта ссылка для другого профиля Instagram. Попросите свою у организатора."
 )
@@ -41,6 +46,7 @@ _VISIT_STATE = {
     WAIT: "waiting",
     FILTERED: "filtered",
     ALREADY: "existing",
+    IN_ROSTER: "existing",
     PENDING: "pending",
     MISMATCH: "mismatch",
     CLOSED: "finished",
@@ -135,6 +141,8 @@ async def _check(db, order, user_id, contact_id):
                 return MISMATCH
         except ValueError:
             return MISMATCH
+    if await manual_member(db, order.order_id, profile):
+        return IN_ROSTER
     return None
 
 

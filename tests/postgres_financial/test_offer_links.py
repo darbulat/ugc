@@ -738,3 +738,90 @@ async def test_invite_deadlines_and_manual_contact_exclusion(campaign):
         profile.confirmed = False
         await db.flush()
         assert not await due(db, at + timedelta(days=6))
+
+
+async def test_manual_main_without_profile_reserves_one_place(campaign):
+    from ugc_bot.admin.creator_transfers import transfer_activity
+    from ugc_bot.admin.order_creators import load_creator_workspace
+
+    c = campaign
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).bloggers_needed = 2
+    repo = c.service.offer_dispatch_repo
+
+    async def submit(**changes):
+        return await admin.add_to_roster(
+            c.tm, c.oid, c.form | changes, c.config
+        )
+
+    with patch.object(admin, "Bot") as bot:
+        send = bot.return_value.__aenter__.return_value.send_message
+        assert "Проверьте" in await submit(consent="")
+        assert "Проверьте" in await submit(source="")
+        send.assert_not_awaited()
+        await asyncio.gather(submit(), submit())
+        send.assert_awaited_once()
+        data = await c.view()
+        assert len(data["leads"]) == 1
+        lead = data["leads"][0]
+        assert lead["in_main"] and lead["consent"] == "threads"
+        assert lead["link"].split("=")[1] == links.link_payload(
+            c.token, lead["id"], True
+        )
+        assert await repo.count_accepted_by_order(c.oid) == 1
+        async with c.tm.transaction() as db:
+            transfers = await transfer_activity(db, c.oid)
+            workspace = await load_creator_workspace(db, c.oid, {}, transfers)
+            assert workspace["picked_count"] == workspace["remaining"] == 1
+            assert workspace["extra_count"] == 0
+            assert workspace["rows"][0]["in_offer"]
+        await c.verify()
+        assert await repo.exists_responded(c.oid, c.uid)
+        assert (
+            await links.deliver(c.service, c.send, c.oid, c.uid, lead["id"])
+            == links.IN_ROSTER
+        )
+        c.send.send_offer_card.assert_not_awaited()
+        assert "Проверьте" in await submit()
+        send.assert_awaited_once()
+    user = await create_test_user(
+        c.service.user_repo, external_id=str(uuid4().int % 10**12 + 1)
+    )
+    await c.service.record_offer_sent(c.oid, user.user_id)
+    responses = OfferResponseService(
+        c.service.order_repo, repo, transaction_manager=c.tm
+    )
+    assert (
+        await responses.respond_and_finalize(c.oid, user.user_id)
+    ).order_closed
+    assert (await c.view())["reserve_until"]
+
+
+async def test_manual_last_slot_retry_and_reserve(campaign):
+    c = campaign
+    async with c.tm.transaction() as db:
+        (await db.get(OrderModel, c.oid)).bloggers_needed = 1
+
+    async def submit(**changes):
+        return await admin.add_to_roster(
+            c.tm, c.oid, c.form | changes, c.config
+        )
+
+    with patch.object(admin, "Bot") as bot:
+        send = bot.return_value.__aenter__.return_value.send_message
+        send.side_effect = TelegramForbiddenError(
+            method=None, message="blocked"
+        )
+        assert await submit() == admin.STATES["failed"]
+        assert await c.service.offer_dispatch_repo.picked_count(c.oid) == 0
+        send.side_effect = None
+        await asyncio.gather(
+            submit(), submit(instagram="demo_other", telegram="other_creator")
+        )
+        assert send.await_count == 2
+        assert await c.service.offer_dispatch_repo.picked_count(c.oid) == 1
+        data = await c.view()
+        assert not data["direct"] and data["reserve_until"]
+        assert any(
+            row["link"] and row["state"] == "sent" for row in data["leads"]
+        )
