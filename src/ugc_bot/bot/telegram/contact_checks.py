@@ -13,7 +13,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
 )
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from ugc_bot.application.contact_buttons import decode_contact
 from ugc_bot.application.services.contact_checks import (
@@ -23,6 +23,7 @@ from ugc_bot.application.services.contact_checks import (
     report,
 )
 from ugc_bot.application.services.order_work_results import result_title
+from ugc_bot.bot.telegram.contact_delivery import send_alerts, send_attempt
 from ugc_bot.bot.telegram.order_work_results import (
     _principal,
     build_work_results,
@@ -158,7 +159,13 @@ async def claim(service):
                 await db.execute(
                     select(JOBS)
                     .join(CASES, CASES.c.id == JOBS.c.case_id)
-                    .where(JOBS.c.claimed_at.is_(None), JOBS.c.due_at <= now)
+                    .where(
+                        JOBS.c.sent_at.is_(None),
+                        JOBS.c.due_at <= now,
+                        or_(
+                            JOBS.c.claimed_at.is_(None), JOBS.c.retry_at <= now
+                        ),
+                    )
                     .order_by(JOBS.c.due_at)
                     .limit(1)
                     .with_for_update(skip_locked=True)
@@ -175,12 +182,25 @@ async def claim(service):
             .mappings()
             .one()
         )
-        await db.execute(
-            update(JOBS)
-            .where(JOBS.c.case_id == case_id, JOBS.c.kind == kind)
-            .values(claimed_at=now)
+        target = update(JOBS).where(
+            JOBS.c.case_id == case_id, JOBS.c.kind == kind
         )
-        if row["outcome"] and kind != "refused":
+        errors = job["errors"] or ""
+        if job["sending"]:
+            errors += "DeliveryTimeout "
+        await db.execute(
+            target.values(
+                claimed_at=job["claimed_at"] or now,
+                retry_at=None,
+                sending=False,
+                errors=errors or None,
+            )
+        )
+        if (
+            (row["outcome"] and kind != "refused")
+            or (kind == "warn" and row["creator_answer"])
+            or (kind == "early" and row["early_no_at"])
+        ):
             return ()
         handoff = await contact(db, row["order_id"], row["creator_id"])
         if not handoff or handoff.client_id != row["client_id"]:
@@ -197,6 +217,11 @@ async def claim(service):
             <= now
         ):
             return ()
+        if job["attempts"] >= 3 or (
+            job["claimed_at"] and now >= job["claimed_at"] + timedelta(days=1)
+        ):
+            await db.execute(target.values(alert_at=now))
+            return ()
         creator = await db.get(UserModel, row["creator_id"])
         user = (
             creator
@@ -211,6 +236,11 @@ async def claim(service):
             or not user.telegram_id.isdigit()
             or not 1 <= len(user.telegram_id) <= 19
         ):
+            await db.execute(
+                target.values(
+                    errors=errors + "RecipientUnavailable", alert_at=now
+                )
+            )
             return ()
         order = await db.get(OrderModel, row["order_id"])
         title = result_title(
@@ -225,37 +255,33 @@ async def claim(service):
         if handle and handle.lower() not in name.lower().split():
             name = f"{name} {handle}".strip()
         name = f"{name} (контакт от {sent:%d.%m %H:%M:%S} мск)"
+        attempt = job["attempts"] + 1
+        # A committed lease recovers a crash without invalidating old buttons.
+        await db.execute(
+            target.values(
+                attempts=attempt,
+                sending=True,
+                retry_at=now + timedelta(minutes=5),
+            )
+        )
         return (
             case_id,
             kind,
+            attempt,
             int(user.telegram_id),
             *notice(kind, case_id, title, name),
         )
 
 
-async def deliver(service, bot):
+async def deliver(service, bot, duty_id=None, admin_url=""):
     for _ in range(30):
         prepared = await claim(service)
         if prepared is None:
-            return
-        if not prepared:
-            continue
-        case_id, kind, chat, text, markup = prepared
-        # Commit the attempt first. Never resend after an ambiguous response.
-        try:
-            sent = await bot.send_message(
-                chat_id=chat, text=text, reply_markup=markup, parse_mode=None
-            )
-        except Exception as exc:
-            logger.warning("Contact notice unconfirmed: %s", type(exc).__name__)
-            continue
-        if sent.chat.id == chat:
-            async with service.transactions.transaction() as db:
-                await db.execute(
-                    update(JOBS)
-                    .where(JOBS.c.case_id == case_id, JOBS.c.kind == kind)
-                    .values(sent_at=service.clock.now())
-                )
+            break
+        if prepared:
+            await send_attempt(service, bot, *prepared)
+    if duty_id:
+        await send_alerts(service, bot, duty_id, admin_url)
 
 
 async def contact_loop(config, container, bot):
@@ -264,7 +290,12 @@ async def contact_loop(config, container, bot):
         return
     while True:
         try:
-            await deliver(service, bot)
+            await deliver(
+                service,
+                bot,
+                config.order.order_review_duty_admin_id,
+                config.admin.admin_base_url,
+            )
         except Exception as exc:
             logger.warning("Contact check scheduler: %s", type(exc).__name__)
         await asyncio.sleep(30)

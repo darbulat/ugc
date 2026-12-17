@@ -117,6 +117,31 @@ def summarize(entries):
     )
 
 
+def delivery_history(job):
+    title = {
+        "warn": "Блогеру",
+        "early": "Первый вопрос",
+        "final": "Вопрос через 24 часа",
+        "refused": "Отказ",
+    }[job["kind"]]
+    state = (
+        "доставлено после повтора"
+        if job["sent_at"]
+        else "отправка не подтверждена"
+    )
+    if job["retry_at"] and not job["sending"]:
+        state += ", назначен повтор"
+    if (
+        job["alert_attempts"]
+        and not job["alert_at"]
+        and not job["alert_sent_at"]
+    ):
+        state += ", оповещение администратора не подтверждено"
+    if job["alert_sent_at"]:
+        state += ", администратор уведомлён"
+    return f"{title} — {state} ({', '.join(job['errors'].split())})"
+
+
 async def histories(db, ids):
     if not ids:
         return {}
@@ -127,6 +152,7 @@ async def histories(db, ids):
         .all()
     )
     jobs = defaultdict(dict)
+    failures = defaultdict(list)
     if cases:
         for job in (
             await db.execute(
@@ -137,8 +163,12 @@ async def histories(db, ids):
             )
         ).mappings():
             jobs[job["case_id"]][job["kind"]] = job["sent_at"]
+            if job["errors"]:
+                failures[job["case_id"]].append(delivery_history(job))
     for row in cases:
-        entries[row["creator_id"]].append(case_entry(row, jobs[row["id"]]))
+        entry = case_entry(row, jobs[row["id"]])
+        entry["details"] = " · ".join([entry["details"], *failures[row["id"]]])
+        entries[row["creator_id"]].append(entry)
     for previous in (
         await db.execute(
             select(PAST_FEEDBACK).where(PAST_FEEDBACK.c.creator_id.in_(ids))

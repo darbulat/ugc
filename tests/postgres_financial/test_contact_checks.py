@@ -18,7 +18,7 @@ from ugc_bot.application.native_principal_ports import (
 from ugc_bot.application.services.contact_checks import answer, report
 from ugc_bot.application.services.order_work_results import OrderWorkResults
 from ugc_bot.bot.telegram.contact_checks import deliver
-from ugc_bot.infrastructure.db.contact_checks import CASES
+from ugc_bot.infrastructure.db.contact_checks import CASES, JOBS
 from ugc_bot.infrastructure.db.models import BloggerRatingModel, UserModel
 from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
 from ugc_bot.infrastructure.db.repositories.order_work_results import (
@@ -227,6 +227,138 @@ async def test_feedback_archive_keeps_replaced_scores(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", ["retry", "answered", "exhausted", "crash", "rate", "permanent"]
+)
+async def test_contact_network_failure(intake_env, scenario):
+    from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter
+    from aiogram.methods import SendMessage
+
+    from ugc_bot.bot.telegram.contact_checks import claim
+
+    env = intake_env
+    transfers, _, oid, candidates, _, client, _ = await setup(env, closed=True)
+    cid = candidates[0]
+    await transfers.send(oid, cid, operator="admin")
+    service = OrderWorkResults(
+        OrderWorkResultsRepository(), transfers.transactions, env["clock"]
+    )
+    await report(service, oid, cid, admin=True)
+    bot = fake_telegram()
+    await deliver(service, bot)
+    warning = bot.send_message.call_args.kwargs
+    case = UUID(
+        warning["reply_markup"]
+        .inline_keyboard[0][0]
+        .callback_data.split(":")[-1]
+    )
+    service.clock.at += timedelta(days=1)
+    duty = env["admin"]
+
+    async def run():
+        await deliver(service, bot, duty.user_id, "https://example.test/admin")
+
+    async def job():
+        async with service.transactions.transaction() as db:
+            return (
+                (
+                    await db.execute(
+                        select(JOBS).where(
+                            JOBS.c.case_id == case, JOBS.c.kind == "final"
+                        )
+                    )
+                )
+                .mappings()
+                .one()
+            )
+
+    success = bot.send_message.side_effect
+    seen = []
+
+    def send(**kwargs):
+        if kwargs["chat_id"] == int(client.external_id):
+            seen.append(kwargs)
+            if scenario == "rate" and len(seen) == 1:
+                raise TelegramRetryAfter(
+                    SendMessage(chat_id=1, text="x"), "private", 120
+                )
+            if scenario == "permanent":
+                raise ValueError("private")
+            if scenario == "exhausted" or (
+                scenario != "crash" and len(seen) == 1
+            ):
+                raise TelegramNetworkError(
+                    SendMessage(chat_id=1, text="x"), "private"
+                )
+        return success(**kwargs)
+
+    bot.send_message.side_effect = send
+    if scenario == "permanent":
+        await deliver(service, bot, client.user_id)
+        assert bot.send_message.await_count == 2 and (await job())["alert_at"]
+        service.clock.at += timedelta(minutes=31)
+        bot.send_message.side_effect = TimeoutError()
+        await run()
+        assert (await job())["alert_attempts"] == 1
+        service.clock.at += timedelta(minutes=5)
+        bot.send_message.side_effect = success
+        await run()
+        assert (await job())["alert_sent_at"]
+        assert len(seen) == 1
+        return
+    if scenario == "rate":
+        await run()
+        assert (await job())["retry_at"] == service.clock.at + timedelta(
+            seconds=120
+        )
+        service.clock.at += timedelta(minutes=2)
+        await run()
+        assert len(seen) == 2 and (await job())["sent_at"]
+        return
+    if scenario == "crash":
+        assert await claim(service)
+        service.clock.at += timedelta(minutes=5)
+        await run()
+        assert len(seen) == 1 and (await job())["sent_at"]
+        assert "DeliveryTimeout" in (await job())["errors"]
+        return
+    await asyncio.gather(run(), run())
+    assert len(seen) == 1
+    assert (await job())["retry_at"] == service.clock.at + timedelta(minutes=1)
+    if scenario == "answered":
+        await answer(service, client, case, "final", "yes")
+    service.clock.at += timedelta(minutes=1)
+    await asyncio.gather(run(), run())
+    if scenario == "answered":
+        assert len(seen) == 1 and not (await job())["retry_at"]
+        return
+    assert len(seen) == 2 and seen[0] == seen[1]
+    if scenario == "exhausted":
+        assert (await job())["retry_at"] == service.clock.at + timedelta(
+            minutes=5
+        )
+    service.clock.at += timedelta(minutes=6)
+    await asyncio.gather(run(), run())
+    await run()
+    record = await job()
+    assert "private" not in record["errors"]
+    async with service.transactions.transaction() as db:
+        history = (await histories(db, [cid]))[cid]
+        assert "TelegramNetworkError" in history["entries"][0]["details"]
+    if scenario == "retry":
+        assert len(seen) == 2 and record["sent_at"]
+        assert not record["alert_at"] and not record["alert_sent_at"]
+    else:
+        assert len(seen) == 3 and record["alert_sent_at"]
+        assert not record["retry_at"] and not record["sent_at"]
+        assert bot.send_message.await_count == 5
+        alert = bot.send_message.call_args.kwargs
+        assert alert["chat_id"] == int(duty.telegram_id)
+        assert f"/orders/{oid}" in alert["text"]
+        assert "TelegramNetworkError" in alert["text"]
+
+
+@pytest.mark.asyncio
 async def test_silence_is_unconfirmed_and_failed_warning_is_visible(intake_env):
     from types import SimpleNamespace
 
@@ -269,3 +401,48 @@ async def test_silence_is_unconfirmed_and_failed_warning_is_visible(intake_env):
     assert entry["kind"] == "pending" and entry["note"] == "private"
     assert "Нет подтверждения" in entry["label"]
     assert "не подтверждена" in entry["details"]
+
+
+def test_retry_migration_keeps_legacy_claims(financial_pg_engine):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import text
+
+    from tests.helpers.financial_environment import isolated_financial_database
+
+    m = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0167_contact_retries"
+    )
+    url = financial_pg_engine.url.set(query={}).render_as_string(
+        hide_password=False
+    )
+    with (
+        isolated_financial_database(url) as engine,
+        engine.begin() as db,
+        Operations.context(MigrationContext.configure(db)),
+    ):
+        m.downgrade()
+        db.execute(
+            text("""
+            INSERT INTO creator_contact_checks
+            (id,order_id,creator_id,client_id,source,opened_at)
+            VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
+                   gen_random_uuid(),'admin',now())
+        """)
+        )
+        db.execute(
+            text("""
+            INSERT INTO creator_contact_notices(case_id,kind,due_at,claimed_at)
+            SELECT id,'final',now(),now() FROM creator_contact_checks
+        """)
+        )
+        m.upgrade()
+        m.upgrade()
+        row = db.execute(select(JOBS)).one()
+        assert row.claimed_at and not row.retry_at and not row.alert_at
+        assert row.attempts == 0 and not row.sending
+        db.execute(JOBS.update().values(attempts=1))
+        with pytest.raises(RuntimeError, match="Preserve contact"):
+            m.downgrade()

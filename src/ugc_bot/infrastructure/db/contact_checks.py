@@ -34,6 +34,13 @@ JOBS = sa.Table(
     sa.Column("due_at", TIME, nullable=False),
     sa.Column("claimed_at", TIME),
     sa.Column("sent_at", TIME),
+    sa.Column("attempts", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("retry_at", TIME),
+    sa.Column("sending", sa.Boolean, nullable=False, server_default=sa.false()),
+    sa.Column("errors", sa.Text),
+    sa.Column("alert_at", TIME),
+    sa.Column("alert_attempts", sa.Integer, nullable=False, server_default="0"),
+    sa.Column("alert_sent_at", TIME),
     sa.CheckConstraint("kind IN ('warn','early','final','refused')"),
 )
 sa.Index(
