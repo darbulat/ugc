@@ -10,6 +10,7 @@ from ugc_bot.infrastructure.db.models import OrderModel
 from ugc_bot.infrastructure.db.repositories.order_result_contacts import (
     confirmed_order_contacts,
 )
+from ugc_bot.infrastructure.db.work_cycles import CYCLES
 
 
 async def contact(db, order_id, creator_id):
@@ -46,6 +47,15 @@ async def report(
             not admin and handoff.client_id != principal.user_id
         ):
             raise PermissionError("contact_not_delivered")
+        if await db.scalar(
+            select(CYCLES.c.cycle_id).where(
+                CYCLES.c.order_id == order_id,
+                CYCLES.c.creator_id == creator_id,
+                CYCLES.c.phase == "archive",
+                CYCLES.c.retired_at.is_(None),
+            )
+        ):
+            raise PermissionError("contact_archived")
         now = service.clock.now()
         case_id = await db.scalar(
             insert(CASES)
@@ -132,6 +142,21 @@ async def answer(service, principal, case_id, kind, choice):
         if not handoff or handoff.client_id != row["client_id"]:
             raise PermissionError("contact_unavailable")
         now = service.clock.now()
+        if not row["outcome"]:
+            from ugc_bot.domain.work_completion import WINDOW
+
+            sent = await db.scalar(
+                select(JOBS.c.sent_at).where(
+                    JOBS.c.case_id == case_id, JOBS.c.kind == "final"
+                )
+            )
+            if sent and sent + WINDOW <= now:
+                await db.execute(
+                    update(CASES)
+                    .where(CASES.c.id == case_id)
+                    .values(outcome="timeout", closed_at=now)
+                )
+                return "Проверка уже завершена без санкций."
         job = await db.scalar(
             select(JOBS.c.claimed_at).where(
                 JOBS.c.case_id == case_id,
@@ -155,3 +180,17 @@ async def answer(service, principal, case_id, kind, choice):
             if followup == "refused" or now < deadline:
                 await enqueue(db, case_id, followup, now)
         return message
+
+
+async def expire_silent_checks(db, now):
+    """Only confirmed final questions count. An unanswered check is neutral."""
+    from ugc_bot.domain.work_completion import WINDOW
+
+    sent = select(JOBS.c.case_id).where(
+        JOBS.c.kind == "final", JOBS.c.sent_at <= now - WINDOW
+    )
+    await db.execute(
+        update(CASES)
+        .where(CASES.c.outcome.is_(None), CASES.c.id.in_(sent))
+        .values(outcome="timeout", closed_at=now)
+    )

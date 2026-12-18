@@ -237,12 +237,24 @@
     {% if work_rows %}
     <section class="card order-detail__section" id="work-results" aria-labelledby="work-results-heading">
       <h2 id="work-results-heading">Результаты работ</h2>
-      {% set labels = {'worked': 'Работа состоялась', 'working': 'Ещё работают', 'not_agreed': 'Не договорились', 'problem': 'Нужен разбор', 'waiting': 'Итог пока не отмечен'} %}
+      {% set labels = {'archive': 'Архив', 'contract': 'Итог в карточке сотрудничества', 'worked': 'Работа состоялась', 'working': 'Ещё работают', 'not_agreed': 'Не договорились', 'problem': 'Нужен разбор', 'confirming': 'Ждём ответ второй стороны', 'silent': 'Закрыто без подтверждения и бонусов', 'undelivered': 'Нужна проверка доставки', 'waiting': 'Итог пока не отмечен'} %}
       {% for row in work_rows %}
-        <p><strong>{{ row.creator_name or 'Блогер' }}</strong> · {{ labels[row.state] }}</p>
+        <p id="work-{{ row.creator_id }}"><strong>{{ row.creator_name or 'Блогер' }}</strong> · {{ labels[row.state] }}</p>
+        {% if row.state in ('archive','problem','undelivered','confirming') %}
+        <p>Заказчик · {{ labels.get(row.client_answer, 'Нет ответа') }}. Блогер · {{ labels.get(row.creator_answer, 'Нет ответа') }}.</p>
+        {% endif %}
         {% if row.url %}<a href="{{ row.url }}" target="_blank" rel="noopener noreferrer">Открыть материал</a>{% endif %}
         {% if row.client_reason %}<p>Заказчик · {{ row.client_reason }}</p>{% endif %}
         {% if row.creator_reason %}<p>Блогер · {{ row.creator_reason }}</p>{% endif %}
+        {% if row.cycle_id and row.state in ('problem','undelivered') %}
+        <form method="post" action="{{ request.url_for('review_work', order_id=order.order_id, creator_id=row.creator_id, cycle_id=row.cycle_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+          <label>Причина решения <input name="note" required maxlength="500"></label>
+          <button name="decision" value="retry">{{ 'Запросить новые ответы у обеих сторон' if row.state == 'problem' else 'Повторить запрос' }}</button>
+          <button name="decision" value="close">Закрыть без бонусов</button>
+        </form>
+        {% endif %}
+        {% if row.review_note %}<p>Решение администратора · {{ row.review_note }}</p>{% endif %}
         {% if row.client_rating %}<p>Оценка заказчика · {{ row.client_rating }}/5</p>{% endif %}
         {% if row.creator_rating %}<p>Оценка блогера · {{ row.creator_rating }}/5</p>{% endif %}
       {% endfor %}

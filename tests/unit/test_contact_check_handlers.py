@@ -120,3 +120,102 @@ def test_signed_contact_action_has_no_work_answer(monkeypatch):
         save.assert_awaited_once_with(service, oid, cid, principal=principal)
         save.side_effect = PermissionError
         assert client.post(path, json=payload).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_max_contact_reply_uses_sender_identity_and_shared_buttons(
+    monkeypatch,
+):
+    from ugc_bot.bot.max import work_results
+
+    service = object()
+    user = SimpleNamespace(user_id=uuid4())
+    case = uuid4()
+    send = AsyncMock()
+    save = AsyncMock(return_value="OK")
+    monkeypatch.setattr(work_results, "send_private", send)
+    monkeypatch.setattr(work_results, "answer", save)
+    text, markup = bot.notice("final", case, "Тест", "Автор")
+    await work_results.send_contact(None, "77", text, markup)
+    payload = send.await_args.args[-1].rows[0][0].callback_data
+    cb = SimpleNamespace(
+        callback_id="cb", user=SimpleNamespace(external_id="77"), data=payload
+    )
+    messenger = AsyncMock()
+    deps = dict(
+        order_work_results_service=service,
+        user_role_service=SimpleNamespace(
+            get_user=AsyncMock(return_value=user)
+        ),
+        messenger_client=messenger,
+    )
+    await work_results.contact_reply(cb, deps)
+    save.assert_awaited_once_with(
+        service,
+        AuthenticatedMessengerPrincipal(user.user_id, "max", "77"),
+        case,
+        "final",
+        "yes",
+    )
+    messenger.answer_callback.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_max_requires_private_notice_receipt():
+    from ugc_bot.infrastructure.messenger.max.client import MaxMessengerClient
+
+    client = MaxMessengerClient(token="", session=Mock())
+    request = AsyncMock(
+        return_value={
+            "message": {"body": {"mid": "m"}, "recipient": {"user_id": 99}}
+        }
+    )
+    client._request = request
+    with pytest.raises(ValueError):
+        await client.send_private_notice("77", "test", None)
+    request.return_value = {
+        "message": {"body": {"mid": "m"}, "recipient": {"user_id": 77}}
+    }
+    assert await client.send_private_notice("77", "test", None) == "m"
+    assert request.await_args.kwargs == dict(
+        params={"user_id": "77"}, attempts=1
+    )
+
+
+def test_manual_review_requires_admin_and_action_token():
+    app = FastAPI()
+    app.add_middleware(SessionMiddleware, secret_key="test")
+    auth = SimpleNamespace(authenticate=AsyncMock(return_value=False))
+    csrf = AsyncMock(side_effect=HTTPException(403))
+    service = AsyncMock()
+    app.state.order_work_results = service
+    admin.register_work_reviews(
+        app,
+        auth,
+        csrf,
+        None,
+        SimpleNamespace(admin=SimpleNamespace(admin_username="admin")),
+    )
+
+    @app.get("/admin/orders/{order_id}")
+    def admin_order_detail(order_id):
+        return {}
+
+    oid, cid, cycle = uuid4(), uuid4(), uuid4()
+    path = f"/admin/orders/{oid}/creators/{cid}/review/{cycle}"
+    with TestClient(app, follow_redirects=False) as client:
+        assert client.get("/admin/work-reviews").status_code == 307
+        assert client.post(path).status_code == 307
+        auth.authenticate.return_value = True
+        assert client.post(path).status_code == 403
+        service.review.assert_not_awaited()
+        csrf.side_effect = None
+        assert (
+            client.post(
+                path, data=dict(decision="retry", note="checked")
+            ).status_code
+            == 303
+        )
+        service.review.assert_awaited_once_with(
+            oid, cid, cycle, "retry", "checked", "admin:admin"
+        )

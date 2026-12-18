@@ -103,26 +103,23 @@ class Results:
         self.writes += 1
 
     async def pending(self, at, *, session):
-        # Even with stale scheduler candidates, the send claims must win once.
-        return [
-            dict(order_id=self.order, recipient_id=who.user_id, audience=side)
-            for who, side in (
-                (self.creator, "creator"),
-                (self.client, "client"),
-            )
-        ]
+        return [self.order]
 
-    async def claim(self, order_id, recipient_id, audience, at, *, session):
-        key = (order_id, recipient_id, audience)
-        if key in self.claims:
-            return None
-        self.claims[key] = None
-        return at
+    async def for_order(self, order_id, *, session):
+        return list(self.rows.values())
 
-    async def acknowledge(
-        self, order_id, recipient_id, audience, mid, *, session
-    ):
-        self.claims[order_id, recipient_id, audience] = mid
+    async def store_cycle(self, row, values, at, *, session):
+        self.rows[row["creator_id"]].update(values)
+        for side in ("client", "creator"):
+            if values.get(f"{side}_claim"):
+                self.claims[values["cycle_id"], side] = None
+
+    async def receipt(self, ids, side, sent_at, *, session):
+        for row in self.rows.values():
+            if row.get("cycle_id") in ids:
+                self.claims[row["cycle_id"], side] = sent_at
+                row[f"{side}_sent"] = sent_at
+                row["next_at"] = sent_at
 
     async def answer(self, principal, **answer):
         async with self.transaction() as session:
@@ -143,11 +140,11 @@ def telegram():
 
 
 @pytest.mark.asyncio
-async def test_saving_work_link_completes_once_even_on_identical_retry():
+async def test_link_requests_confirmation_once():
     results = Results()
     assert (await results.answer(results.creator, url=WORK_LINK))[
         "state"
-    ] == "worked"
+    ] == "confirming"
     assert (await results.answer(results.creator, url=WORK_LINK))[
         "url"
     ] == WORK_LINK
@@ -160,14 +157,15 @@ async def test_saving_work_link_completes_once_even_on_identical_retry():
 
 
 @pytest.mark.asyncio
-async def test_last_delivery_controls_the_only_customer_prompt():
+async def test_contacts_have_independent_windows():
     results, bot = Results(), telegram()
     next_creator = uuid4()
     results.rows[next_creator] = results.make_row(next_creator, days_ago=3)
+    results.rows[next_creator]["creator_chat"] = "33"
     await deliver_work_result_notices(results.service, bot, BASE)
     assert [
         call.kwargs["chat_id"] for call in bot.send_message.await_args_list
-    ] == [11]
+    ] == [11, 22]
     results.now += timedelta(days=4)
     await asyncio.gather(
         deliver_work_result_notices(results.service, bot, BASE),
@@ -175,11 +173,11 @@ async def test_last_delivery_controls_the_only_customer_prompt():
     )
     assert [
         call.kwargs["chat_id"] for call in bot.send_message.await_args_list
-    ] == [11, 22]
+    ] == [11, 22, 33, 22]
     late_creator = uuid4()
     results.rows[late_creator] = results.make_row(late_creator, days_ago=8)
     await deliver_work_result_notices(results.service, bot, BASE)
-    assert bot.send_message.await_count == 2
+    assert bot.send_message.await_count == 6
 
 
 @pytest.mark.asyncio
@@ -215,7 +213,7 @@ async def test_both_answers_are_kept_when_they_disagree():
     assert pending["state"] == "working"
     assert (await results.answer(results.client, answer="worked"))[
         "state"
-    ] == "worked"
+    ] == "working"
     disputed = await results.answer(
         results.creator, answer="not_agreed", reason="Не сошлись по условиям"
     )
@@ -313,7 +311,7 @@ async def test_work_result_keeps_original_url_and_validates_feedback():
         await results.answer(results.creator, answer="working", rating=5)
     assert (await results.answer(results.creator, answer="not_agreed"))[
         "state"
-    ] == "not_agreed"
+    ] == "confirming"
     await results.answer(results.creator, url=WORK_LINK)
     with pytest.raises(ValueError, match="link_already_recorded"):
         await results.answer(
@@ -445,7 +443,7 @@ async def test_native_customer_marks_extra_creator_without_new_message():
     await runtime.handle_work_result(
         callback, identities, config, results.service
     )
-    assert "Работа состоялась" in message.edit_text.await_args.args[0]
+    assert "Ждём ответ второй стороны" in message.edit_text.await_args.args[0]
     assert (
         len(
             [r for r in results.rows.values() if r["client_answer"] == "worked"]
@@ -598,6 +596,7 @@ def test_admin_sees_named_results_and_both_sides_of_a_dispute(monkeypatch):
     disputed = dict(
         row,
         creator_name="Анна",
+        cycle_id=uuid4(),
         url=WORK_LINK,
         creator_answer="worked",
         client_answer="problem",
@@ -624,8 +623,119 @@ def test_admin_sees_named_results_and_both_sides_of_a_dispute(monkeypatch):
         "Анна",
         "Маша",
         "Нужен разбор",
+        "Запросить новые ответы",
+        "Закрыть без бонусов",
         "Материал не по заданию",
         "5/5",
         WORK_LINK,
     ):
         assert label in contents
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("side", ["creator", "client"])
+@pytest.mark.parametrize("answer", ["worked", "not_agreed"])
+async def test_deadline_is_from_a_fresh_request_after_the_first_answer(
+    side, answer
+):
+    data = Results()
+    bot = telegram()
+    await deliver_work_result_notices(data.service, bot, BASE)
+    data.now += timedelta(hours=71)
+    await data.answer(getattr(data, side), answer=answer)
+    await deliver_work_result_notices(data.service, bot, BASE)
+    assert bot.send_message.await_count == 3
+    notice = bot.send_message.await_args.kwargs["text"]
+    assert runtime.LABELS[answer] in notice and "72 часа" in notice
+    data.now += timedelta(hours=72, seconds=-1)
+    await deliver_work_result_notices(data.service, bot, BASE)
+    row = data.rows[data.creator.user_id]
+    assert row["phase"] == "confirming"
+    data.now += timedelta(seconds=1)
+    with pytest.raises(ValueError):
+        await data.answer(
+            data.client if side == "creator" else data.creator, answer="problem"
+        )
+    await deliver_work_result_notices(data.service, bot, BASE)
+    assert row["phase"] == answer
+    assert row["finished_at"] == data.now
+
+
+@pytest.mark.asyncio
+async def test_failed_request_goes_to_review_and_retry_is_fenced():
+    data = Results()
+    bot = telegram()
+    bot.send_message.side_effect = TimeoutError
+    await data.answer(data.creator, answer="worked")
+    await deliver_work_result_notices(data.service, bot, BASE)
+    row = data.rows[data.creator.user_id]
+    old = row["cycle_id"]
+    row.update(financial_assignment_id=None, cycle_client=data.client.user_id)
+    data.now += timedelta(days=5)
+    await deliver_work_result_notices(data.service, bot, BASE)
+    assert row["phase"] == "undelivered"
+    args = (
+        data.order,
+        data.creator.user_id,
+        old,
+        "retry",
+        "Проверено",
+        "admin",
+    )
+    await data.service.review(*args)
+    with pytest.raises(ValueError):
+        await data.service.review(*args)
+    assert row["phase"] == "confirming"
+    assert row["client_sent"] is None
+    await deliver_work_result_notices(data.service, telegram(), BASE)
+    assert row["client_sent"] == data.now
+
+
+@pytest.mark.asyncio
+async def test_max_notice_takes_precedence_and_no_telegram_duplicate(
+    monkeypatch,
+):
+    from ugc_bot.bot.max import work_results
+
+    data = Results()
+    bot = telegram()
+    data.service.config = SimpleNamespace(
+        referral=SimpleNamespace(max_referral_bot_username="example_bot")
+    )
+    row = data.rows[data.creator.user_id]
+    row.update(client_platform="max", client_max="999")
+    notice = AsyncMock(return_value="message")
+    monkeypatch.setattr(work_results, "send_private", notice)
+    await data.answer(data.creator, answer="worked")
+    await deliver_work_result_notices(data.service, bot, BASE)
+    notice.assert_awaited_once()
+    assert notice.await_args.args[1] == "999"
+    assert (
+        notice.await_args.args[3].rows[0][0].max_app_payload
+        == f"work-{data.order.hex}"
+    )
+    bot.send_message.assert_not_awaited()
+    assert row["client_sent"] == data.now
+
+
+@pytest.mark.asyncio
+async def test_conflict_requires_operator_and_preserves_history():
+    data = Results()
+    await data.answer(data.client, answer="worked")
+    await data.answer(data.creator, answer="not_agreed", reason="Нет договора")
+    row = data.rows[data.creator.user_id]
+    row.update(financial_assignment_id=None, cycle_client=data.client.user_id)
+    data.now += timedelta(days=10)
+    await deliver_work_result_notices(data.service, telegram(), BASE)
+    assert row["phase"] == "problem"
+    with pytest.raises(ValueError):
+        await data.answer(data.creator, answer="worked")
+    await data.service.review(
+        data.order,
+        data.creator.user_id,
+        row["cycle_id"],
+        "close",
+        "Отказ подтверждён",
+        "admin",
+    )
+    assert row["phase"] == "silent" and row["creator_reason"] == "Нет договора"

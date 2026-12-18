@@ -378,6 +378,26 @@ async def _resolve_interaction(
     return interaction_id, interaction
 
 
+async def _open_work_results(deps, incoming, order_id):
+    from ugc_bot.bot.max.miniapp import app_keyboard
+
+    if deps.get("order_work_results_service") is None:
+        return False
+    order = await deps["order_service"].get_order(order_id)
+    if not order or order.work_results_enabled is not True:
+        return False
+    client = deps["messenger_client"]
+    await client.answer_callback(callback_id=incoming.callback_id)
+    await client.send_text(
+        chat_id=incoming.chat_id,
+        text="Откройте результаты работ в мини-приложении.",
+        keyboard=app_keyboard(
+            deps.get("config"), "Результаты работ", f"work-{order_id.hex}"
+        ),
+    )
+    return True
+
+
 @router.callback(lambda cb: bool(cb.data and cb.data.startswith("feedback:")))
 async def handle_feedback(
     incoming: IncomingCallback, deps: dict[str, Any]
@@ -442,6 +462,8 @@ async def handle_feedback(
     if interaction is None:
         return
     assert interaction_id is not None
+    if await _open_work_results(deps, incoming, interaction.order_id):
+        return
 
     if status_raw == "no_deal":
         await _handle_feedback_no_deal(

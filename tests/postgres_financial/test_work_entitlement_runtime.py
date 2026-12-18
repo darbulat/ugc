@@ -717,6 +717,42 @@ async def test_one_sided_result_issues_one_bonus_under_concurrent_processing(
                 flow["assignment"], session=session
             )
 
+    assert await finalize() is None
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from ugc_bot.infrastructure.db.models import OrderModel
+    from ugc_bot.infrastructure.db.work_cycles import CYCLES
+
+    async with transactions.transaction() as session:
+        client = await session.scalar(
+            select(OrderModel.advertiser_id).where(
+                OrderModel.order_id == env["order"]
+            )
+        )
+        sent = flow["clock"].at
+        flow["clock"].at += timedelta(hours=72)
+        await session.execute(
+            CYCLES.insert().values(
+                order_id=env["order"],
+                creator_id=flow["creator"],
+                client_id=client,
+                cycle_id=uuid4(),
+                phase="worked",
+                started_at=sent,
+                client_sent=sent,
+                finished_at=flow["clock"].at,
+                snapshot={},
+            )
+        )
+    if assign:
+        await flow["command"]("start", env["client"], 1)
+        with pytest.raises(ValueError, match="collaboration_version_conflict"):
+            await flow["command"](
+                "claim", flow["creator"], 2, evidence="older button"
+            )
     first, repeated = await asyncio.wait_for(
         asyncio.gather(finalize(), finalize()), timeout=10
     )
@@ -732,3 +768,51 @@ async def test_one_sided_result_issues_one_bonus_under_concurrent_processing(
     assert len(earned) == 1
     assert earned[0]["recipient_id"] == flow["partner"]
     assert earned[0]["amount_minor"] == 5000
+
+
+@pytest.mark.asyncio
+async def test_live_round_fences_old_expiry_until_closed_without_bonus(
+    capture_env, monkeypatch
+):
+    from ugc_bot.infrastructure.db.work_cycles import CYCLES
+
+    env = capture_env
+    flow = await start_flow(env, monkeypatch)
+    await process_work_events(env, flow)
+    tm = flow["container"].transaction_manager
+    repo = flow["lifecycle"].repository
+    key = uuid4()
+    async with tm.transaction() as session:
+        await session.execute(
+            CYCLES.insert().values(
+                order_id=env["order"],
+                creator_id=flow["creator"],
+                client_id=env["client"],
+                cycle_id=key,
+                phase="working",
+                started_at=flow["clock"].at,
+                snapshot={},
+            )
+        )
+    flow["clock"].at += timedelta(days=17)
+    async with tm.transaction() as session:
+        due = await repo.list_due(flow["clock"].at, 100, session=session)
+        assert not any(
+            r.collaboration.assignment_id == flow["assignment"] for r in due
+        )
+    with pytest.raises(ValueError, match="collaboration_version_conflict"):
+        await flow["command"](
+            "advance", None, 1, system_actor="collaboration_scheduler"
+        )
+    async with tm.transaction() as session:
+        await session.execute(
+            CYCLES.update()
+            .where(CYCLES.c.cycle_id == key)
+            .values(phase="silent", finished_at=flow["clock"].at)
+        )
+    await flow["command"](
+        "advance", None, 1, system_actor="collaboration_scheduler"
+    )
+    await process_work_events(env, flow)
+    assert wallet(env, flow["partner"])["cancelled_minor"] == 5000
+    assert not any(r["kind"] == "management" for r in obligations(env))

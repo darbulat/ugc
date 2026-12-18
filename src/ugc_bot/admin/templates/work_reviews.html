@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Разбор итогов{% endblock %}
+{% block content %}
+  <h1>Разбор итогов</h1>
+  <section class="card">
+    {% for row in rows %}
+      <p><a href="{{ request.url_for('admin_order_detail', order_id=row.order_id) }}#work-{{ row.creator_id }}">{{ (row.offer_text or 'Заказ')|truncate(75) }}</a>
+      · {{ 'Проверить доставку' if row.phase == 'undelivered' else 'Разобрать ответы' }} · {{ row.started_at.strftime('%d.%m.%Y') }}</p>
+    {% else %}
+      <p>Открытых случаев нет.</p>
+    {% endfor %}
+  </section>
+{% endblock %}

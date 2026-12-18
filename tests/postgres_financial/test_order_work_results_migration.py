@@ -102,3 +102,49 @@ def test_work_results_migrate_only_named_orders_and_keep_report_history(
             )
             with pytest.raises(RuntimeError, match="Cannot remove recorded"):
                 migration.downgrade()
+
+
+def test_cycle_upgrade_preserves_contact_history_and_refuses_loss(
+    financial_pg_engine,
+):
+    migration = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0168_work_cycles"
+    )
+    from ugc_bot.infrastructure.db.contact_checks import CASES
+
+    url = financial_pg_engine.url.set(query={}).render_as_string(
+        hide_password=False
+    )
+    with (
+        isolated_financial_database(
+            url, target_revision="0167_contact_retries"
+        ) as engine,
+        engine.begin() as conn,
+        Operations.context(MigrationContext.configure(conn)),
+    ):
+        # Reproduce the actual pre-upgrade check, including its generated name.
+        migration._outcomes(False)
+        cid = uuid4()
+        conn.execute(
+            CASES.insert().values(
+                id=cid,
+                order_id=uuid4(),
+                creator_id=uuid4(),
+                client_id=uuid4(),
+                source="client",
+                opened_at=datetime.now(UTC),
+                note="history",
+            )
+        )
+        migration.upgrade()
+        migration.downgrade()
+        migration.upgrade()
+        assert (
+            conn.scalar(sa.select(CASES.c.note).where(CASES.c.id == cid))
+            == "history"
+        )
+        conn.execute(
+            CASES.update().where(CASES.c.id == cid).values(outcome="timeout")
+        )
+        with pytest.raises(RuntimeError, match="history_not_empty"):
+            migration.downgrade()

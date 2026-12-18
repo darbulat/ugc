@@ -6,7 +6,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
-from ugc_bot.domain.enums import OrderStatus, UserStatus
+from ugc_bot.domain.enums import OrderStatus
 from ugc_bot.infrastructure.db.collaboration_models import CollaborationModel
 from ugc_bot.infrastructure.db.models import (
     ItemAssignmentModel,
@@ -16,13 +16,13 @@ from ugc_bot.infrastructure.db.models import (
     UserModel,
 )
 from ugc_bot.infrastructure.db.order_result_models import (
-    WORK_RESULT_NOTICES,
     WORK_RESULTS,
 )
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
 from ugc_bot.infrastructure.db.repositories.order_result_contacts import (
     confirmed_order_contacts,
 )
+from ugc_bot.infrastructure.db.work_cycles import CYCLES
 
 
 def _rows(*, actor=None, order_id=None, creator_id=None):
@@ -37,8 +37,26 @@ def _rows(*, actor=None, order_id=None, creator_id=None):
     creator = aliased(UserModel)
     client = aliased(UserModel)
     result = WORK_RESULTS.c
+    # A claim or dispute opened under agreed contract terms has its own
+    # deadlines. Leave it on its original path and do not request new votes.
+    existing = (
+        select(CollaborationModel.assignment_id)
+        .join(
+            ItemAssignmentModel,
+            ItemAssignmentModel.assignment_id
+            == CollaborationModel.assignment_id,
+        )
+        .where(
+            CollaborationModel.order_id == contacts.c.order_id,
+            CollaborationModel.creator_id == contacts.c.creator_id,
+            ItemAssignmentModel.valid_to.is_(None),
+            CollaborationModel.state.not_in(("assigned", "in_progress")),
+        )
+        .exists()
+    )
     statement = (
         select(
+            existing.label("contract_handled"),
             contacts.c.order_id,
             contacts.c.creator_id,
             contacts.c.client_id,
@@ -50,6 +68,23 @@ def _rows(*, actor=None, order_id=None, creator_id=None):
             creator.username.label("creator_name"),
             creator.telegram.label("creator_telegram"),
             creator.telegram_id.label("creator_chat"),
+            creator.max_id.label("creator_max"),
+            creator.messenger_type.label("creator_platform"),
+            client.max_id.label("client_max"),
+            client.messenger_type.label("client_platform"),
+            *[
+                c
+                for c in CYCLES.c
+                if c.name
+                not in (
+                    "order_id",
+                    "creator_id",
+                    "client_id",
+                    "snapshot",
+                    "retired_at",
+                )
+            ],
+            CYCLES.c.client_id.label("cycle_client"),
             creator.status.label("creator_status"),
             client.telegram_id.label("client_chat"),
             client.status.label("client_status"),
@@ -62,6 +97,14 @@ def _rows(*, actor=None, order_id=None, creator_id=None):
         .join(order, order.order_id == contacts.c.order_id)
         .join(creator, creator.user_id == contacts.c.creator_id)
         .join(client, client.user_id == contacts.c.client_id)
+        .outerjoin(
+            CYCLES,
+            and_(
+                CYCLES.c.order_id == contacts.c.order_id,
+                CYCLES.c.creator_id == contacts.c.creator_id,
+                CYCLES.c.retired_at.is_(None),
+            ),
+        )
         .outerjoin(
             WORK_RESULTS,
             and_(
@@ -130,78 +173,69 @@ class OrderWorkResultsRepository:
             )
         )
 
-    async def pending(self, at, *, session, limit=30):
-        cutoff = at - timedelta(days=7)
-        rows = _rows().cte("eligible_order_work_results")
-        notices = WORK_RESULT_NOTICES.c
-        creator_unanswered = or_(
-            rows.c.creator_answer.is_(None), rows.c.creator_answer == "working"
-        )
-        client_unanswered = or_(
-            rows.c.client_answer.is_(None), rows.c.client_answer == "working"
-        )
-        creator_due = and_(
-            rows.c.url.is_(None),
-            creator_unanswered,
-            client_unanswered,
-        )
-        creator_jobs = (
-            select(
-                rows.c.order_id,
-                rows.c.creator_id.label("recipient_id"),
-                rows.c.contact_at.label("contact_at"),
-            )
-            .where(
-                creator_due,
-                rows.c.contact_at <= cutoff,
-                rows.c.creator_status == UserStatus.ACTIVE,
-                rows.c.creator_chat.op("~")(r"^[1-9][0-9]*$"),
-                ~select(notices.order_id)
-                .where(
-                    notices.order_id == rows.c.order_id,
-                    notices.recipient_id == rows.c.creator_id,
-                    notices.audience == "creator",
-                )
-                .exists(),
-            )
-            .order_by(rows.c.contact_at, rows.c.order_id, rows.c.creator_id)
-            .limit(limit)
-        )
-        client_jobs = (
-            select(
-                rows.c.order_id,
-                rows.c.client_id.label("recipient_id"),
-                func.max(rows.c.contact_at).label("contact_at"),
-            )
-            .where(
-                rows.c.order_status == OrderStatus.CLOSED,
-                rows.c.client_status == UserStatus.ACTIVE,
-                rows.c.client_chat.op("~")(r"^[1-9][0-9]*$"),
-                ~select(notices.order_id)
-                .where(
-                    notices.order_id == rows.c.order_id,
-                    notices.recipient_id == rows.c.client_id,
-                    notices.audience == "client",
-                )
-                .exists(),
-            )
-            .group_by(rows.c.order_id, rows.c.client_id)
-            .having(
-                func.max(rows.c.contact_at) <= cutoff,
-                func.count().filter(client_unanswered) > 0,
-            )
-            .order_by("contact_at", rows.c.order_id)
-            .limit(limit)
-        )
+    async def store_cycle(self, row, values, at, *, session):
         db = _session(session)
-        return [
-            dict(row, audience=audience)
-            for audience, query in (
-                ("creator", creator_jobs),
-                ("client", client_jobs),
+        if values["cycle_id"] != row.get("cycle_id"):
+            if row.get("cycle_id"):
+                await db.execute(
+                    update(CYCLES)
+                    .where(CYCLES.c.cycle_id == row["cycle_id"])
+                    .values(retired_at=at)
+                )
+            await db.execute(
+                insert(CYCLES).values(
+                    order_id=row["order_id"],
+                    creator_id=row["creator_id"],
+                    client_id=row["client_id"],
+                    **values,
+                )
             )
-            for row in (await db.execute(query)).mappings()
-        ]
+        else:
+            await db.execute(
+                update(CYCLES)
+                .where(CYCLES.c.cycle_id == row["cycle_id"])
+                .values(**values)
+            )
+
+    async def pending(self, at, *, session, limit=30):
+        rows = _rows().subquery().c
+        due = func.coalesce(rows.next_at, rows.contact_at)
+        query = (
+            select(rows.order_id)
+            .where(
+                rows.financial_assignment_id.is_(None),
+                ~rows.contract_handled,
+                or_(
+                    rows.next_at <= at,
+                    and_(
+                        rows.cycle_id.is_(None),
+                        or_(
+                            rows.contact_at <= at - timedelta(days=7),
+                            rows.creator_answer.is_not(None),
+                            rows.client_answer.is_not(None),
+                        ),
+                    ),
+                ),
+            )
+            .group_by(rows.order_id)
+            .order_by(func.min(due), rows.order_id)
+            .limit(limit)
+        )
+        return (await _session(session).scalars(query)).all()
+
+    async def receipt(self, ids, side, sent_at, *, session):
+        c = CYCLES.c
+        await _session(session).execute(
+            update(CYCLES)
+            .where(
+                c.cycle_id.in_(ids),
+                c.retired_at.is_(None),
+                c.phase.in_(("waiting", "confirming")),
+                c[f"{side}_claim"].is_not(None),
+                c[f"{side}_sent"].is_(None),
+            )
+            .values(**{f"{side}_sent": sent_at, "next_at": sent_at})
+        )
 
     async def pending_financial_results(self, *, session, limit=30):
         result = WORK_RESULTS.c
@@ -239,51 +273,29 @@ class OrderWorkResultsRepository:
                 or_(
                     collab.state.is_(None),
                     collab.state.not_in(
-                        ("success_final", "available", "disputed", "rejected")
+                        (
+                            "success_final",
+                            "available",
+                            "disputed",
+                            "rejected",
+                            "success_claimed",
+                            "unconfirmed_expired",
+                        )
                     ),
                 ),
-                or_(
-                    and_(
-                        result.creator_answer == "worked",
-                        result.client_answer.is_distinct_from("not_agreed"),
-                        result.client_answer.is_distinct_from("problem"),
-                    ),
-                    and_(
-                        result.client_answer == "worked",
-                        result.creator_answer.is_distinct_from("not_agreed"),
-                        result.creator_answer.is_distinct_from("problem"),
-                    ),
-                ),
+                select(CYCLES.c.cycle_id)
+                .where(
+                    CYCLES.c.order_id == result.order_id,
+                    CYCLES.c.creator_id == result.creator_id,
+                    CYCLES.c.client_id == OrderModel.advertiser_id,
+                    CYCLES.c.retired_at.is_(None),
+                    CYCLES.c.phase == "worked",
+                    CYCLES.c.finished_at >= assignment.valid_from,
+                    CYCLES.c.finished_at >= item.captured_at,
+                )
+                .exists(),
             )
             .order_by(item.captured_at, assignment.assignment_id)
             .limit(limit)
         )
         return rows.all()
-
-    async def claim(self, order_id, recipient_id, audience, at, *, session):
-        return await _session(session).scalar(
-            insert(WORK_RESULT_NOTICES)
-            .values(
-                order_id=order_id,
-                recipient_id=recipient_id,
-                audience=audience,
-                claimed_at=at,
-            )
-            .on_conflict_do_nothing()
-            .returning(WORK_RESULT_NOTICES.c.claimed_at)
-        )
-
-    async def acknowledge(
-        self, order_id, recipient_id, audience, message_id, *, session
-    ):
-        notices = WORK_RESULT_NOTICES
-        await _session(session).execute(
-            update(notices)
-            .where(
-                notices.c.order_id == order_id,
-                notices.c.recipient_id == recipient_id,
-                notices.c.audience == audience,
-                notices.c.message_id.is_(None),
-            )
-            .values(message_id=message_id)
-        )

@@ -595,9 +595,7 @@ async def test_withdrawn_draft_and_unfilled_paid_positions(intake_env):
 @pytest.mark.asyncio
 async def test_work_results_for_delivered_positions(intake_env):
     from ugc_bot.bot.telegram.order_work_results import build_work_results
-    from ugc_bot.infrastructure.db.order_result_models import (
-        WORK_RESULT_NOTICES,
-    )
+    from ugc_bot.infrastructure.db.work_cycles import CYCLES
 
     env = intake_env
     summary, oid, interests, customer, bot = await paid_order(
@@ -626,9 +624,7 @@ async def test_work_results_for_delivered_positions(intake_env):
         delivered = await repo.for_order(oid, session=session)
         when = max(row["contact_at"] for row in delivered) + timedelta(days=7)
         pending = await repo.pending(when, session=session)
-        assert sum(job["audience"] == "client" for job in pending) == 1
-        assert sum(job["audience"] == "creator" for job in pending) == 2
-
+        assert oid in pending
     author = interests[0].creator_id
     async with summary.transactions.transaction() as session:
         assert len(await repo.for_order(oid, session=session)) == 2
@@ -644,36 +640,202 @@ async def test_work_results_for_delivered_positions(intake_env):
             url="https://example.test/clip",
             session=session,
         )
-        assert result["state"] == "worked"
-        assert await repo.claim(
-            oid, author, "creator", work.clock.now(), session=session
-        )
+        assert result["state"] == "confirming"
+        assert not await repo.pending_financial_results(session=session)
     async with summary.transactions.transaction() as session:
         view = await work.answer(
             customer, oid, author, answer="worked", session=session
         )
         assert view["state"] == "worked"
         assert view["url"] == "https://example.test/clip"
-        await repo.acknowledge(oid, author, "creator", 123, session=session)
+        assert await repo.pending_financial_results(session=session) == [
+            interests[0].assignment_id
+        ]
+        assert (
+            await session.scalar(
+                select(func.count())
+                .select_from(CYCLES)
+                .where(CYCLES.c.order_id == oid, CYCLES.c.creator_id == author)
+            )
+            == 2
+        )
+
+
+@pytest.mark.asyncio
+async def test_open_orders_resume_old_answers_and_notices_without_backdating(
+    intake_env,
+):
+    import asyncio
+
+    from ugc_bot.bot.telegram.order_work_results import (
+        build_work_results,
+        deliver_work_result_notices,
+    )
+    from ugc_bot.infrastructure.db.order_result_models import (
+        WORK_RESULT_NOTICES,
+        WORK_RESULTS,
+    )
+    from ugc_bot.infrastructure.db.work_cycles import CYCLES
+
+    env = intake_env
+    summary, oid, interests, client, bot = await paid_order(
+        env, interested_creators=3, work_results=True
+    )
+    service = build_work_results(env["config"], summary.transactions)
+    service.clock = clock = env["clock"]
+    repo = service.repository
+    success, extension, silent = (i.creator_id for i in interests)
+    original = clock.now()
+    async with summary.transactions.transaction() as session:
+        await session.execute(
+            WORK_RESULT_NOTICES.insert().values(
+                order_id=oid,
+                recipient_id=client.user_id,
+                audience="client",
+                message_id=1,
+                claimed_at=original,
+            )
+        )
+        for cid, answer in ((success, "worked"), (extension, "working")):
+            await session.execute(
+                WORK_RESULTS.insert().values(
+                    order_id=oid,
+                    creator_id=cid,
+                    creator_answer=answer,
+                    creator_answered_at=original,
+                )
+            )
+    clock.at += timedelta(days=14)
+
+    async def tick():
+        await deliver_work_result_notices(
+            service, bot, "https://bot.example.test"
+        )
+
+    await asyncio.gather(tick(), tick())
+    assert bot.send_message.await_count == 3
+    async with summary.transactions.transaction() as session:
+        assert not await repo.pending_financial_results(session=session)
+        active = await repo.get(oid, success, session=session)
+        assert active["client_sent"] == clock.now()
+        assert active["phase"] == "confirming"
+        assert (await repo.get(oid, extension, session=session))[
+            "creator_answer"
+        ] is None
+        assert await session.scalar(
+            select(CYCLES.c.snapshot).where(
+                CYCLES.c.order_id == oid,
+                CYCLES.c.creator_id == extension,
+                CYCLES.c.retired_at.is_not(None),
+            )
+        ) == {
+            "creator_answer": "working",
+            "creator_answered_at": str(original),
+            "creator_reason": None,
+            "creator_rating": None,
+            "client_answer": None,
+            "client_answered_at": None,
+            "client_reason": None,
+            "client_rating": None,
+            "url": None,
+        }
+        await service.answer(
+            client, oid, extension, answer="working", session=session
+        )
+    clock.at += timedelta(hours=72, seconds=-1)
+    await tick()
+    async with summary.transactions.transaction() as session:
+        assert not await repo.pending_financial_results(session=session)
+    clock.at += timedelta(seconds=1)
+    await asyncio.gather(tick(), tick())
+    async with summary.transactions.transaction() as session:
+        assert await repo.pending_financial_results(session=session) == [
+            interests[0].assignment_id
+        ]
+        assert (await repo.get(oid, silent, session=session))[
+            "phase"
+        ] == "silent"
+        assert (await repo.get(oid, extension, session=session))[
+            "phase"
+        ] == "working"
         assert (
             await session.scalar(
                 select(WORK_RESULT_NOTICES.c.message_id).where(
                     WORK_RESULT_NOTICES.c.order_id == oid
                 )
             )
-            == 123
+            == 1
         )
-        assert await repo.pending_financial_results(session=session) == [
-            interests[0].assignment_id
-        ]
-        assert not await repo.claim(
-            oid, author, "creator", work.clock.now(), session=session
+    clock.at += timedelta(days=4)
+    await tick()
+    assert bot.send_message.await_count == 5
+
+
+@pytest.mark.asyncio
+async def test_rollout_retains_old_pairs_without_new_requests_or_credit(
+    intake_env,
+):
+    from importlib import import_module
+
+    from ugc_bot.application.services.contact_checks import report
+    from ugc_bot.bot.telegram.order_work_results import build_work_results
+    from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
+
+    migration = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0168_work_cycles"
+    )
+    env = intake_env
+    summary, oid, interests, client, _ = await paid_order(
+        env, interested_creators=3, work_results=True
+    )
+    service = build_work_results(env["config"], summary.transactions)
+    service.clock = env["clock"]
+    repo = service.repository
+    success, old, ongoing = (i.creator_id for i in interests)
+    now = service.clock.now()
+    cutoff = now + timedelta(days=2)
+    with env["pg"].begin() as db:
+        db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id == oid)
+            .values(status=OrderStatus.CLOSED, completed_at=now)
         )
-        count = await session.scalar(
-            select(func.count())
-            .select_from(WORK_RESULT_NOTICES)
-            .where(
-                WORK_RESULT_NOTICES.c.order_id == oid,
+        db.execute(
+            WORK_RESULTS.insert().values(
+                order_id=oid,
+                creator_id=success,
+                creator_answer="worked",
+                client_answer="worked",
+                client_rating=5,
+                creator_answered_at=cutoff,
+                client_answered_at=cutoff,
             )
         )
-        assert count == 1
+        db.execute(
+            WORK_RESULTS.insert().values(
+                order_id=oid,
+                creator_id=ongoing,
+                creator_answer="working",
+                creator_answered_at=cutoff,
+            )
+        )
+        migration._archive_history(db, cutoff)
+    service.clock.at = cutoff + timedelta(days=10)
+    requests = await service.prepare(oid)
+    assert {r["creator_id"] for _, rows in requests for r in rows} == {ongoing}
+    async with summary.transactions.transaction() as session:
+        results = {
+            r["creator_id"]: r
+            for r in await service.list(client, oid, session=session)
+        }
+        assert results[old]["state"] == "archive"
+        assert results[success]["state"] == "archive"
+        assert results[success]["rating"] == 5
+        assert results[success]["answer"] == "worked"
+        assert not await repo.pending_financial_results(session=session)
+        with pytest.raises(ValueError):
+            await service.answer(
+                client, oid, success, rating=1, session=session
+            )
+    with pytest.raises(PermissionError):
+        await report(service, oid, old, principal=client)

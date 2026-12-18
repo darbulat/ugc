@@ -1,9 +1,8 @@
-"""A single Telegram prompt for each order side."""
+"""Run paired work requests and handle native Telegram result buttons."""
 
 import asyncio
 import logging
 from base64 import urlsafe_b64decode, urlsafe_b64encode
-from datetime import timedelta
 from re import fullmatch
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -37,10 +36,15 @@ router = Router(name="order_work_results")
 RESULTS_CALLBACK = "wr:list:0"
 PAGE_SIZE = 8
 LABELS = {
+    "archive": "Архив · только просмотр",
+    "contract": "Итог в карточке сотрудничества",
     "worked": "Работа состоялась",
     "working": "Ещё работаем",
     "not_agreed": "Не состоялась",
     "problem": "Нужен разбор",
+    "confirming": "Ждём ответ второй стороны",
+    "silent": "Закрыто без подтверждения",
+    "undelivered": "Нужна проверка доставки",
     "waiting": "Итог пока не отмечен",
 }
 ACTIONS = {"w": "worked", "p": "working", "n": "not_agreed"}
@@ -51,11 +55,14 @@ def build_work_results(config, transactions):
         "postgresql"
     ):
         return None
-    return OrderWorkResults(
+    service = OrderWorkResults(
         OrderWorkResultsRepository(),
         transactions,
         SystemClock(),
     )
+
+    service.config = config
+    return service
 
 
 def work_url(base, order_id, creator_id=None, action=None):
@@ -79,7 +86,7 @@ def _message(base, order_id, audience, row):
     if audience == "client":
         rows = [[_app_button("Открыть итоги заказа", base, order_id)]]
         text = (
-            f"Подбор по заказу «{title}» завершён. "
+            f"Итоги работы по заказу «{title}». "
             "Посмотрите и отметьте результаты по блогерам."
         )
     else:
@@ -89,87 +96,84 @@ def _message(base, order_id, audience, row):
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _claim(service, job):
-    order_id, recipient_id, audience = (
-        job["order_id"],
-        job["recipient_id"],
-        job["audience"],
+def _deadline_text(side, rows):
+    if not any(r["phase"] == "confirming" for r in rows):
+        return " Если за 72 часа никто не ответит, закроем без бонусов."
+    if len(rows) > 1:
+        return (
+            " У вас 72 часа. Для каждого блогера без вашего ответа примем"
+            " его итог. Если оба промолчат, закроем без бонусов."
+        )
+    other = "creator" if side == "client" else "client"
+    answer = rows[0][f"{other}_answer"]
+    return (
+        f" Ответ второй стороны — «{LABELS[answer]}»."
+        " Если за 72 часа вы не ответите, примем этот итог."
     )
-    now = service.clock.now()
-    cutoff = now - timedelta(days=7)
-    repo = service.repository
-    async with service.transactions.transaction() as session:
-        if not await repo.lock_order(order_id, session=session):
-            return None
-        rows = await repo.list(recipient_id, order_id, session=session)
-        if audience == "client":
-            rows = [row for row in rows if row["client_id"] == recipient_id]
-            if (
-                not rows
-                or rows[0]["order_status"] != "closed"
-                or max(row["contact_at"] for row in rows) > cutoff
-                or all(
-                    row["client_answer"] not in (None, "working")
-                    for row in rows
-                )
-            ):
-                return None
-        else:
-            rows = [
-                row
-                for row in rows
-                if row["creator_id"] == recipient_id
-                and row["contact_at"] <= cutoff
-                and row["url"] is None
-                and row["client_answer"] in (None, "working")
-                and row["creator_answer"] in (None, "working")
-            ]
-            if not rows:
-                return None
-        row = rows[0]
-        chat = row[f"{audience}_chat"]
-        if row[f"{audience}_status"] != "active" or not fullmatch(
-            r"[1-9][0-9]*", chat or ""
-        ):
-            return None
-        if not await repo.claim(
-            order_id, recipient_id, audience, now, session=session
-        ):
-            return None
-        return int(chat), row
+
+
+async def _send_request(service, bot, base, side, rows):
+    row = rows[0]
+    oid = row["order_id"]
+    text, markup = _message(base, oid, side, row)
+    text += _deadline_text(side, rows)
+    if row[f"{side}_status"] not in ("active", "pause"):
+        return False
+    if row.get(f"{side}_platform") == "max":
+        from ugc_bot.bot.max.miniapp import app_keyboard
+        from ugc_bot.bot.max.work_results import send_private
+
+        target = row.get(f"{side}_max")
+        config = service.config
+        keyboard = app_keyboard(
+            config, "Открыть итоги заказа", f"work-{oid.hex}"
+        )
+        if not keyboard or not target:
+            return False
+        return bool(await send_private(config, target, text, keyboard))
+    chat = row[f"{side}_chat"]
+    if not fullmatch(r"[1-9][0-9]{0,18}", chat or ""):
+        return False
+    message = await asyncio.wait_for(
+        bot.send_message(
+            chat_id=int(chat), text=text, parse_mode=None, reply_markup=markup
+        ),
+        timeout=45,
+    )
+    return (
+        message.chat.id == int(chat)
+        and type(message.message_id) is int
+        and message.message_id > 0
+    )
 
 
 async def deliver_work_result_notices(service, bot, base):
     async with service.transactions.transaction() as session:
-        jobs = await service.repository.pending(
+        orders = await service.repository.pending(
             service.clock.now(), session=session
         )
-    for job in jobs:
-        prepared = await _claim(service, job)
-        if prepared is None:
-            continue
-        chat, row = prepared
-        text, markup = _message(base, job["order_id"], job["audience"], row)
+    for oid in orders:
         try:
-            message = await bot.send_message(
-                chat_id=chat, text=text, parse_mode=None, reply_markup=markup
-            )
+            jobs = await service.prepare(oid)
         except Exception as error:
-            # An ambiguous Telegram result must not produce a repeat request.
-            logger.warning(
-                "Work result notice unconfirmed: %s", type(error).__name__
-            )
+            logger.warning("Work result preparation: %s", type(error).__name__)
             continue
-        if message.chat.id != chat or type(message.message_id) is not int:
-            continue
-        async with service.transactions.transaction() as session:
-            await service.repository.acknowledge(
-                job["order_id"],
-                job["recipient_id"],
-                job["audience"],
-                message.message_id,
-                session=session,
-            )
+        for side, rows in jobs:
+            try:
+                if not await _send_request(service, bot, base, side, rows):
+                    continue
+            except Exception as error:
+                logger.warning(
+                    "Work result notice unconfirmed: %s", type(error).__name__
+                )
+                continue
+            async with service.transactions.transaction() as session:
+                await service.repository.receipt(
+                    [r["cycle_id"] for r in rows],
+                    side,
+                    service.clock.now(),
+                    session=session,
+                )
 
 
 async def run_work_results(config, container, bot):
@@ -391,7 +395,15 @@ async def _callback_view(service, principal, data, base, *, session):
         )
         if row is None or action != "show":
             raise ValueError("order_work_result_not_found")
+    return _result_view(row, base, order_id, creator_id)
+
+
+def _result_view(row, base, order_id, creator_id):
     text = f"{row['title']}\n{LABELS[row['state']]}"
+    if row["state"] == "confirming":
+        text += f"\nОтвет — {LABELS[row['answer'] or row['other_answer']]}"
+    elif row["state"] == "working":
+        text += ". Повторный запрос через 7 дней."
     if row["role"] == "client":
         text += f"\n{row['creator_name'] or 'Блогер'}"
         if row.get("contact_at"):
@@ -407,6 +419,16 @@ async def _callback_view(service, principal, data, base, *, session):
         )
     if row["url"]:
         buttons.pop(0)
+    if row["state"] in {
+        "archive",
+        "contract",
+        "worked",
+        "not_agreed",
+        "silent",
+        "problem",
+        "undelivered",
+    }:
+        buttons = []
     buttons.append(
         [_app_button("Причина, оценка и детали", base, order_id, creator_id)]
     )

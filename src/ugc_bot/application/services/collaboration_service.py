@@ -305,6 +305,8 @@ class CollaborationService:
             return None
         current = await repo.get(assignment_id, session=session)
         if current is not None and current.collaboration.state in (
+            CollaborationState.SUCCESS_CLAIMED,
+            CollaborationState.UNCONFIRMED_EXPIRED,
             CollaborationState.SUCCESS_FINAL,
             CollaborationState.AVAILABLE,
             CollaborationState.DISPUTED,
@@ -317,7 +319,10 @@ class CollaborationService:
         self._require_current_paid_scope(scope)
         at = utc(self.clock.now())
         if at < max(
-            scope.valid_from, scope.captured_at, evidence["answered_at"]
+            scope.valid_from,
+            scope.captured_at,
+            evidence["answered_at"],
+            evidence["finished_at"],
         ):
             raise ValueError("collaboration_time_conflict")
         return await self._save_direct_result(
