@@ -2,6 +2,9 @@
 
 from ugc_bot.application.native_principal_ports import require_current_principal
 from ugc_bot.domain.publication_results import publication_url
+from ugc_bot.infrastructure.db.repositories.invite_handoff import (
+    public_telegram,
+)
 
 ANSWERS = frozenset(("worked", "working", "not_agreed", "problem"))
 TERMINAL = frozenset(("worked", "not_agreed", "problem"))
@@ -61,6 +64,11 @@ class OrderWorkResults:
             order_id=row["order_id"],
             creator_id=row["creator_id"],
             creator_name=row["creator_name"],
+            creator_telegram=(
+                public_telegram(row.get("creator_telegram"))
+                if side == "client"
+                else None
+            ),
             role=side,
             title=result_title(row),
             url=row["url"],

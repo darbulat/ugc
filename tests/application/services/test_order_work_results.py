@@ -191,6 +191,23 @@ async def test_unknown_telegram_delivery_does_not_repeat_after_restart():
     assert bot.send_message.await_count == 2
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("anna_test", "@anna_test"),
+        (" @Anna_test ", "@Anna_test"),
+        (None, None),
+        ("123456789", None),
+    ],
+)
+def test_result_handle_is_public_and_client_only(raw, expected):
+    results = Results()
+    row = results.rows[results.creator.user_id] | {"creator_telegram": raw}
+    render = results.service.render
+    assert render(row, results.client.user_id)["creator_telegram"] == expected
+    assert render(row, results.creator.user_id)["creator_telegram"] is None
+
+
 @pytest.mark.asyncio
 async def test_both_answers_are_kept_when_they_disagree():
     results = Results()
