@@ -219,3 +219,158 @@ def test_manual_review_requires_admin_and_action_token():
         service.review.assert_awaited_once_with(
             oid, cid, cycle, "retry", "checked", "admin:admin"
         )
+        assert client.post(path).status_code == 400
+        form = dict(decision="retry", note="checked")
+        service.review.side_effect = ValueError("stale")
+        assert client.post(path, data=form).status_code == 409
+        app.state.order_work_results = None
+        assert client.post(path, data=form).status_code == 503
+
+
+def test_work_review_queue_requires_auth_and_forbids_caching():
+    from contextlib import asynccontextmanager
+
+    from starlette.responses import JSONResponse
+
+    db = AsyncMock()
+    result = Mock()
+    result.mappings.return_value.all.return_value = [{"phase": "undelivered"}]
+    db.execute.return_value = result
+
+    @asynccontextmanager
+    async def transaction():
+        yield db
+
+    app = FastAPI()
+    app.state.order_work_results = SimpleNamespace(
+        transactions=SimpleNamespace(transaction=transaction)
+    )
+    templates = Mock()
+    templates.TemplateResponse.side_effect = (
+        lambda request, name, context, headers: JSONResponse(
+            context, headers=headers
+        )
+    )
+    admin.register_work_reviews(
+        app,
+        SimpleNamespace(authenticate=AsyncMock(return_value=True)),
+        AsyncMock(),
+        templates,
+        None,
+    )
+    with TestClient(app) as client:
+        response = client.get("/admin/work-reviews")
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["rows"] == [{"phase": "undelivered"}]
+        assert (
+            templates.TemplateResponse.call_args.args[1] == "work_reviews.html"
+        )
+        app.state.order_work_results = None
+        assert client.get("/admin/work-reviews").json() == {"rows": []}
+        db.execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_private_contact_delivery_uses_one_transport(monkeypatch):
+    from ugc_bot.bot.max import work_results
+    from ugc_bot.bot.telegram.contact_delivery import _send
+
+    telegram = AsyncMock()
+    send = AsyncMock(return_value="receipt")
+    monkeypatch.setattr(
+        work_results.MaxMessengerClient, "send_private_notice", send
+    )
+    with pytest.raises(ValueError, match="max_unavailable"):
+        await work_results.send_private(None, "77", "text", None)
+    config = SimpleNamespace(max_bot=SimpleNamespace(token=""))
+    assert await _send(telegram, ("max", "77"), "text", None, config) == (
+        None,
+        None,
+    )
+    send.assert_awaited_once_with("77", "text", None)
+    telegram.send_message.assert_not_awaited()
+    telegram.send_message.return_value = SimpleNamespace(
+        chat=SimpleNamespace(id=12)
+    )
+    assert await _send(telegram, 11, "text", None) == ("UnexpectedChat", None)
+
+
+@pytest.mark.asyncio
+async def test_max_contact_invalid_identity_or_payload_has_no_side_effect(
+    monkeypatch,
+):
+    from ugc_bot.bot.max import work_results
+
+    save = AsyncMock()
+    monkeypatch.setattr(work_results, "answer", save)
+    messenger = AsyncMock()
+    deps = dict(
+        messenger_client=messenger,
+        user_role_service=SimpleNamespace(
+            get_user=AsyncMock(return_value=None)
+        ),
+    )
+    for payload in ("cc:broken", f"cc:final:no:{uuid4()}"):
+        cb = SimpleNamespace(
+            callback_id="cb",
+            user=SimpleNamespace(external_id="77"),
+            data=payload,
+        )
+        await work_results.contact_reply(cb, deps)
+        assert (
+            "недоступна" in messenger.answer_callback.await_args.kwargs["text"]
+        )
+    save.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_max_legacy_feedback_only_redirects_for_enabled_orders():
+    from ugc_bot.bot.max.handlers.feedback import _open_work_results
+
+    client = AsyncMock()
+    order_id = uuid4()
+    cb = SimpleNamespace(chat_id="chat", callback_id="cb")
+    cfg = SimpleNamespace(
+        referral=SimpleNamespace(max_referral_bot_username="example_bot")
+    )
+    deps = dict(messenger_client=client, order_service=AsyncMock(), config=cfg)
+    assert not await _open_work_results(deps, cb, order_id)
+    deps["order_work_results_service"] = object()
+    deps["order_service"].get_order.return_value = SimpleNamespace(
+        work_results_enabled=False
+    )
+    assert not await _open_work_results(deps, cb, order_id)
+    client.send_text.assert_not_awaited()
+    deps["order_service"].get_order.return_value.work_results_enabled = True
+    assert await _open_work_results(deps, cb, order_id)
+    client.answer_callback.assert_awaited_once_with(callback_id="cb")
+    keyboard = client.send_text.await_args.kwargs["keyboard"]
+    assert keyboard.rows[0][0].max_app_payload == f"work-{order_id.hex}"
+
+
+@pytest.mark.asyncio
+async def test_contact_loop_without_db_and_after_timeout(
+    monkeypatch,
+):
+    import asyncio
+
+    config = SimpleNamespace(
+        order=SimpleNamespace(order_review_duty_admin_id=None),
+        admin=SimpleNamespace(admin_base_url=""),
+    )
+    container = SimpleNamespace(transaction_manager=object())
+    service = SimpleNamespace()
+    monkeypatch.setattr(
+        bot, "build_work_results", Mock(side_effect=[None, service])
+    )
+    send = AsyncMock(side_effect=[TimeoutError(), asyncio.CancelledError()])
+    monkeypatch.setattr(bot, "deliver", send)
+    wait = AsyncMock()
+    monkeypatch.setattr(bot.asyncio, "sleep", wait)
+    await bot.contact_loop(config, container, None)
+    send.assert_not_awaited()
+    with pytest.raises(asyncio.CancelledError):
+        await bot.contact_loop(config, container, None)
+    assert send.await_count == 2
+    assert service.config is config
+    wait.assert_awaited_once_with(30)
