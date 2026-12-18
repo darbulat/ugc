@@ -103,7 +103,7 @@ async def test_admin_result_preserves_actual_position_and_partner(
             return
         if outcome == "sent":
             assert [r.status_code for r in result.history] == [303]
-            assert "Контакт отправлен заказчице в Telegram" in result.text
+            assert "Контакт отправлен заказчику в Telegram" in result.text
             assert "Позиция №1 из 10 · Тестовый автор" in result.text
             assert "Добавить следующего креатора · №2" in result.text
             client.get(str(result.url))

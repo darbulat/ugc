@@ -159,7 +159,7 @@ def test_success_receipt_prominently_shows_position_and_opens_clean_next_form(
     open_form(page, root, html)
     receipt = page.locator("#invite-result")
     expect(receipt).to_be_visible()
-    expect(receipt).to_contain_text("Контакт отправлен заказчице в Telegram")
+    expect(receipt).to_contain_text("Контакт отправлен заказчику в Telegram")
     expect(receipt).to_contain_text("Позиция №4 из 10 · Мила Ужегова")
     expect(page.locator("#invite-creator-form")).to_have_count(0)
     page.route(

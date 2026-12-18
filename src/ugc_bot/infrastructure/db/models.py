@@ -46,6 +46,7 @@ from ugc_bot.domain.enums import (
     UserStatus,
     WorkFormat,
 )
+from ugc_bot.domain.feedback import MAX_SERVICE_RATING, MIN_SERVICE_RATING
 from ugc_bot.infrastructure.db import (
     browser_checkout_models as _browser_checkout_models,  # noqa: F401
 )
@@ -900,7 +901,11 @@ class PaymentModel(Base):
 
 
 class NpsResponseModel(Base):
-    """NPS response ORM model (user rating after feedback)."""
+    """Service ratings and survey responses, including historical records."""
+
+    @classmethod
+    def is_service_rating(cls) -> sa.ColumnElement[bool]:
+        return cls.score.between(MIN_SERVICE_RATING, MAX_SERVICE_RATING)
 
     __tablename__ = "nps_responses"
 

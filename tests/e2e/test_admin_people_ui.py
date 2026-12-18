@@ -258,6 +258,9 @@ def people_records(request):
                 NpsResponseModel(
                     user_id=creator_id, score=4, comment="Удобная платформа"
                 ),
+                NpsResponseModel(
+                    user_id=creator_id, score=0, comment="Ответ на опрос"
+                ),
                 OfferDispatchModel(
                     order_id=order_id, blogger_id=creator_id, accepted=True
                 ),
@@ -360,9 +363,10 @@ def test_directory_filters_and_profile_history(
     expect(
         page.locator("#feedback").get_by_text("Уложились в срок")
     ).to_be_visible()
-    expect(
-        page.locator("#nps").get_by_text("Удобная платформа")
-    ).to_be_visible()
+    ratings = page.locator("#nps")
+    expect(ratings.get_by_text("Оценки сервиса")).to_be_visible()
+    expect(ratings.get_by_text("Удобная платформа")).to_be_visible()
+    expect(ratings.get_by_text("Ответ на опрос")).to_have_count(0)
     expect(
         page.locator("#complaints").get_by_text("Подал жалобу на")
     ).to_be_visible()
@@ -379,6 +383,20 @@ def test_directory_filters_and_profile_history(
             "document.documentElement.scrollWidth <= innerWidth"
         )
         page.get_by_role("link", name=creator_name).click()
+
+    page.goto(f"{base_url}/admin/nps-response-model/list")
+    expect(page.get_by_text("Ответ на опрос", exact=True).first).to_be_visible()
+    expect(
+        page.get_by_text("Удобная платформа", exact=True).first
+    ).to_be_visible()
+    page.goto(f"{base_url}/admin/nps-response-model/list?response_type=survey")
+    expect(page.get_by_text("Опрос", exact=True).first).to_be_visible()
+    expect(page.get_by_text("Удобная платформа", exact=True)).to_have_count(0)
+    page.goto(f"{base_url}/admin/nps-response-model/list?response_type=rating")
+    expect(
+        page.get_by_text("Удобная платформа", exact=True).first
+    ).to_be_visible()
+    expect(page.get_by_text("Ответ на опрос", exact=True)).to_have_count(0)
 
 
 @pytest.mark.e2e

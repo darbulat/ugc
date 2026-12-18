@@ -5,6 +5,11 @@ from typing import Optional
 from uuid import UUID
 
 from ugc_bot.application.ports import NpsRepository, TransactionManager
+from ugc_bot.domain.feedback import (
+    MAX_SERVICE_RATING,
+    MIN_SERVICE_RATING,
+    SURVEY_SCORE,
+)
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
 
@@ -22,8 +27,27 @@ class NpsService:
         comment: Optional[str] = None,
         session: object | None = None,
     ) -> None:
-        """Save NPS score for a user."""
+        """Record a service rating from either messenger."""
+        if (
+            type(score) is not int
+            or not MIN_SERVICE_RATING <= score <= MAX_SERVICE_RATING
+        ):
+            raise ValueError("invalid_service_rating")
+        await self._save_response(user_id, score, comment, session)
 
+    async def save_survey_answer(
+        self, user_id: UUID, answer: str | None, session: object | None = None
+    ) -> None:
+        """Keep old survey buttons and stored answers compatible."""
+        await self._save_response(user_id, SURVEY_SCORE, answer, session)
+
+    async def _save_response(
+        self,
+        user_id: UUID,
+        score: int,
+        comment: str | None,
+        session: object | None,
+    ) -> None:
         if session is not None:
             await self.nps_repo.save(user_id, score, comment, session=session)
             return

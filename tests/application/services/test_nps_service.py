@@ -108,3 +108,25 @@ async def test_nps_service_exists_for_user_with_session() -> None:
     await service.save(user_id, 5, session=fake_session)
 
     assert await service.exists_for_user(user_id, session=fake_session) is True
+
+
+@pytest.mark.asyncio
+async def test_survey_and_rating_are_independent(fake_tm) -> None:
+    repo = InMemoryNpsRepository()
+    service = NpsService(repo, fake_tm)
+    user = UUID(int=1)
+    await service.save_survey_answer(user, "telegram")
+    assert not await service.exists_for_user(user)
+    await service.save(user, 1)
+    await service.save_survey_answer(user, None, session=object())
+    assert await service.exists_for_user(user)
+    assert repo.scores[user] == [(0, "telegram"), (1, None), (0, None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("score", [-1, 0, 6, True])
+async def test_invalid_ratings_cannot_create_survey_answers(score) -> None:
+    repo = InMemoryNpsRepository()
+    with pytest.raises(ValueError, match="invalid_service_rating"):
+        await NpsService(repo).save(UUID(int=2), score)
+    assert not repo.scores

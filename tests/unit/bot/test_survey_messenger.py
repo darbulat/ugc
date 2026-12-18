@@ -42,8 +42,10 @@ async def _make_user(
 
 
 @pytest.mark.asyncio
-async def test_survey_telegram_saves_nps_and_answers(event_adapter) -> None:
-    """Pressing 'остаёмся в Telegram' saves NPS(score=0, comment='telegram')."""
+async def test_survey_telegram_records_choice_and_responds(
+    event_adapter,
+) -> None:
+    """Keep the original survey response without recording a rating."""
     user_service, nps_repo, nps_service = await _make_user("1")
     client = FakeMessengerClient()
     message = FakeMessage(user=FakeUser(1, "t", "T"))
@@ -63,13 +65,14 @@ async def test_survey_telegram_saves_nps_and_answers(event_adapter) -> None:
     assert user is not None
     saved = nps_repo.scores.get(user.user_id)
     assert saved == [(0, "telegram")]
+    assert not await nps_service.exists_for_user(user.user_id)
     assert len(message.edit_reply_markup_calls) == 1
     assert len(callback.answers) == 1
 
 
 @pytest.mark.asyncio
-async def test_survey_max_saves_nps_and_answers(event_adapter) -> None:
-    """Pressing 'переходим в MAX' saves NPS(score=0, comment='MAX')."""
+async def test_survey_max_records_choice_and_responds(event_adapter) -> None:
+    """Keep the original survey response without recording a rating."""
     user_service, nps_repo, nps_service = await _make_user("2")
     client = FakeMessengerClient()
     message = FakeMessage(user=FakeUser(2, "t", "T"))
@@ -89,6 +92,7 @@ async def test_survey_max_saves_nps_and_answers(event_adapter) -> None:
     assert user is not None
     saved = nps_repo.scores.get(user.user_id)
     assert saved == [(0, "MAX")]
+    assert not await nps_service.exists_for_user(user.user_id)
     assert len(message.edit_reply_markup_calls) == 1
     assert len(callback.answers) == 1
 
@@ -125,8 +129,8 @@ async def test_survey_other_sets_fsm_and_prompts(event_adapter) -> None:
 
 
 @pytest.mark.asyncio
-async def test_survey_other_text_saves_nps_and_clears_state() -> None:
-    """Typing a custom messenger saves NPS with that text and clears FSM."""
+async def test_survey_other_text_saves_answer_and_clears_state() -> None:
+    """Typing a custom messenger saves the answer and clears FSM."""
     user_service, nps_repo, nps_service = await _make_user("4")
     user = await user_service.get_user("4", MessengerType.TELEGRAM)
     assert user is not None
@@ -140,6 +144,7 @@ async def test_survey_other_text_saves_nps_and_clears_state() -> None:
 
     saved = nps_repo.scores.get(user.user_id)
     assert saved == [(0, "WhatsApp")]
+    assert not await nps_service.exists_for_user(user.user_id)
     assert state.cleared
 
 
@@ -159,6 +164,7 @@ async def test_survey_other_text_strips_whitespace() -> None:
 
     saved = nps_repo.scores.get(user.user_id)
     assert saved == [(0, None)]
+    assert not await nps_service.exists_for_user(user.user_id)
 
 
 @pytest.mark.asyncio
@@ -288,8 +294,10 @@ async def test_get_user_returns_none_for_empty_external_id(
 
 
 @pytest.mark.asyncio
-async def test_survey_own_app_saves_nps_and_answers(event_adapter) -> None:
-    """Pressing 'своё приложение' saves NPS(score=0, comment='own_app')."""
+async def test_survey_own_app_records_choice_and_responds(
+    event_adapter,
+) -> None:
+    """Keep the original survey response without recording a rating."""
     user_service, nps_repo, nps_service = await _make_user("10")
     client = FakeMessengerClient()
     message = FakeMessage(user=FakeUser(10, "t", "T"))
@@ -309,6 +317,7 @@ async def test_survey_own_app_saves_nps_and_answers(event_adapter) -> None:
     assert user is not None
     saved = nps_repo.scores.get(user.user_id)
     assert saved == [(0, "own_app")]
+    assert not await nps_service.exists_for_user(user.user_id)
     assert len(message.edit_reply_markup_calls) == 1
     assert len(callback.answers) == 1
 

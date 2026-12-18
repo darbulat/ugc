@@ -360,7 +360,7 @@ async def user_card_history(
         select(NpsResponseModel)
         .where(
             NpsResponseModel.user_id == user_id,
-            NpsResponseModel.score.between(1, 5),
+            NpsResponseModel.is_service_rating(),
         )
         .order_by(NpsResponseModel.created_at.desc(), NpsResponseModel.id)
     )

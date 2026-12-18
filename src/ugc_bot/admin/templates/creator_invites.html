@@ -32,7 +32,7 @@
   {% if handoff %}
     <section id="invite-result" class="invite-outcome" role="status" aria-live="polite" tabindex="-1">
       <span class="invite-success-icon" aria-hidden="true">✓</span>
-      <p class="invite-eyebrow">Готово</p><h2>Контакт отправлен заказчице в Telegram</h2>
+      <p class="invite-eyebrow">Готово</p><h2>Контакт отправлен заказчику в Telegram</h2>
       <p class="invite-sent-person">Позиция №{{ handoff.ordinal }} из {{ needed }} · {{ handoff.creator_name or ('@' ~ handoff.instagram) }}</p>
       <p>Ручная передача учтена в заказе.</p>
       <div class="invite-actions">

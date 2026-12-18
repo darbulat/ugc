@@ -74,7 +74,7 @@ async def on_survey_telegram(
     if user is None:
         await callback.answer()
         return
-    await nps_service.save(user.user_id, score=0, comment="telegram")
+    await nps_service.save_survey_answer(user.user_id, "telegram")
     await _remove_inline_keyboard(callback)
     await callback.answer(_THANK_YOU)
 
@@ -93,7 +93,7 @@ async def on_survey_own_app(
     if user is None:
         await callback.answer()
         return
-    await nps_service.save(user.user_id, score=0, comment="own_app")
+    await nps_service.save_survey_answer(user.user_id, "own_app")
     await _remove_inline_keyboard(callback)
     await callback.answer(_THANK_YOU)
 
@@ -112,7 +112,7 @@ async def on_survey_max(
     if user is None:
         await callback.answer()
         return
-    await nps_service.save(user.user_id, score=0, comment="MAX")
+    await nps_service.save_survey_answer(user.user_id, "MAX")
     await _remove_inline_keyboard(callback)
     await callback.answer(_THANK_YOU)
 
@@ -152,6 +152,6 @@ async def on_survey_other_text(
         return
     user_id = UUID(user_id_raw)
     text = (message.text or "").strip() or None
-    await nps_service.save(user_id, score=0, comment=text)
+    await nps_service.save_survey_answer(user_id, text)
     await state.clear()
     await message.answer(_THANK_YOU)

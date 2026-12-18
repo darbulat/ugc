@@ -77,6 +77,7 @@ from ugc_bot.domain.enums import (
     PayoutRequestStatus,
     RejectionReason,
 )
+from ugc_bot.domain.feedback import MAX_SERVICE_RATING, MIN_SERVICE_RATING
 from ugc_bot.infrastructure.memory_identity_history import (
     InMemoryCreatorIdentityHistoryRepository,
 )
@@ -1477,7 +1478,10 @@ class InMemoryNpsRepository(NpsRepository):
         self, user_id: UUID, session: object | None = None
     ) -> bool:
         """Check if user already gave NPS."""
-        return user_id in self.scores and len(self.scores[user_id]) > 0
+        return any(
+            MIN_SERVICE_RATING <= score <= MAX_SERVICE_RATING
+            for score, _ in self.scores.get(user_id, [])
+        )
 
 
 @dataclass

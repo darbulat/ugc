@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 
+from ugc_bot.admin.creator_transfers import STATES as TRANSFER_LABELS
 from ugc_bot.admin.order_progress import load_async_order_progress
 from ugc_bot.admin.order_summary import (
     financial_positions,
@@ -212,6 +213,7 @@ def creator_workspace(
             )
             for key, label in FILTERS
         ],
+        transfer_labels=TRANSFER_LABELS,
         transfer_count=transfers["count"] if transfers else None,
         reserve_count=counts["reserve"],
         manual_count=transfers.get("manual_count", 0) if transfers else 0,
