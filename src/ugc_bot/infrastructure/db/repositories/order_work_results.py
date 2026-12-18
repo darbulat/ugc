@@ -48,6 +48,7 @@ def _rows(*, actor=None, order_id=None, creator_id=None):
             order.creator_offer_card,
             order.offer_text,
             creator.username.label("creator_name"),
+            creator.telegram.label("creator_telegram"),
             creator.telegram_id.label("creator_chat"),
             creator.status.label("creator_status"),
             client.telegram_id.label("client_chat"),

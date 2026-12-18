@@ -1083,6 +1083,7 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
                 "creator_id": creator,
                 "role": "client",
                 "creator_name": "Анна",
+                "creator_telegram": "@anna_test",
                 "title": "Восстанавливающий шампунь",
                 "url": "https://example.test/clip",
                 "state": "worked",
@@ -1097,7 +1098,9 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
     expect(
         card.get_by_role("heading", name="Восстанавливающий шампунь")
     ).to_be_visible()
-    expect(card.get_by_role("heading", name="Анна")).to_be_visible()
+    expect(
+        card.get_by_role("heading", name="Анна @anna_test", exact=True)
+    ).to_be_visible()
     expect(card.get_by_role("link", name="Открыть материал")).to_have_attribute(
         "href", "https://example.test/clip"
     )
@@ -1108,6 +1111,9 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
     card.get_by_role("button", name="Принять работу", exact=True).click()
     card.get_by_role("button", name="Принять работу", exact=True).last.click()
     expect(card.get_by_role("button", name="5", exact=True)).to_be_visible()
+    expect(
+        card.get_by_role("heading", name="Анна @anna_test", exact=True)
+    ).to_be_visible()
     assert network.answer_calls == ["worked"]
     assert not errors
 

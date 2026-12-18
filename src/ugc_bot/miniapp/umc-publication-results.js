@@ -165,7 +165,15 @@
   function card(row, action) {
     var section = node('section');
     section.className = 'umc-order-card';
-    section.append(node('h2', row.role === 'client' ? row.creator_name || 'Блогер' : row.title));
+    var heading = row.title;
+    if (row.role === 'client') {
+      heading = row.creator_name || 'Блогер';
+      var handle = row.creator_telegram;
+      if (handle && !heading.toLowerCase().split(/\s+/).includes(handle.toLowerCase())) {
+        heading += ' ' + handle;
+      }
+    }
+    section.append(node('h2', heading));
     if (row.role === 'client' && row.contact_at) {
       section.append(node('small', 'Контакт передан ' + new Date(row.contact_at).toLocaleString('ru-RU')));
     }
