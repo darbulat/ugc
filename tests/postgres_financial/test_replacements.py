@@ -473,6 +473,20 @@ async def test_actual_success_event_forbids_replacement_after_request(
     work = CollaborationService(
         SqlAlchemyCollaborationRepository(), SystemClock()
     )
+    # This fixture deliberately runs before work rounds exist. The original
+    # deadlines must remain readable without enabling direct confirmation.
+    async with env["factory"].begin() as db:
+        assert (
+            await db.scalar(text("SELECT to_regclass('order_work_cycles')"))
+            is None
+        )
+        await work.repository.list_due(SystemClock().now(), 10, session=db)
+        assert (
+            await work.record_direct_work_result(
+                interests[0].assignment_id, session=db
+            )
+            is None
+        )
     for version, (action, actor, extra) in enumerate(
         (
             (

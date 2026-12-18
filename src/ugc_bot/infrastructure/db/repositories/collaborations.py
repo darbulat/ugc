@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from sqlalchemy import exists, insert, or_, select, update
+from sqlalchemy import exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ugc_bot.application.collaboration_ports import (
@@ -41,6 +41,11 @@ from ugc_bot.infrastructure.db.repositories.financial_items import _session
 from ugc_bot.infrastructure.db.work_cycles import CYCLES
 
 
+async def _has_rounds(db):
+    """Contract commands also run against pre-0168 financial schemas."""
+    return await db.scalar(select(func.to_regclass(CYCLES.name))) is not None
+
+
 def _current_round(oid, cid):
     return select(CYCLES.c.phase).where(
         CYCLES.c.order_id == oid,
@@ -54,6 +59,8 @@ async def _check_round(db, event_type, oid, cid):
     # a review or a seven-day extension. Hold maturation remains independent.
     action = event_type.removeprefix("financial.collaboration.")
     if action not in ("success_claimed", "confirmation_requested", "expired"):
+        return
+    if not await _has_rounds(db):
         return
     phase = await db.scalar(_current_round(oid, cid))
     if phase and not (
@@ -344,11 +351,13 @@ class SqlAlchemyCollaborationRepository:
         )
 
     async def direct_work_result(self, scope, *, session):
+        from ugc_bot.domain.work_completion import WINDOW
         from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
 
+        if not await _has_rounds(_session(session)):
+            return None
         result = WORK_RESULTS
         c = CYCLES.c
-        from ugc_bot.domain.work_completion import WINDOW
 
         row = (
             (
@@ -515,7 +524,23 @@ class SqlAlchemyCollaborationRepository:
     async def list_due(self, at, limit, *, session):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("invalid_batch_limit")
-        payloads = await _session(session).scalars(
+        db = _session(session)
+        eligible = (
+            or_(
+                CollaborationModel.state.not_in(("assigned", "in_progress")),
+                ~_current_round(
+                    CollaborationModel.order_id,
+                    CollaborationModel.creator_id,
+                )
+                .where(
+                    CYCLES.c.phase.not_in(("not_agreed", "silent", "archive"))
+                )
+                .exists(),
+            )
+            if await _has_rounds(db)
+            else True
+        )
+        payloads = await db.scalars(
             select(CollaborationModel.record_payload)
             .join(
                 ItemAssignmentModel,
@@ -524,21 +549,7 @@ class SqlAlchemyCollaborationRepository:
             )
             .where(
                 CollaborationModel.next_transition_at <= at,
-                or_(
-                    CollaborationModel.state.not_in(
-                        ("assigned", "in_progress")
-                    ),
-                    ~_current_round(
-                        CollaborationModel.order_id,
-                        CollaborationModel.creator_id,
-                    )
-                    .where(
-                        CYCLES.c.phase.not_in(
-                            ("not_agreed", "silent", "archive")
-                        )
-                    )
-                    .exists(),
-                ),
+                eligible,
                 ItemAssignmentModel.valid_to.is_(None),
             )
             .order_by(
