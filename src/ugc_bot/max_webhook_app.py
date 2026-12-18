@@ -44,6 +44,7 @@ from ugc_bot.bot.max.handlers.start import router as start_router
 from ugc_bot.bot.max.handlers.support_chat import router as support_chat_router
 from ugc_bot.bot.max.middleware import resolve_locale
 from ugc_bot.bot.max.router import MaxRouter
+from ugc_bot.bot.max.work_results import router as work_router
 from ugc_bot.config import load_config
 from ugc_bot.container import Container
 from ugc_bot.domain.enums import MessengerType
@@ -66,6 +67,7 @@ from ugc_bot.readiness import readiness_response
 logger = logging.getLogger(__name__)
 
 max_router = MaxRouter()
+max_router.include(work_router)
 max_router.include(start_router)
 max_router.include(support_chat_router)
 max_router.include(adv_reg_router)
@@ -116,6 +118,11 @@ async def _lifespan(app: FastAPI):
     bot_services: dict = dict(container.build_bot_services())
     transactions = bot_services.get("transaction_manager")
     if transactions is not None:
+        from ugc_bot.bot.telegram.order_work_results import build_work_results
+
+        work = build_work_results(config, transactions)
+        if work is not None:
+            bot_services["order_work_results_service"] = work
         from ugc_bot.infrastructure.db.legal_evidence import (
             LegalEvidence,
         )

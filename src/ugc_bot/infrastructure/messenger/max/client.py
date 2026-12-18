@@ -213,6 +213,27 @@ class MaxMessengerClient(MessengerClient):
     ) -> dict:
         return await self._request("PUT", path, json_body, params=params)
 
+    async def send_private_notice(
+        self, user_id: str, text: str, keyboard: Keyboard | None
+    ) -> str:
+        """One private attempt. A timeout is not evidence of delivery."""
+        body: dict[str, Any] = {"text": text}
+        if keyboard:
+            body["attachments"] = [_build_inline_keyboard(keyboard)]
+        response = await self._request(
+            "POST", "/messages", body, params={"user_id": user_id}, attempts=1
+        )
+        message = response.get("message", {})
+        mid = message.get("body", {}).get("mid")
+        recipient = message.get("recipient", {}).get("user_id")
+        if (
+            not isinstance(mid, str)
+            or not mid
+            or (recipient is not None and str(recipient) != user_id)
+        ):
+            raise ValueError("private_notice_unconfirmed")
+        return mid
+
     async def send_text(
         self,
         *,

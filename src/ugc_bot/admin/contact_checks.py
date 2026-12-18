@@ -19,6 +19,80 @@ from ugc_bot.infrastructure.db.repositories.order_result_contacts import (
 )
 
 
+def register_work_reviews(app, auth, require_action_token, templates, config):
+    from ugc_bot.domain.work_completion import REVIEW
+    from ugc_bot.infrastructure.db.work_cycles import CYCLES
+
+    @app.get("/admin/work-reviews")
+    async def work_reviews(request: Request):
+        if not await auth.authenticate(request):
+            return admin_login_redirect(request)
+        service = request.app.state.order_work_results
+        rows = []
+        if service:
+            c = CYCLES.c
+            async with service.transactions.transaction() as db:
+                rows = (
+                    (
+                        await db.execute(
+                            select(
+                                c.order_id,
+                                c.creator_id,
+                                c.phase,
+                                c.started_at,
+                                OrderModel.offer_text,
+                            )
+                            .join(OrderModel, OrderModel.order_id == c.order_id)
+                            .where(c.phase.in_(REVIEW), c.retired_at.is_(None))
+                            .order_by(c.started_at)
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+        return templates.TemplateResponse(
+            request,
+            "work_reviews.html",
+            {"rows": rows},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post(
+        "/admin/orders/{order_id}/creators/{creator_id}/review/{cycle_id}"
+    )
+    async def review_work(
+        request: Request, order_id: UUID, creator_id: UUID, cycle_id: UUID
+    ):
+        if not await auth.authenticate(request):
+            return admin_login_redirect(request)
+        await require_action_token(request)
+        form = await request.form()
+        action, note = form.get("decision"), form.get("note")
+        if not isinstance(action, str) or not isinstance(note, str):
+            raise HTTPException(400, "Укажите решение и причину.")
+        service = request.app.state.order_work_results
+        if not service:
+            raise HTTPException(503, "Итоги недоступны.")
+        try:
+            await service.review(
+                order_id,
+                creator_id,
+                cycle_id,
+                action,
+                note,
+                f"admin:{config.admin.admin_username}",
+            )
+        except ValueError:
+            raise HTTPException(
+                409, "Проверьте итог и причину решения."
+            ) from None
+        return RedirectResponse(
+            str(request.url_for("admin_order_detail", order_id=order_id))
+            + "#work-results",
+            status_code=303,
+        )
+
+
 def register_contact_checks(app, auth, require_action_token):
     @app.post("/admin/orders/{order_id}/creators/{creator_id}/contact")
     async def admin_contact_report(
@@ -56,6 +130,7 @@ def case_entry(row, jobs):
     label = {
         "resolved": "Связь восстановлена",
         "refused": "Блогер отказался",
+        "timeout": "Закрыто без санкций · заказчик не ответил",
         "no_answer": "Заказчик подтвердил отсутствие ответа",
     }.get(status, "Проверяем связь")
     details = [
@@ -97,13 +172,15 @@ def summarize(entries):
         ("low", "Низкие оценки"),
         ("problem", "Замечания"),
         ("pending", "Без подтверждения"),
+        ("timeout", "Закрыто без санкций"),
         ("archive", "Прошлые отзывы"),
     ]:
         n = len({e["order_id"] for e in entries if e["kind"] == kind})
         if n:
             counts.append(f"{label} · {n}")
     alert = any(
-        e["kind"] not in ("resolved", "pending", "archive") for e in entries
+        e["kind"] not in ("resolved", "pending", "archive", "timeout")
+        for e in entries
     )
     summary = " · ".join(counts) or "Связь восстановлена"
     return dict(

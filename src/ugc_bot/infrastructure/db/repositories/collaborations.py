@@ -2,7 +2,7 @@
 
 from dataclasses import asdict
 
-from sqlalchemy import exists, insert, select, update
+from sqlalchemy import exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ugc_bot.application.collaboration_ports import (
@@ -38,6 +38,35 @@ from ugc_bot.infrastructure.db.models import (
     UserModel,
 )
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
+from ugc_bot.infrastructure.db.work_cycles import CYCLES
+
+
+async def _has_rounds(db):
+    """Contract commands also run against pre-0168 financial schemas."""
+    return await db.scalar(select(func.to_regclass(CYCLES.name))) is not None
+
+
+def _current_round(oid, cid):
+    return select(CYCLES.c.phase).where(
+        CYCLES.c.order_id == oid,
+        CYCLES.c.creator_id == cid,
+        CYCLES.c.retired_at.is_(None),
+    )
+
+
+async def _check_round(db, event_type, oid, cid):
+    # Recheck after the order lock. A stale claim or expiry must not bypass
+    # a review or a seven-day extension. Hold maturation remains independent.
+    action = event_type.removeprefix("financial.collaboration.")
+    if action not in ("success_claimed", "confirmation_requested", "expired"):
+        return
+    if not await _has_rounds(db):
+        return
+    phase = await db.scalar(_current_round(oid, cid))
+    if phase and not (
+        action == "expired" and phase in ("silent", "not_agreed", "archive")
+    ):
+        raise ValueError("collaboration_version_conflict")
 
 
 class SqlAlchemyCollaborationRepository:
@@ -322,17 +351,31 @@ class SqlAlchemyCollaborationRepository:
         )
 
     async def direct_work_result(self, scope, *, session):
-        from ugc_bot.application.services.order_work_results import result_state
+        from ugc_bot.domain.work_completion import WINDOW
         from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
 
+        if not await _has_rounds(_session(session)):
+            return None
         result = WORK_RESULTS
+        c = CYCLES.c
+
         row = (
             (
                 await _session(session).execute(
-                    select(result)
+                    select(result, c.client_sent, c.creator_sent, c.finished_at)
+                    .join(
+                        CYCLES,
+                        (c.order_id == result.c.order_id)
+                        & (c.creator_id == result.c.creator_id),
+                    )
                     .where(
                         result.c.order_id == scope.order_id,
                         result.c.creator_id == scope.creator_id,
+                        c.client_id == scope.client_id,
+                        c.retired_at.is_(None),
+                        c.phase == "worked",
+                        c.finished_at >= scope.valid_from,
+                        c.finished_at >= scope.captured_at,
                     )
                     .with_for_update()
                 )
@@ -343,7 +386,10 @@ class SqlAlchemyCollaborationRepository:
         if (
             row is None
             or row["financial_assignment_id"] is not None
-            or result_state(row) != "worked"
+            or any(
+                row[f"{s}_answer"] not in (None, "worked")
+                for s in ("client", "creator")
+            )
         ):
             return None
         confirmations = [
@@ -357,7 +403,19 @@ class SqlAlchemyCollaborationRepository:
         if not confirmations:
             return None
         at, actor = min(confirmations)
-        return {"answered_at": at, "actor": actor}
+        if at < max(scope.valid_from, scope.captured_at):
+            return None
+        if len(confirmations) == 1:
+            sent = row[
+                "client_sent" if actor == scope.creator_id else "creator_sent"
+            ]
+            if not sent or sent < at or sent + WINDOW > row["finished_at"]:
+                return None
+        return {
+            "answered_at": at,
+            "actor": actor,
+            "finished_at": row["finished_at"],
+        }
 
     async def mark_direct_work_result(self, scope, *, session):
         from ugc_bot.infrastructure.db.order_result_models import WORK_RESULTS
@@ -466,7 +524,23 @@ class SqlAlchemyCollaborationRepository:
     async def list_due(self, at, limit, *, session):
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("invalid_batch_limit")
-        payloads = await _session(session).scalars(
+        db = _session(session)
+        eligible = (
+            or_(
+                CollaborationModel.state.not_in(("assigned", "in_progress")),
+                ~_current_round(
+                    CollaborationModel.order_id,
+                    CollaborationModel.creator_id,
+                )
+                .where(
+                    CYCLES.c.phase.not_in(("not_agreed", "silent", "archive"))
+                )
+                .exists(),
+            )
+            if await _has_rounds(db)
+            else True
+        )
+        payloads = await db.scalars(
             select(CollaborationModel.record_payload)
             .join(
                 ItemAssignmentModel,
@@ -475,6 +549,7 @@ class SqlAlchemyCollaborationRepository:
             )
             .where(
                 CollaborationModel.next_transition_at <= at,
+                eligible,
                 ItemAssignmentModel.valid_to.is_(None),
             )
             .order_by(
@@ -489,6 +564,9 @@ class SqlAlchemyCollaborationRepository:
         db = _session(session)
         record = event.result
         work = record.collaboration
+        await _check_round(
+            db, event.event_type, record.order_id, work.creator_id
+        )
         payload = record_payload(record)
         values = dict(
             assignment_id=event.assignment_id,

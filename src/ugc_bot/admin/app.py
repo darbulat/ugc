@@ -4747,9 +4747,13 @@ def create_admin_app() -> FastAPI:
         container.transaction_manager,
         instagram_offer_check=instagram_offer_check,
     )
-    from ugc_bot.admin.contact_checks import register_contact_checks
+    from ugc_bot.admin.contact_checks import (
+        register_contact_checks,
+        register_work_reviews,
+    )
 
     register_contact_checks(app, auth, _require_action_token)
+    register_work_reviews(app, auth, _require_action_token, templates, config)
     from ugc_bot.admin.offer_links import register_offer_links
 
     register_offer_links(

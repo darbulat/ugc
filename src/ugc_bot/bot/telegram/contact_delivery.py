@@ -23,8 +23,13 @@ from ugc_bot.infrastructure.db.repositories.invite_handoff import (
 logger = logging.getLogger(__name__)
 
 
-async def _send(bot, chat, text, markup):
+async def _send(bot, chat, text, markup, config=None):
     try:
+        if isinstance(chat, tuple):
+            from ugc_bot.bot.max.work_results import send_contact
+
+            await send_contact(config, chat[1], text, markup)
+            return None, None
         sent = await asyncio.wait_for(
             bot.send_message(
                 chat_id=chat, text=text, reply_markup=markup, parse_mode=None
@@ -56,7 +61,9 @@ async def _send(bot, chat, text, markup):
 async def send_attempt(
     service, bot, case_id, kind, attempt, chat, text, markup
 ):
-    error, delay = await _send(bot, chat, text, markup)
+    error, delay = await _send(
+        bot, chat, text, markup, getattr(service, "config", None)
+    )
     async with service.transactions.transaction() as db:
         now = service.clock.now()
         values = dict(sending=False, retry_at=None)

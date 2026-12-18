@@ -446,3 +446,35 @@ def test_retry_migration_keeps_legacy_claims(financial_pg_engine):
         db.execute(JOBS.update().values(attempts=1))
         with pytest.raises(RuntimeError, match="Preserve contact"):
             m.downgrade()
+
+
+@pytest.mark.asyncio
+async def test_silence_is_neutral_only_72h_after_sent_final(intake_env):
+    transfers, _, oid, candidates, _, client, _ = await setup(
+        intake_env, closed=True
+    )
+    cid = candidates[0]
+    await transfers.send(oid, cid, operator="admin")
+    service = OrderWorkResults(
+        OrderWorkResultsRepository(),
+        transfers.transactions,
+        intake_env["clock"],
+    )
+    await report(service, oid, cid, principal=client)
+    bot = fake_telegram()
+    await deliver(service, bot)
+    service.clock.at += timedelta(days=5)
+    await deliver(service, bot)
+    service.clock.at += timedelta(hours=72, seconds=-1)
+    await deliver(service, bot)
+    async with service.transactions.transaction() as db:
+        assert (await histories(db, [cid]))[cid]["entries"][0][
+            "kind"
+        ] == "pending"
+    service.clock.at += timedelta(seconds=1)
+    await asyncio.gather(deliver(service, bot), deliver(service, bot))
+    async with service.transactions.transaction() as db:
+        history = (await histories(db, [cid]))[cid]
+        assert not history["alert"]
+        assert history["entries"][0]["kind"] == "timeout"
+    assert bot.send_message.await_count == 2

@@ -24,7 +24,9 @@ CASES = sa.Table(
     sa.UniqueConstraint("creator_id", "order_id"),
     sa.CheckConstraint("source IN ('admin','client')"),
     sa.CheckConstraint("creator_answer IN ('replied','refused')"),
-    sa.CheckConstraint("outcome IN ('resolved','refused','no_answer')"),
+    sa.CheckConstraint(
+        "outcome IN ('resolved','refused','no_answer','timeout')"
+    ),
 )
 JOBS = sa.Table(
     "creator_contact_notices",

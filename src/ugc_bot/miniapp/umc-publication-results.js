@@ -16,8 +16,13 @@
   var backScreen = 'screen-role-choice';
   var deepLinkOpened = false;
   var states = {
+    archive: 'Архив · только просмотр',
+    contract: 'Итог в карточке сотрудничества',
     waiting: 'Итог пока не отмечен',
-    working: 'Ещё работаем',
+    confirming: 'Ждём ответ второй стороны. После отправки запроса у неё будет 72 часа.',
+    silent: 'Закрыто без подтверждения и без бонусов.',
+    undelivered: 'Не удалось подтвердить доставку запроса. Передано на проверку.',
+    working: 'Ещё работаем. Повторно запросим итоги через 7 дней.',
     worked: 'Работа состоялась',
     not_agreed: 'Работа не состоялась',
     problem: 'Нужен разбор'
@@ -178,6 +183,11 @@
       section.append(node('small', 'Контакт передан ' + new Date(row.contact_at).toLocaleString('ru-RU')));
     }
     section.append(node('p', states[row.state]));
+    if (row.state === 'confirming') {
+      var answers = {worked: 'Работа состоялась', not_agreed: 'Работа не состоялась'};
+      if (row.other_answer) section.append(node('p', 'Ответ второй стороны — ' + answers[row.other_answer]));
+      if (row.answer) section.append(node('p', 'Ваш ответ — ' + answers[row.answer]));
+    }
     if (row.url) {
       var material = link(row.url);
       if (material) section.append(material);
@@ -245,17 +255,26 @@
       section.append(trigger);
       if (value === action) trigger.after(panel, feedback);
     }
-    if (!row.url) option(row.role === 'client' ? 'Добавить ссылку' : 'Сдать ссылку', 'link');
-    if (row.answer !== 'worked') {
-      option(row.role === 'client' ? 'Принять работу' : 'Работа состоялась', 'worked');
+    var closed = ['archive', 'contract', 'worked', 'silent', 'not_agreed', 'problem', 'undelivered'].includes(row.state);
+    if (!row.url && (!closed || (row.state === 'worked' && row.answer === 'worked'))) {
+      option(row.role === 'client' ? 'Добавить ссылку' : 'Сдать ссылку', 'link');
     }
-    if (!row.answer || row.answer === 'working') {
-      section.append(button('Ещё работаем', function () { submit({answer: 'working'}); }));
-      option('Не состоялась', 'not_agreed');
+    if (!closed) {
+      if (row.answer !== 'worked') {
+        option(row.role === 'client' ? 'Принять работу' : 'Работа состоялась', 'worked');
+      }
+      if (!row.answer || row.answer === 'working') {
+        section.append(button('Ещё работаем', function () { submit({answer: 'working'}); }));
+        option('Не состоялась', 'not_agreed');
+      }
+      if (row.role === 'client') option('Не отвечает', 'contact');
+      option('Есть проблема', 'problem');
     }
-    if (row.role === 'client') option('Не отвечает', 'contact');
-    option('Есть проблема', 'problem');
-    if (row.answer === 'worked') {
+    if (row.state === 'archive') {
+      if (row.answer) section.append(node('p', 'Ваш ответ — ' + states[row.answer]));
+      if (row.other_answer) section.append(node('p', 'Ответ второй стороны — ' + states[row.other_answer]));
+      if (row.rating) section.append(node('p', 'Ваша оценка — ' + row.rating));
+    } else if (row.answer === 'worked') {
       var ratings = node('div');
       ratings.append(node('p', row.rating ? 'Ваша оценка — ' + row.rating : 'Как прошла работа? Оценка по желанию.'));
       for (var score = 1; score <= 5; score += 1) {
@@ -266,7 +285,7 @@
       section.append(ratings);
     }
     if (!panel.parentNode) section.append(panel, feedback);
-    if (action) choose(action);
+    if (!closed && action) choose(action);
     return section;
   }
 
@@ -310,7 +329,9 @@
     var me = window._me || {};
     creatorEntry.hidden = !me.work_results_enabled;
     customerEntry.hidden = !me.work_results_enabled;
-    var order = uuid(params.get('work_order'));
+    var start = window.__miniapp_platform === 'max' && window.WebApp
+      ? new URLSearchParams(window.WebApp.initData || '').get('start_param') : null;
+    var order = uuid(/^work-[a-f0-9]{32}$/.test(start) ? start.slice(5) : params.get('work_order'));
     if (me.work_results_enabled && order && !deepLinkOpened) {
       deepLinkOpened = true;
       open(order, params.get('work_creator'), params.get('work_action'));

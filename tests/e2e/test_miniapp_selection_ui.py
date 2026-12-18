@@ -1063,8 +1063,10 @@ def test_light_320px_count_and_full_accompaniment_quote(page):
     assert errors == []
 
 
+@pytest.mark.parametrize("platform", ["telegram", "max"])
 def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
     page,
+    platform,
 ):
     creator = str(UUID(int=51))
 
@@ -1107,13 +1109,22 @@ def test_order_work_results_use_the_same_saved_row_from_the_customer_prompt(
                 "creator_telegram": "@anna_test",
                 "title": "Восстанавливающий шампунь",
                 "url": "https://example.test/clip",
-                "state": "worked",
+                "state": "worked" if self.answer_calls else "confirming",
                 "answer": "worked" if self.answer_calls else None,
             }
 
     network = WorkNetwork()
+    signed = (
+        SIGNED
+        if platform == "telegram"
+        else SIGNED + "&start_param=work-" + UUID(ORDER).hex
+    )
     errors = open_app(
-        page, network, init_data=SIGNED, query=f"?work_order={ORDER}"
+        page,
+        network,
+        platform,
+        init_data=signed,
+        query=f"?work_order={ORDER}" if platform == "telegram" else "",
     )
     card = page.locator("#screen-publication-results")
     expect(

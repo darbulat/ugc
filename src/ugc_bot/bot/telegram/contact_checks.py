@@ -20,6 +20,7 @@ from ugc_bot.application.services.contact_checks import (
     answer,
     contact,
     enqueue,
+    expire_silent_checks,
     report,
 )
 from ugc_bot.application.services.order_work_results import result_title
@@ -132,6 +133,8 @@ def notice(kind, case_id, title, name):
             else "Прошло 24 часа."
         )
         text = f"Заказ «{title}». {intro} Блогер {name} вышел на связь?"
+        if kind == "final":
+            text += " Через 72 часа без ответа закроем проверку без санкций."
         buttons = [("Да", "yes"), ("Нет", "no")]
     markup = (
         InlineKeyboardMarkup(
@@ -228,13 +231,17 @@ async def claim(service):
             if kind == "warn"
             else await db.get(UserModel, row["client_id"])
         )
+        is_max = user and user.messenger_type == "max"
+        address = (
+            (user.max_id if is_max else user.telegram_id) if user else None
+        )
         if (
             not creator
             or not user
             or user.status not in {"active", "pause"}
-            or not (user.telegram_id or "").isascii()
-            or not user.telegram_id.isdigit()
-            or not 1 <= len(user.telegram_id) <= 19
+            or not (address or "").isascii()
+            or not address.isdigit()
+            or not 1 <= len(address) <= 19
         ):
             await db.execute(
                 target.values(
@@ -268,12 +275,14 @@ async def claim(service):
             case_id,
             kind,
             attempt,
-            int(user.telegram_id),
+            ("max", address) if is_max else int(address),
             *notice(kind, case_id, title, name),
         )
 
 
 async def deliver(service, bot, duty_id=None, admin_url=""):
+    async with service.transactions.transaction() as db:
+        await expire_silent_checks(db, service.clock.now())
     for _ in range(30):
         prepared = await claim(service)
         if prepared is None:
@@ -288,6 +297,7 @@ async def contact_loop(config, container, bot):
     service = build_work_results(config, container.transaction_manager)
     if service is None:
         return
+    service.config = config
     while True:
         try:
             await deliver(
