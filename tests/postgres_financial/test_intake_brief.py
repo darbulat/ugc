@@ -127,7 +127,7 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
 ):
     env = intake_env
     # The PostgreSQL fixture retains creators between parameter cases.
-    city = "Зеленодольск" if use_override else "Москва"
+    city = "Зеленодольск" if use_override else "Новый Орёл"
     place = {"geography" if use_override else "city": city}
     target = OrderTargeting(
         **place,
@@ -159,7 +159,7 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
     assert saved.brief_link == target.brief_link and saved.filter_by_placement
     ids = []
     for profile_city, platform in [
-        (city, "youtube"),
+        (city if use_override else "  НОВЫЙ   орел  ", "youtube"),
         ("Казань", "youtube"),
         (city, "tiktok"),
     ]:
@@ -227,7 +227,35 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
             )
             == ids
         )
+    from ugc_bot.infrastructure.db.models import OrderModel
+    from ugc_bot.infrastructure.db.work_cities import check_location
+
     assert await dispatcher.count_eligible_bloggers(result.order_id) == 1
+    async with tm.transaction() as db:
+        order = await db.get(OrderModel, result.order_id)
+        await db.run_sync(check_location, order, ids[0])
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, ids[1])
+        await env["repos"]["blogger_repo"].replace_work_cities(
+            ids[1],
+            [
+                dict(
+                    city=city.upper().replace("Ё", "Е"),
+                    region="Область",
+                    country="Россия",
+                    lat=1.0,
+                    lon=1.0,
+                )
+            ],
+            session=db,
+        )
+        await db.run_sync(check_location, order, ids[1])
+        assert await env["repos"][
+            "order_intake_repo"
+        ].target_platforms_for_order(result.order_id, session=db) == (
+            "youtube",
+        )
+    assert await dispatcher.count_eligible_bloggers(result.order_id) == 2
     with pytest.raises(ValueError, match="idempotency"):
         await service(env).create(
             replace(requested, targeting=replace(target, platforms=("tiktok",)))

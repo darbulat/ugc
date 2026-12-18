@@ -9,13 +9,10 @@ from ugc_bot.application.geography import (
     GeographySpec,
     get_cities_list_for_miniapp,
     get_geometry_queries_from_spec,
-    get_regions_for_city,
     has_unspecified_geography,
+    invalid_order_geography,
     normalize_geo_token,
     parse_geography,
-    parse_miniapp_city_id,
-    region_key_to_label,
-    resolve_region_from_city_field,
 )
 
 
@@ -159,75 +156,23 @@ class TestGetCitiesListForMiniapp:
         assert cities == []
 
 
-class TestRegionKeyToLabel:
-    """Tests for region_key_to_label."""
-
-    def test_returns_title_case(self) -> None:
-        """Region key is converted to display label (title case)."""
-        assert region_key_to_label("москва") == "Москва"
-        assert region_key_to_label("красноярский край") == "Красноярский Край"
-        assert (
-            region_key_to_label("республика татарстан")
-            == "Республика Татарстан"
-        )
-
-    def test_hyphenated_preserved(self) -> None:
-        """Hyphenated parts get capitalised."""
-        assert "Петербург" in region_key_to_label("санкт-петербург")
-
-    def test_empty_returns_empty(self) -> None:
-        """Empty string returns empty."""
-        assert region_key_to_label("") == ""
+@pytest.mark.parametrize(
+    "value", [", /", "Россия и весь мир", "World, London", "любой город"]
+)
+def test_invalid_area_cannot_expand_dispatch(value):
+    assert invalid_order_geography(value)
 
 
-class TestGetRegionsForCity:
-    """Tests for get_regions_for_city (no hardcoded dictionary)."""
-
-    def test_always_returns_empty(self) -> None:
-        """Always returns empty list; region resolved by geocoder."""
-        assert get_regions_for_city("Москва") == []
-        assert get_regions_for_city("Berlin") == []
-        assert get_regions_for_city("НесуществующийГород") == []
-
-
-class TestResolveRegionFromCityField:
-    """Tests for resolve_region_from_city_field (no hardcoded dictionary)."""
-
-    def test_any_city_returns_unrecognized(self) -> None:
-        """Any city string returns (None, 'unrecognized')."""
-        region_key, status = resolve_region_from_city_field("Москва")
-        assert status == "unrecognized"
-        assert region_key is None
-
-        region_key, status = resolve_region_from_city_field("Казань, Татарстан")
-        assert status == "unrecognized"
-        assert region_key is None
-
-    def test_empty_or_whitespace_returns_unrecognized(self) -> None:
-        """Empty or whitespace returns (None, 'unrecognized')."""
-        assert resolve_region_from_city_field("") == (None, "unrecognized")
-        assert resolve_region_from_city_field("   ") == (None, "unrecognized")
-
-
-class TestParseMiniappCityId:
-    """Tests for parse_miniapp_city_id."""
-
-    def test_plain_city_returns_city_and_none_region(self) -> None:
-        """Plain city id returns (city, None)."""
-        assert parse_miniapp_city_id("казань") == ("казань", None)
-        assert parse_miniapp_city_id("  москва  ") == ("москва", None)
-
-    def test_region_city_format_returns_both(self) -> None:
-        """region:city format returns (city, region)."""
-        assert parse_miniapp_city_id("республика татарстан:казань") == (
-            "казань",
-            "республика татарстан",
-        )
-
-    def test_empty_returns_empty_tuple(self) -> None:
-        """Empty or whitespace returns ('', None)."""
-        assert parse_miniapp_city_id("") == ("", None)
-        assert parse_miniapp_city_id("   ") == ("", None)
+def test_world_is_explicit_and_repeated_places_are_resolved_once():
+    assert not invalid_order_geography("Весь мир")
+    assert invalid_order_geography("Весь мир", allow_world=False)
+    assert not invalid_order_geography(" ")
+    spec = parse_geography("Орёл И Тула, ОРЕЛ / Тула")
+    assert spec
+    assert get_geometry_queries_from_spec(spec) == [
+        ("орел", None, ""),
+        ("тула", None, ""),
+    ]
 
 
 class TestParseGeographyEdgeCases:

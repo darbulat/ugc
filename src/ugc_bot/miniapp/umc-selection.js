@@ -169,6 +169,17 @@
     Object.assign(copy[locale],{customCount:a[0],accountContact:a[1],orderSummary:a[2],payTotal:a[3],cityMissing:a[4],citySelect:a[5],cityHint:a[6]});
   });
   Object.keys(targetLabels).forEach(function(locale){targetLabels[locale]=targetLabels[locale].concat(briefLabels[locale]);});
+  var areaCopy = {
+    ru: ['Регион или несколько территорий', 'Перечислите города, регионы или страны через запятую. Подойдёт любая из этих территорий.'],
+    en: ['Region or multiple areas', 'Separate cities, regions or countries with commas. Any of them will match.'],
+    kk: ['Аймақ немесе бірнеше аумақ', 'Қалаларды, аймақтарды немесе елдерді үтірмен бөліңіз. Кез келгені жарайды.'],
+    be: ['Рэгіён ці некалькі тэрыторый', 'Пералічыце гарады, рэгіёны ці краіны праз коску. Падыдзе любая з гэтых тэрыторый.'],
+    uz: ['Viloyat yoki bir nechta hudud', 'Shahar, viloyat yoki mamlakatlarni vergul bilan ajrating. Ulardan istalgan biri mos keladi.']
+  };
+  Object.keys(areaCopy).forEach(function(locale) {
+    copy[locale].areaLabel = areaCopy[locale][0];
+    copy[locale].areaHint = areaCopy[locale][1];
+  });
   var targetFields=['min_followers','max_followers','min_age','max_age'];
   function targeting() {
     var result={}, any=false;
@@ -195,7 +206,9 @@
     var cityHint=node('p',words().cityHint,'hint');cityHint.id='intake-city-hint';cityHint.setAttribute('role','status');box.appendChild(cityHint);
     var areaLabel=node('label','','umc-selection-choice'),area=document.createElement('input');
     area.type='checkbox';area.id='intake-area';
-    areaLabel.append(area,document.createTextNode((window._me||{}).locale==='en'?'Region or multiple places':'Регион или несколько территорий'));
+    var areaText = node('span', words().areaLabel);
+    areaText.dataset.intakeCopy = 'areaLabel';
+    areaLabel.append(area, areaText);
     box.appendChild(areaLabel);
     area.addEventListener('change',lookupCity);
     var cityResult=node('button','','btn btn-secondary');cityResult.type='button';cityResult.hidden=true;box.appendChild(cityResult);
@@ -204,7 +217,7 @@
       clearTimeout(timer);cityResult.hidden=true;var entered=city.value.trim(), turn=++sequence, request=binding();
       if(area.checked){
         city.setCustomValidity('');
-        cityHint.textContent=(window._me||{}).locale==='en'?'Enter regions and cities separated by commas':'Укажите город и/или регион через запятую. Например, Москва, Московская область';
+        cityHint.textContent=words().areaHint;
         return;
       }
       if(!entered||entered===confirmed){city.setCustomValidity('');cityHint.textContent=words().cityHint;return;}
@@ -243,6 +256,14 @@
     box.appendChild(platforms);
     var formatLabel=node('label'),formatTitle=node('span'),format=document.createElement('select');formatTitle.dataset.targetCopy='13';format.id='intake-order-type';['ugc_only','ugc_plus_placement','stories'].forEach(function(value,index){var option=node('option');option.value=value;if(value==='stories')option.textContent=({ru:'Сторис',en:'Stories',kk:'Сторис',be:'Сторыс',uz:'Stories'})[(window._me||{}).locale]||'Stories';else option.dataset.targetCopy=String(14+index);format.appendChild(option);});formatLabel.append(formatTitle,format);box.appendChild(formatLabel);id('intake-contact-hint').insertAdjacentElement('afterend',box);targetLocalize();}
   targetControls();
+  ['age', 'followers'].forEach(function(field) {
+    var lower = id('intake-min_' + field), upper = id('intake-max_' + field);
+    function syncRange() {
+      upper.min = lower.value || '0';
+    }
+    lower.addEventListener('input', syncRange);
+    id('form-umc-intake').addEventListener('reset', function() { upper.min = '0'; });
+  });
   var resultDeadline = id('intake-result-deadline');
   if (resultDeadline) id('intake-order-type').closest('label').after(resultDeadline);
   document.addEventListener('umc:intake-policy-ready',syncCount);

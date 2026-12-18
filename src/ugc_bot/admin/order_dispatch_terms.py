@@ -5,7 +5,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from uuid import UUID
 
-from ugc_bot.application.geography import has_unspecified_geography
+from ugc_bot.application.geography import (
+    invalid_order_geography,
+    required_dispatch_city,
+)
 from ugc_bot.container import Container
 from ugc_bot.domain.entities import Order
 from ugc_bot.domain.enums import AuditAction, OrderStatus
@@ -50,9 +53,12 @@ async def _geometry_for_edit(
 ) -> str | None:
     try:
         async with asyncio.timeout(10):
-            return await resolve_geometry(geography or None)
+            geometry = await resolve_geometry(geography or None)
     except (TimeoutError, ValueError):
         raise DispatchTermsError("geography") from None
+    if required_dispatch_city(geography, has_area=bool(geometry)):
+        raise DispatchTermsError("geography")
+    return geometry
 
 
 async def save_dispatch_terms(
@@ -65,7 +71,7 @@ async def save_dispatch_terms(
     resolve_geometry: Callable[[str | None], Awaitable[str | None]],
 ) -> None:
     geography = geography.strip()
-    if len(geography) > 200 or has_unspecified_geography(geography):
+    if len(geography) > 200 or invalid_order_geography(geography):
         raise DispatchTermsError("geography")
     transactions = container.transaction_manager
     if transactions is None:

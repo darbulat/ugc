@@ -10,7 +10,10 @@ from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from ugc_bot.application.geography import parse_geography
+from ugc_bot.application.geography import (
+    has_unspecified_geography,
+    parse_geography,
+)
 from ugc_bot.domain.entities import AdvertiserProfile, Order, User
 from ugc_bot.domain.enums import OrderStatus, OrderType
 
@@ -194,8 +197,11 @@ def business_order_geography(value: str | None) -> str:
     if (
         not geography
         or (spec and spec.type == "world")
-        or geography.lower()
-        in {"любом", "любой город", "в любом городе", "без ограничений"}
+        or (
+            spec
+            and len(spec.values) == 1
+            and has_unspecified_geography(geography)
+        )
     ):
         return "Любой город"
     return geography

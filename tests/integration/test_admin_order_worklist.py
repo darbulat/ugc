@@ -1506,6 +1506,17 @@ def test_order_editor_rejects_new_overflow_and_preserves_legacy_text(worklist):
     assert invalid.status_code == 400
     assert "Максимум 4000 символов. Сейчас 4001." in invalid.text
     assert "Максимум 200 символов." not in invalid.text
+    invalid_range = client.post(
+        edit,
+        data={
+            **data,
+            "barter_description": "Билеты",
+            "min_age": "30",
+            "max_age": "20",
+        },
+    )
+    assert invalid_range.status_code == 400
+    assert "Проверьте диапазон возраста" in invalid_range.text
     saved = client.post(edit, data={**data, "barter_description": "Билеты"})
     assert saved.status_code == 200 and "Билеты" in saved.text
     with Session(engine) as session:

@@ -15,7 +15,7 @@ WORLD_PHRASES = frozenset(
     {"весь мир", "мир", "world", "вся планета", "планета", "глобально"}
 )
 
-GEO_TOKEN_SPLIT_RE = re.compile(r"[,/]+|\s+и\s+|\n+")
+GEO_TOKEN_SPLIT_RE = re.compile(r"[,/]+|\s+и\s+|\n+", re.IGNORECASE)
 UNSPECIFIED_GEOGRAPHY = frozenset(
     {
         "любая",
@@ -42,7 +42,7 @@ UNSPECIFIED_GEOGRAPHY = frozenset(
 )
 
 
-def _normalize_token(value: str) -> str:
+def normalize_geo_token(value: str) -> str:
     """Normalize a single geography token for comparison."""
     s = (value or "").strip().lower()
     s = re.sub(r"\s+", " ", s)
@@ -50,16 +50,35 @@ def _normalize_token(value: str) -> str:
     return s.strip()
 
 
-def normalize_geo_token(value: str) -> str:
-    """Normalize a single geography token (strip, lower, ё→е)."""
-    return _normalize_token(value)
-
-
 def has_unspecified_geography(value: str | None) -> bool:
     return any(
-        _normalize_token(part).strip(".!? ") in UNSPECIFIED_GEOGRAPHY
+        normalize_geo_token(part).strip(".!? ") in UNSPECIFIED_GEOGRAPHY
         for part in GEO_TOKEN_SPLIT_RE.split(value or "")
     )
+
+
+def invalid_order_geography(
+    raw: str | None, *, allow_world: bool = True
+) -> bool:
+    """Blank removes the filter. An explicit world option must stand alone."""
+    if not (raw or "").strip():
+        return False
+    spec = parse_geography(raw)
+    if spec is None or has_unspecified_geography(raw):
+        return True
+    if spec.type == "world":
+        return not allow_world
+    return bool(WORLD_PHRASES.intersection(spec.values))
+
+
+def required_dispatch_city(
+    geography: str | None, *, has_area: bool
+) -> str | None:
+    """Without boundaries a place must be backed by an exact city in intake."""
+    label = (geography or "").strip()
+    if not label or has_area or normalize_geo_token(label) in WORLD_PHRASES:
+        return None
+    return label
 
 
 def parse_geography(raw: str | None) -> "GeographySpec | None":
@@ -76,12 +95,12 @@ def parse_geography(raw: str | None) -> "GeographySpec | None":
     if not text:
         return None
 
-    normalized_full = _normalize_token(text)
+    normalized_full = normalize_geo_token(text)
     if normalized_full in WORLD_PHRASES:
         return GeographySpec(type="world", values=[])
 
     parts = GEO_TOKEN_SPLIT_RE.split(text)
-    tokens = [_normalize_token(p) for p in parts if _normalize_token(p)]
+    tokens = list(dict.fromkeys(filter(None, map(normalize_geo_token, parts))))
     if not tokens:
         return None
 
@@ -94,29 +113,6 @@ class GeographySpec:
 
     type: GeographyType
     values: list[str]
-
-
-def _canonical_to_label(canonical: str) -> str:
-    """Convert canonical city id (lowercase) to display label (title case)."""
-    if not canonical:
-        return ""
-    parts = re.split(r"[\s\-]+", canonical)
-    return " ".join(p.capitalize() for p in parts)
-
-
-def get_regions_for_city(city: str) -> list[str]:
-    """Return region keys that contain this city (for disambiguation).
-
-    No hardcoded dictionary: always returns empty list. Region is resolved
-    by geocoder when needed.
-    """
-    _ = city
-    return []
-
-
-def region_key_to_label(region_key: str) -> str:
-    """Return display label for region key (e.g. for inline buttons)."""
-    return _canonical_to_label(region_key)
 
 
 def get_geometry_queries_from_spec(
@@ -134,24 +130,6 @@ def get_geometry_queries_from_spec(
     return []
 
 
-def parse_miniapp_city_id(raw_id: str) -> tuple[str, str | None]:
-    """
-    Parse Mini App city id into (canonical_city, region_key or None).
-
-    Id format is "region:city" or plain "city". Returns normalized city and
-    region (if present).
-    """
-    if not raw_id or not raw_id.strip():
-        return ("", None)
-    s = raw_id.strip()
-    if ":" in s:
-        parts = s.split(":", 1)
-        region = _normalize_token(parts[0]) or None
-        city = _normalize_token(parts[1]) if len(parts) > 1 else ""
-        return (city, region)
-    return (_normalize_token(s), None)
-
-
 def get_cities_list_for_miniapp() -> list[dict[str, str]]:
     """
     Return cities list for Mini App city picker.
@@ -160,17 +138,3 @@ def get_cities_list_for_miniapp() -> list[dict[str, str]]:
     list; use free-text city input or map/location picker instead.
     """
     return []
-
-
-def resolve_region_from_city_field(
-    city_raw: str | None,
-) -> tuple[str | None, Literal["ok", "multiple", "unrecognized"]]:
-    """
-    Parse blogger profile city field and resolve to region key.
-
-    No hardcoded dictionary: region is resolved by geocoder only. Always
-    returns (None, "unrecognized"); callers should use geocoder for region.
-    """
-    if not city_raw or not city_raw.strip():
-        return (None, "unrecognized")
-    return (None, "unrecognized")

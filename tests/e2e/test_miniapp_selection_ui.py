@@ -274,6 +274,24 @@ def test_actual_intake_uses_server_policy_and_persisted_quote(
     page.locator("#btn-show-create-order").click()
     expect(page.locator("#screen-intake")).to_be_visible()
     fill(page, manager=True)
+    page.locator("#intake-area").check()
+    page.locator("#intake-city").fill("Омск, Томск")
+    expect(page.locator("#intake-city-hint")).to_contain_text(
+        {
+            "ru": "города",
+            "en": "cities",
+            "kk": "Қалаларды",
+            "be": "гарады",
+            "uz": "Shahar",
+        }[locale]
+    )
+    for field in ("age", "followers"):
+        page.locator("#intake-min_" + field).fill("25")
+        upper = page.locator("#intake-max_" + field)
+        upper.fill("24")
+        assert upper.evaluate("el => el.validity.rangeUnderflow")
+        upper.fill("25")
+        assert upper.evaluate("el => el.validity.valid")
     expect(page.locator("#btn-intake-create")).to_contain_text(
         {
             "ru": "Оплатить",
@@ -306,6 +324,9 @@ def test_actual_intake_uses_server_policy_and_persisted_quote(
     assert len(network.creates) == 1
     sent = network.creates[0]
     assert sent["init_data"] == SIGNED and sent["platform"] == platform
+    assert sent["targeting"]["geography"] == "Омск, Томск"
+    assert "city" not in sent["targeting"]
+    assert sent["targeting"]["max_age"] == sent["targeting"]["min_age"] == 25
     assert sent["policy_version"] == POLICY
     assert sent.get("accompaniment_ordinals") is None
     assert sent["honorarium"] == "999.00"

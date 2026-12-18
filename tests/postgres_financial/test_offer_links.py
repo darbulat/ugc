@@ -617,7 +617,13 @@ async def test_manual_geo_rejection_does_not_send_or_create_lead(campaign):
     async with c.tm.transaction() as db:
         order = await db.get(OrderModel, c.oid)
         order.created_at = datetime(2026, 11, 30, 20, 59, tzinfo=timezone.utc)
-        await db.run_sync(check_location, order, c.uid)
+        # Active orders use the same filter regardless of creation date.
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, c.uid)
+        # A missing polygon is not proof of an exact-city order.
+        (await db.get(BloggerProfileModel, c.uid)).city = "Тула"
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, c.uid)
 
 
 async def test_unavailable_geo_or_pending_audience_never_sends_offer(campaign):

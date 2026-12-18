@@ -13,8 +13,9 @@ from ugc_bot.application.errors import (
 )
 from ugc_bot.application.geography import (
     get_geometry_queries_from_spec,
-    has_unspecified_geography,
+    invalid_order_geography,
     parse_geography,
+    required_dispatch_city,
 )
 from ugc_bot.application.order_notice_ports import OrderNoticeRepository
 from ugc_bot.application.ports import (
@@ -43,7 +44,10 @@ logger = logging.getLogger(__name__)
 def _target_geography(targeting: OrderTargeting | None) -> str | None:
     if targeting is None:
         return None
-    if has_unspecified_geography(targeting.city or targeting.geography):
+    if invalid_order_geography(
+        targeting.city or targeting.geography,
+        allow_world=targeting.city is None,
+    ):
         raise ValueError("geography_unspecified")
     return targeting.geography
 
@@ -70,6 +74,21 @@ async def _order_geometry(geography, geocoder, *, financial):
     if financial and not geometry:
         raise ValueError("geography_unavailable")
     return geometry
+
+
+async def _prepare_geography_edit(
+    previous: Order, geography: str | None, geocoder
+) -> tuple[bool, str | None]:
+    changed = geography != ((previous.geography or "").strip() or None)
+    if not changed and previous.location_geometry:
+        return False, None
+    if changed and invalid_order_geography(geography):
+        raise OrderCreationError("geography_unspecified")
+    try:
+        geometry = await _order_geometry(geography, geocoder, financial=False)
+    except Exception as exc:
+        raise OrderCreationError("geography_unavailable") from exc
+    return changed, geometry
 
 
 def _validate_order_input(
@@ -267,7 +286,7 @@ class OrderService:
             order_currency = await self._resolve_currency(user.country, session)
 
             geography_clean = (geography or "").strip() or None
-            if has_unspecified_geography(geography_clean):
+            if invalid_order_geography(geography_clean):
                 raise OrderCreationError("geography_unspecified")
             order_location_geometry = await _order_geometry(
                 geography_clean,
@@ -534,23 +553,8 @@ class OrderService:
                 )
             )
             geography_clean = (geography or "").strip() or None
-            if (
-                geography_clean != previous.geography
-                and has_unspecified_geography(geography_clean)
-            ):
-                raise OrderCreationError("geography_unspecified")
-            spec = parse_geography(geography_clean)
-            geography_queries = (
-                get_geometry_queries_from_spec(spec)
-                if spec is not None and self.geocoder is not None
-                else []
-            )
-            new_geometry = (
-                await self.geocoder.get_multipolygon_wkt_for_queries(
-                    geography_queries
-                )
-                if geography_queries and self.geocoder
-                else None
+            changed, new_geometry = await _prepare_geography_edit(
+                previous, geography_clean, self.geocoder
             )
             # Recheck lifecycle under the write lock after slow geocoding.
             order = editable(
@@ -558,8 +562,17 @@ class OrderService:
                     order_id, session=session
                 )
             )
+            if order.geography != previous.geography:
+                raise OrderCreationError("geography_changed")
+            if changed and required_dispatch_city(
+                geography_clean, has_area=bool((new_geometry or "").strip())
+            ):
+                # This editor has no exact-city receipt to fall back on.
+                raise OrderCreationError("geography_unavailable")
             order_location_geometry = (
-                new_geometry if geography_queries else order.location_geometry
+                new_geometry
+                if changed
+                else order.location_geometry or new_geometry
             )
             updated = replace(
                 order,

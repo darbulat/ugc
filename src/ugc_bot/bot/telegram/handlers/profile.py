@@ -11,7 +11,6 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from ugc_bot.application.geography import (
-    get_regions_for_city,
     normalize_geo_token,
 )
 from ugc_bot.application.messenger.context import MessageContext
@@ -2321,91 +2320,12 @@ async def handle_profile_region_callback(
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
 ) -> None:
-    """Store selected region for city edit (city in multiple regions)."""
+    """Acknowledge legacy region buttons without changing user data."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
     )
     incoming = event_adapter.from_callback(callback)
-    data = await state.get_data()
-    city = data.get("pending_city_edit")
-    user_id = parse_user_id_from_state(data, key="edit_user_id")
-    if not city or user_id is None:
-        await messenger_client.answer_callback(callback_id=incoming.callback_id)
-        return
-    region = (callback.data or "").removeprefix(CALLBACK_PROFILE_REGION_PREFIX)
-    if region not in get_regions_for_city(city):
-        await messenger_client.answer_callback(callback_id=incoming.callback_id)
-        return
-    # Unreachable: no hardcoded regions (get_regions_for_city always []).
-    await messenger_client.answer_callback(  # pragma: no cover
-        callback_id=incoming.callback_id
-    )
-    if incoming.message_id:  # pragma: no cover
-        await messenger_client.edit_reply_markup(
-            chat_id=incoming.chat_id,
-            message_id=incoming.message_id,
-            keyboard=None,
-        )
-    result = await blogger_registration_service.update_blogger_profile(
-        user_id,
-        city=city,
-        region=region,
-        country="Russia",  # pragma: no cover
-    )
-    locale = user_locale  # pragma: no cover
-    if (
-        result.profile is None and not result.location_geometry_resolved
-    ):  # pragma: no cover
-        edit_msgs = await bot_texts_service.get_many(
-            list(PROFILE_EDIT_MSG_KEYS), locale
-        )
-        err_msg = edit_msgs.get("err_city_not_place_use_map", "")
-        miniapp_url = None
-        base = getattr(config.webhook, "webhook_base_url", None) or ""
-        if base:
-            miniapp_url = (
-                base.rstrip("/")
-                + f"/miniapp/location_picker.html?locale={user_locale}"
-            )
-        location_btn_keys = ["btn_location_request", "btn_location_map"]
-        location_texts = await bot_texts_service.get_many(
-            location_btn_keys, locale
-        )
-        reply_markup = flow_keyboard_city_request(
-            location_texts, miniapp_location_url=miniapp_url
-        )
-        incoming_msg = IncomingMessage(
-            chat_id=incoming.chat_id,
-            user=incoming.user,
-            text=None,
-        )
-        message_ctx = MessageContext(incoming_msg, messenger_client)
-        await message_ctx.answer(err_msg, reply_markup=reply_markup)
-        return
-    if result.profile is None:
-        return
-    await state.clear()
-    msg_updated = await bot_texts_service.get("msg_profile_updated", locale)
-    incoming_msg = IncomingMessage(
-        chat_id=incoming.chat_id,
-        user=incoming.user,
-        text=None,
-    )
-    message_ctx = MessageContext(incoming_msg, messenger_client)
-    await message_ctx.answer(
-        msg_updated,
-        reply_markup=flow_keyboard_remove(),
-    )
-    await show_profile(
-        message=message_ctx,
-        profile_service=profile_service,
-        state=state,
-        config=config,
-        bot_texts_service=bot_texts_service,
-        user_locale=locale,
-        messenger_client=messenger_client,
-        event_adapter=event_adapter,
-    )
+    await messenger_client.answer_callback(callback_id=incoming.callback_id)
 
 
 async def _try_handle_blogger_city_by_location(
