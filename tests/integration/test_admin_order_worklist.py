@@ -40,6 +40,7 @@ from ugc_bot.infrastructure.db.models import (
     ComplaintModel,
     ItemAssignmentModel,
     ManagerOrderModel,
+    NpsResponseModel,
     OfferDispatchModel,
     OrderItemModel,
     OrderModel,
@@ -54,6 +55,8 @@ LIST = "/admin/order-model/list"
 def worklist(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'worklist.db'}"
     monkeypatch.setenv("DATABASE_URL", url)
+    # The SQLite fixture has no Redis or background dashboard worker.
+    monkeypatch.setenv("USE_REDIS_STORAGE", "false")
     monkeypatch.setenv("BOT_TOKEN", "123456:test-token")
     engine = create_engine(url)
     Base.metadata.create_all(engine, tables=legacy_sqlite_tables(Base.metadata))
@@ -2037,3 +2040,38 @@ def test_customer_directory_search_and_filters(worklist):
             assert "Заказчики не найдены" in response.text
     response = client.get(url, params={"activity": "without_orders"})
     assert "Заказчики не найдены" in response.text
+
+
+def test_feedback_history_separates_surveys_from_ratings(worklist):
+    client, engine, ids = worklist
+    url = "/admin/nps-response-model/list"
+    with Session(engine) as db, db.begin():
+        uid = db.get(OrderModel, ids["Active example"]).advertiser_id
+        for score, text in [
+            (0, "survey-only"),
+            (1, "low-rating"),
+            (5, "high-rating"),
+        ]:
+            db.add(
+                NpsResponseModel(
+                    id=uuid4(),
+                    user_id=uid,
+                    score=score,
+                    comment=text,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+    _login(client)
+    history = client.get(url)
+    assert history.status_code == 200
+    assert "Опрос" in history.text and "Тип ответа" in history.text
+    assert all(
+        text in history.text
+        for text in ("survey-only", "low-rating", "high-rating")
+    )
+    ratings = client.get(url, params={"response_type": "rating"}).text
+    assert "low-rating" in ratings and "high-rating" in ratings
+    assert "survey-only" not in ratings
+    surveys = client.get(url, params={"response_type": "survey"}).text
+    assert "survey-only" in surveys
+    assert "low-rating" not in surveys and "high-rating" not in surveys

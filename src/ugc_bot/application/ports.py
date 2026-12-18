@@ -707,7 +707,7 @@ class NpsRepository(ABC):
     async def exists_for_user(
         self, user_id: UUID, session: object | None = None
     ) -> bool:
-        """Check if user already gave NPS."""
+        """Only service ratings count, including ratings before a survey."""
 
 
 class BloggerRatingRepository(ABC):

@@ -1,6 +1,6 @@
 # Manual creator handoffs
 
-The order workspace has an explicit **«Отправить заказчице»** action for a
+The order workspace has an explicit **«Отправить заказчику»** action for a
 confirmed reserve creator or a creator's counteroffer. It also works on closed
 paid orders. Sending a counteroffer presents its price as requiring agreement;
 it does not accept that price on the customer's behalf.

@@ -24,6 +24,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from pydantic import ValidationError
 from sqladmin import Admin, BaseView, ModelView, action, expose
 from sqladmin.authentication import login_required
+from sqladmin.filters import StaticValuesFilter
 from sqladmin.pagination import Pagination
 from sqlalchemy import event, exists, func, select, text
 from sqlalchemy import inspect as sa_inspect
@@ -162,6 +163,7 @@ from ugc_bot.domain.enums import (
     RaterRole,
     UserStatus,
 )
+from ugc_bot.domain.feedback import SURVEY_SCORE
 from ugc_bot.domain.order_display import public_order_number
 from ugc_bot.domain.publication_results import creator_result_deadline
 from ugc_bot.domain.social import SocialPlatform
@@ -3496,11 +3498,34 @@ class BotTextAdmin(ModelView, model=BotTextModel):
     ]
 
 
-class NpsResponseAdmin(ModelView, model=NpsResponseModel):
-    """Admin view for NPS responses (read-only)."""
+class FeedbackTypeFilter(StaticValuesFilter):
+    async def get_filtered_query(self, query, value, model):
+        if value == "rating":
+            return query.where(model.is_service_rating())
+        if value == "survey":
+            return query.where(model.score == SURVEY_SCORE)
+        return query
 
-    name = "NPS ответ"
-    name_plural = "NPS ответы"
+
+def _feedback_score(response, _):
+    return "Опрос" if response.score == SURVEY_SCORE else response.score
+
+
+class NpsResponseAdmin(ModelView, model=NpsResponseModel):
+    """Read-only history including answers from old survey buttons."""
+
+    name = "Ответ"
+    name_plural = "Оценки и опросы"
+    column_filters = [
+        FeedbackTypeFilter(
+            NpsResponseModel.score,
+            [("rating", "Оценки сервиса"), ("survey", "Ответы на опросы")],
+            title="Тип ответа",
+            parameter_name="response_type",
+        )
+    ]
+    column_formatters = {NpsResponseModel.score: _feedback_score}
+    column_formatters_detail = column_formatters
     can_create = False
     can_edit = False
     can_delete = False
@@ -3516,8 +3541,8 @@ class NpsResponseAdmin(ModelView, model=NpsResponseModel):
     column_labels = {
         NpsResponseModel.id: "ID",
         NpsResponseModel.user_id: "ID пользователя",
-        NpsResponseModel.score: "Оценка",
-        NpsResponseModel.comment: "Комментарий",
+        NpsResponseModel.score: "Оценка или опрос",
+        NpsResponseModel.comment: "Комментарий или ответ",
         NpsResponseModel.created_at: "Дата",
     }
 

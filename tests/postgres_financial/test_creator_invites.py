@@ -379,12 +379,12 @@ async def test_admin_creates_invite_from_order(intake_env, monkeypatch):
         assert [response.status_code for response in sent_customer.history] == [
             303
         ]
-        assert "Контакт отправлен заказчице в Telegram" in sent_customer.text
+        assert "Контакт отправлен заказчику в Telegram" in sent_customer.text
         assert "Позиция №2 из 10" in sent_customer.text
         assert "Добавить следующего креатора · №3" in sent_customer.text
         assert 'id="invite-creator-form"' not in sent_customer.text
         refreshed = client.get(str(sent_customer.url))
-        assert "Контакт отправлен заказчице в Telegram" in refreshed.text
+        assert "Контакт отправлен заказчику в Telegram" in refreshed.text
         next_page = client.get(path)
         assert 'value="@known_contact"' not in next_page.text
         assert (

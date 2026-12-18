@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Optional
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ugc_bot.application.ports import (
@@ -148,12 +148,14 @@ class SqlAlchemyNpsRepository(NpsRepository):
             self.session_factory, session
         ) as db_session:
             exec_result = await db_session.execute(
-                select(func.count())
-                .select_from(NpsResponseModel)
-                .where(NpsResponseModel.user_id == user_id)
+                select(
+                    exists().where(
+                        NpsResponseModel.user_id == user_id,
+                        NpsResponseModel.is_service_rating(),
+                    )
+                )
             )
-            count = exec_result.scalar_one()
-            return int(count) > 0
+            return bool(exec_result.scalar_one())
 
 
 @dataclass(slots=True)

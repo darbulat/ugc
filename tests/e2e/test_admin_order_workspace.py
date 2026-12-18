@@ -284,7 +284,7 @@ def test_closed_complimentary_order_offers_only_reserve_handoffs(
     expect(page.get_by_text("Без ответа · 1").first).to_be_visible()
     page.locator('[data-creator-filter="reserve"]').click()
     expect(
-        page.get_by_role("button", name="Отправить заказчице", exact=True)
+        page.get_by_role("button", name="Отправить заказчику", exact=True)
     ).to_have_count(4)
     expect(
         page.get_by_role("progressbar", name="Подобрано по плану")
@@ -342,7 +342,7 @@ def test_one_creator_table_preserves_filters_and_contacts_during_refresh(
     page.locator('[data-creator-filter="reserve"]').click()
     expect(page.locator("[data-creator-row]:visible")).to_have_count(6)
     expect(
-        page.get_by_role("button", name="Отправить заказчице", exact=True)
+        page.get_by_role("button", name="Отправить заказчику", exact=True)
     ).to_have_count(6)
     search = page.get_by_label("Найти креатора")
     search.fill("Резерв 16")

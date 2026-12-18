@@ -38,7 +38,7 @@ from ugc_bot.infrastructure.messenger.notice_receipts import (
 )
 
 STATES = {
-    "sent": "Отправлено заказчице",
+    "sent": "Отправлено заказчику",
     "sending": "Отправка началась",
     "failed": "Не доставлено · можно повторить вручную",
     "unknown": "Результат неизвестен · проверьте Telegram перед повтором",
@@ -57,7 +57,7 @@ ERRORS = {
     "transfer_instagram_review_required": (
         "Instagram требует проверки. Контакт пока нельзя отправить."
     ),
-    "transfer_customer_unavailable": "Telegram заказчицы сейчас недоступен.",
+    "transfer_customer_unavailable": "Telegram заказчика сейчас недоступен.",
     "transfer_history_unavailable": "История передач пока недоступна.",
     "transfer_candidate_required": (
         "Автор должен быть в подтверждённом резерве или предложить свою цену."

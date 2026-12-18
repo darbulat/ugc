@@ -253,7 +253,7 @@ async def test_manual_handoffs_remain_correct_across_two_customer_orders(
                 assert f"Позиция №{size} из {size}" in result.text
             else:
                 assert not result.history
-                assert "Контакт отправлен заказчице" not in result.text
+                assert "Контакт отправлен заказчику" not in result.text
             call = bot.send_message.await_args_list[index].kwargs
             owner = env["user"] if index == 0 else other["user"]
             assert call["chat_id"] == int(owner.telegram_id)

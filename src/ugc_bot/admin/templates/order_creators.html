@@ -26,7 +26,7 @@
   {% endif %}
   <div class="admin-table-scroll order-creators__scroll" role="region" aria-label="Креаторы заказа" tabindex="0">
     <table class="table order-creators__table">
-      <thead><tr><th scope="col">Креатор и контакты</th><th scope="col">Отклик / причина</th><th scope="col">Цена автора</th><th scope="col">Передача заказчице</th><th scope="col">Работа / UGC</th></tr></thead>
+      <thead><tr><th scope="col">Креатор и контакты</th><th scope="col">Отклик / причина</th><th scope="col">Цена автора</th><th scope="col">Передача заказчику</th><th scope="col">Работа / UGC</th></tr></thead>
       <tbody>
       {% for row in workspace.rows %}
         <tr data-creator-row="{{ row.creator_id }}" data-creator-group="{{ row.group }}" data-creator-search-text="{{ row.name }} {{ row.contact.get('instagram') or '' }} {{ row.contact.get('telegram') or '' }} {{ row.contact.get('phone') or '' }} {{ row.reason or '' }} {% if row.search_contact %}{{ row.search_contact.get('name') or '' }} {{ row.search_contact.get('instagram') or '' }} {{ row.search_contact.get('telegram') or '' }}{% endif %}">
@@ -81,8 +81,7 @@
               {% if row.manual and row.ordinal %}<small>Позиция №{{ row.ordinal }}</small>{% endif %}
               <small>{{ {'extra':'Дополнительно вручную','selection':'Основной подбор','interaction':'Основной подбор · текущие контакты','replacement':'Ранее переданная замена','reserve':'Дополнительно из резерва','counteroffer':'Дополнительно · новая цена','manual':'Ручной контакт команды'}.get(row.source, '') }}</small>
             {% elif row.state %}
-              <span class="order-creators__delivery-state" role="status">{{ {'sent':'Отправлено заказчице','sending':'Отправка началась','failed':'Не доставлено','unknown':'Результат неизвестен'}.get(row.state, row.state) }}</span>
-              {% if row.state == 'unknown' %}<small>Проверьте Telegram перед повтором</small>{% endif %}
+              <span class="order-creators__delivery-state" role="status">{{ workspace.transfer_labels.get(row.state, row.state) }}</span>
             {% elif row.in_offer and workspace.transfer_count is not none %}<small>Ждёт передачи контактов</small>
             {% elif row.can_send %}<small>Ещё не передан</small>
             {% else %}<span class="muted">—</span>{% endif %}
@@ -123,7 +122,7 @@
             {% if row.can_send %}
             <form method="post" action="{{ request.url_for('admin_send_creator_to_customer', order_id=order_id, creator_id=row.creator_id) }}" data-creator-transfer-form>
               <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
-              <button type="submit" class="admin-button admin-button--primary">{{ 'Повторить отправку' if row.state == 'failed' else ('Передать дополнительно' if workspace.remaining is defined and not row.in_offer else 'Отправить заказчице') }}</button>
+              <button type="submit" class="admin-button admin-button--primary">{{ 'Повторить отправку' if row.state == 'failed' else ('Передать дополнительно' if workspace.remaining is defined and not row.in_offer else 'Отправить заказчику') }}</button>
             </form>
             {% endif %}
           </td>
@@ -139,5 +138,5 @@
     </table>
   </div>
   <p class="muted" data-creator-empty{% if workspace.rows %} hidden{% endif %}>Креаторов по этому фильтру нет.</p>
-  <p class="order-creators__hint muted">Каждый автор показан один раз. Контакты переданных авторов сохраняются после отказов и замен. Предложенная цена требует согласования с заказчицей.</p>
+  <p class="order-creators__hint muted">Каждый автор показан один раз. Контакты переданных авторов сохраняются после отказов и замен. Предложенная цена требует согласования с заказчиком.</p>
 </div>

@@ -88,7 +88,7 @@
         <a class="people-button" href="#feedback">Отзывы о работе</a>
         <a class="people-button" href="#ratings">Оценки за заказы</a>
         <a class="people-button" href="#complaints">Жалобы</a>
-        <a class="people-button" href="#nps">Ответы NPS</a>
+        <a class="people-button" href="#nps">Оценки сервиса</a>
       </nav>
     {% endif %}
 
@@ -170,7 +170,7 @@
       </section>
 
       <section class="people-panel" id="nps">
-        <header class="people-section-heading"><h2>Ответы NPS об UMC</h2></header>
+        <header class="people-section-heading"><h2>Оценки сервиса</h2></header>
         {% if user.nps['items'] %}
           <ul class="people-history">
             {% for (response,) in user.nps['items'] %}
@@ -180,7 +180,7 @@
               </li>
             {% endfor %}
           </ul>
-        {% else %}<p class="people-empty">Ответов NPS пока нет.</p>{% endif %}
+        {% else %}<p class="people-empty">Оценок сервиса пока нет.</p>{% endif %}
         {{ history_pager('nps', user.nps) }}
       </section>
     {% endif %}
