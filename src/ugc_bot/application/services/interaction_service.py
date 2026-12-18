@@ -192,29 +192,6 @@ class InteractionService:
             return await _run(session)
         return await with_optional_tx(self.transaction_manager, _run)
 
-    async def schedule_next_reminder(
-        self, interaction_id: UUID, next_check_at: datetime
-    ) -> None:
-        """Schedule pending work without overwriting concurrent feedback."""
-
-        async def _run(session: object | None) -> None:
-            interaction = await self.interaction_repo.get_by_id_for_update(
-                interaction_id, session=session
-            )
-            if (
-                interaction is None
-                or interaction.status != InteractionStatus.PENDING
-            ):
-                return
-            updated = replace(
-                interaction,
-                next_check_at=next_check_at,
-                updated_at=datetime.now(timezone.utc),
-            )
-            await self.interaction_repo.save(updated, session=session)
-
-        await with_optional_tx(self.transaction_manager, _run)
-
     async def get_or_create(
         self,
         order_id: UUID,

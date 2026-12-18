@@ -1,5 +1,4 @@
-"""Combined scheduler: runs feedback, role-reminder, and referral-reconciliation
-loops in a single process to reduce memory footprint."""
+"""Run background workers in a shared process."""
 
 import asyncio
 import logging
@@ -11,7 +10,7 @@ from ugc_bot.application.messenger.ports import MessengerClient
 from ugc_bot.bot.telegram.order_summary_runtime import (
     run_enabled as order_summary_loop,
 )
-from ugc_bot.campaign_digest_scheduler import run_enabled as feedback_loop
+from ugc_bot.campaign_digest_scheduler import run_enabled as digest_loop
 from ugc_bot.campaign_scheduler import run_loop as campaign_loop
 from ugc_bot.client_followup_scheduler import (
     run_enabled as customer_workflow_loop,
@@ -234,7 +233,7 @@ async def _run_all(config, container: Container, bot: Bot) -> None:
     if digest_enabled(config):
         tasks.append(
             asyncio.create_task(
-                feedback_loop(config, container, bot),
+                digest_loop(config, container, bot),
                 name="campaign-summary-scheduler",
             )
         )

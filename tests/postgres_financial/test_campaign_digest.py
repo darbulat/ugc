@@ -132,7 +132,7 @@ async def test_30_creators_get_one_weekly_summary_without_silence_success(
     monkeypatch,
 ):
     from tests.postgres_financial.test_selection_view_api import configuration
-    from ugc_bot import campaign_digest_scheduler, feedback_scheduler
+    from ugc_bot import campaign_digest_scheduler
     from ugc_bot.container import Container, campaign_digest_factory
 
     env, clock = capture_env, Clock()
@@ -148,11 +148,6 @@ async def test_30_creators_get_one_weekly_summary_without_silence_success(
     monkeypatch.setattr(
         campaign_digest_factory, "TelegramNoticeReceipts", lambda bot: transport
     )
-
-    async def retired(*args, **kwargs):
-        raise AssertionError("retired per-author rating cascade")
-
-    monkeypatch.setattr(feedback_scheduler, "run_once", retired)
 
     async def sweep():
         await campaign_digest_scheduler.run_enabled(
@@ -176,6 +171,18 @@ async def test_30_creators_get_one_weekly_summary_without_silence_success(
     clock.at = initial + timedelta(days=7)
     await sweep()
     assert len(transport.calls) == 2
+    # Sending a summary must not reschedule or resolve individual interactions.
+    with Session(env["pg"]) as db:
+        rows = db.execute(
+            select(
+                InteractionModel.status, InteractionModel.next_check_at
+            ).where(InteractionModel.order_id == order)
+        ).all()
+    assert len(rows) == 30
+    assert all(
+        status == "pending" and due == initial - timedelta(seconds=1)
+        for status, due in rows
+    )
     await container.dispose()
 
 

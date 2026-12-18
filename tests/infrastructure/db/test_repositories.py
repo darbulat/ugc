@@ -1374,30 +1374,6 @@ async def test_offer_dispatch_repository_count_completed_orders() -> None:
 
 
 @pytest.mark.asyncio
-async def test_interaction_repository_list_due_for_feedback() -> None:
-    """list_due_for_feedback returns interactions due for feedback."""
-    cutoff = datetime.now(timezone.utc)
-    model = InteractionModel(
-        interaction_id=UUID("00000000-0000-0000-0000-000000000196"),
-        order_id=UUID("00000000-0000-0000-0000-000000000197"),
-        blogger_id=UUID("00000000-0000-0000-0000-000000000198"),
-        advertiser_id=UUID("00000000-0000-0000-0000-000000000199"),
-        status=InteractionStatus.PENDING,
-        next_check_at=cutoff - timedelta(minutes=1),
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
-    )
-    repo = SqlAlchemyInteractionRepository(
-        session_factory=_session_factory([model])
-    )
-    interactions = list(
-        await repo.list_due_for_feedback(cutoff, session=_repo_session(repo))
-    )
-    assert len(interactions) == 1
-    assert interactions[0].status == InteractionStatus.PENDING
-
-
-@pytest.mark.asyncio
 async def test_interaction_repository_list_by_status() -> None:
     """list_by_status returns interactions by status."""
     model = InteractionModel(
@@ -1435,26 +1411,6 @@ async def test_interaction_repository_list_blogger_ids_with_disputes() -> None:
     assert list(session.statements[0].compile().params.values()) == [
         InteractionStatus.ISSUE
     ]
-
-
-@pytest.mark.asyncio
-async def test_interaction_repository_update_next_check_at() -> None:
-    """update_next_check_at executes update."""
-    session = FakeSession(None)
-
-    class FakeAsyncSessionMaker:
-        def __init__(self, session):  # type: ignore[no-untyped-def]
-            self._session = session
-
-        def __call__(self):  # type: ignore[no-untyped-def]
-            return self._session
-
-    repo = SqlAlchemyInteractionRepository(
-        session_factory=FakeAsyncSessionMaker(session)
-    )
-    interaction_id = UUID("00000000-0000-0000-0000-000000000204")
-    next_check = datetime.now(timezone.utc) + timedelta(hours=1)
-    await repo.update_next_check_at(interaction_id, next_check, session=session)
 
 
 @pytest.mark.asyncio

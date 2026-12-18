@@ -9,13 +9,11 @@ from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendMessage
 
 from ugc_bot.application.services.user_role_service import UserRoleService
-from ugc_bot.domain.entities import Interaction, User
+from ugc_bot.domain.entities import User
 from ugc_bot.domain.enums import (
-    InteractionStatus,
     MessengerType,
     UserStatus,
 )
-from ugc_bot.feedback_scheduler import _send_advertiser_feedback
 from ugc_bot.infrastructure.memory_repositories import InMemoryUserRepository
 from ugc_bot.role_reminder_scheduler import run_once
 
@@ -29,52 +27,6 @@ def _blocked_client() -> AsyncMock:
         )
     )
     return client
-
-
-@pytest.mark.asyncio
-async def test_feedback_scheduler_marks_advertiser_bot_blocked() -> None:
-    """Advertiser is marked BOT_BLOCKED when feedback send raises Forbidden."""
-    now = datetime.now(timezone.utc)
-    user_repo = InMemoryUserRepository()
-    advertiser = User(
-        user_id=UUID("00000000-0000-0000-0000-000000000020"),
-        telegram_id="20",
-        messenger_type=MessengerType.TELEGRAM,
-        username="adv",
-        status=UserStatus.ACTIVE,
-        issue_count=0,
-        created_at=now,
-    )
-    await user_repo.save(advertiser)
-    user_role_service = UserRoleService(user_repo=user_repo)
-
-    interaction = Interaction(
-        interaction_id=UUID("00000000-0000-0000-0000-000000000021"),
-        order_id=UUID("00000000-0000-0000-0000-000000000022"),
-        blogger_id=UUID("00000000-0000-0000-0000-000000000023"),
-        advertiser_id=advertiser.user_id,
-        status=InteractionStatus.OK,
-        from_advertiser=None,
-        from_blogger=None,
-        postpone_count=0,
-        next_check_at=None,
-        created_at=now,
-        updated_at=now,
-    )
-    messenger_clients = {"telegram": _blocked_client()}
-
-    await _send_advertiser_feedback(
-        messenger_clients=messenger_clients,
-        interaction=interaction,
-        advertiser=advertiser,
-        blogger_profile=None,
-        texts={},
-        user_role_service=user_role_service,
-    )
-
-    updated = await user_repo.get_by_id(advertiser.user_id)
-    assert updated is not None
-    assert updated.status == UserStatus.BOT_BLOCKED
 
 
 @pytest.mark.asyncio

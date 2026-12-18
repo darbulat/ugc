@@ -95,10 +95,8 @@ async def test_postponed_reply_is_not_a_final_success(waiting_party):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["cancel", "reactivate", "schedule"])
+@pytest.mark.parametrize("operation", ["cancel", "reactivate"])
 async def test_ordinary_lifecycle_cannot_erase_or_reschedule_issue(operation):
-    from datetime import datetime, timedelta, timezone
-
     repo = InMemoryInteractionRepository()
     service = InteractionService(repo)
     interaction = await service.get_or_create(uuid4(), uuid4(), uuid4())
@@ -111,16 +109,11 @@ async def test_ordinary_lifecycle_cannot_erase_or_reschedule_issue(operation):
             interaction.blogger_id,
             interaction.advertiser_id,
         )
-    elif operation == "reactivate":
+    else:
         await service.reactivate_or_create_for_contacts_sent(
             interaction.order_id,
             interaction.blogger_id,
             interaction.advertiser_id,
-        )
-    else:
-        await service.schedule_next_reminder(
-            interaction.interaction_id,
-            datetime.now(timezone.utc) + timedelta(days=1),
         )
     stored = await repo.get_by_id(interaction.interaction_id)
     assert stored.status == InteractionStatus.ISSUE

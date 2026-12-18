@@ -96,6 +96,14 @@ the bot and web apps consume application services.
 - `src/ugc_bot/feedback_scheduler.py`, `role_reminder_scheduler.py`,
   `kafka_consumer.py`, `outbox_processor.py` - worker entrypoints
 
+The combined scheduler and the standalone `feedback_scheduler` entry point
+use the same weekly digest worker. Both `FEEDBACK_ENABLED` and
+`CAMPAIGN_DIGEST_ENABLED` must be enabled. Existing feedback buttons and
+responses to the historical messenger survey remain supported.
+
+Historical data repair and residual purge scripts are maintained in the
+repository for operator use and are excluded from the application image.
+
 ## Notes
 
 For production, set `ADMIN_PASSWORD` and `ADMIN_SECRET` in `.env`; the admin app

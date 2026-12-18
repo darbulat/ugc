@@ -469,52 +469,6 @@ async def test_interaction_repo_list_by_status() -> None:
 
 
 # ---------------------------------------------------------------------------
-# InMemoryInteractionRepository.update_next_check_at
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_interaction_repo_update_next_check_at_when_exists() -> None:
-    """update_next_check_at updates next_check_at when interaction is found."""
-    repo = InMemoryInteractionRepository()
-    interaction_id = uuid4()
-    order_id = uuid4()
-    blogger_id = uuid4()
-    advertiser_id = uuid4()
-
-    await repo.save(
-        _make_interaction(
-            interaction_id,
-            order_id,
-            blogger_id,
-            advertiser_id,
-            InteractionStatus.PENDING,
-        )
-    )
-
-    new_check_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
-    await repo.update_next_check_at(interaction_id, new_check_at)
-
-    updated = await repo.get_by_id(interaction_id)
-    assert updated is not None
-    assert updated.next_check_at == new_check_at
-
-
-@pytest.mark.asyncio
-async def test_interaction_repo_update_next_check_at_when_missing_is_noop() -> (
-    None
-):
-    """update_next_check_at is a no-op when interaction does not exist."""
-    repo = InMemoryInteractionRepository()
-    missing_id = uuid4()
-    new_check_at = datetime(2030, 1, 1, tzinfo=timezone.utc)
-    # Should not raise
-    await repo.update_next_check_at(missing_id, new_check_at)
-    result = await repo.get_by_id(missing_id)
-    assert result is None
-
-
-# ---------------------------------------------------------------------------
 # InMemoryPaymentRepository.get_by_external_id — payment found
 # ---------------------------------------------------------------------------
 

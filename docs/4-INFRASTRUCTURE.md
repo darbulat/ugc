@@ -161,7 +161,7 @@ outbox_processor:
 
 feedback_scheduler:
   Entry point: feedback_scheduler.py
-  Purpose: Send scheduled feedback reminders
+  Purpose: Run weekly campaign summaries when both delivery switches are enabled
 
 role_reminder_scheduler:
   Entry point: role_reminder_scheduler.py
