@@ -11,7 +11,6 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
 from ugc_bot.application.geography import (
-    get_regions_for_city,
     normalize_geo_token,
 )
 
@@ -887,41 +886,12 @@ async def handle_city_region_callback(
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
 ) -> None:
-    """Store selected region for city (when city is in multiple regions)."""
+    """Acknowledge legacy region buttons without changing user data."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
     )
     incoming = event_adapter.from_callback(callback)
-    state_store = AiogramStateStore(state)
-    data = await state_store.get_data()
-    city = data.get("city")
-    if not city:
-        await messenger_client.answer_callback(callback_id=incoming.callback_id)
-        return
-    region = (callback.data or "").removeprefix(CALLBACK_BLOGGER_REGION_PREFIX)
-    if region not in get_regions_for_city(city):
-        await messenger_client.answer_callback(callback_id=incoming.callback_id)
-        return
-    # Unreachable: no hardcoded regions (get_regions_for_city always []).
-    locale = user_locale  # pragma: no cover
-    step_birth_date = await bot_texts_service.get(  # pragma: no cover
-        "msg_step_ask_birth_date", locale
-    )
-    await messenger_client.answer_callback(
-        callback_id=incoming.callback_id
-    )  # pragma: no cover
-    await _remove_inline_keyboard_from_callback(
-        incoming, messenger_client
-    )  # pragma: no cover
-    await state_store.update_data(region=region)  # pragma: no cover
-    await messenger_client.send_text(  # pragma: no cover
-        chat_id=incoming.chat_id,
-        text=step_birth_date,
-        keyboard=flow_keyboard_remove(),
-    )
-    await state_store.set_state(
-        BloggerRegistrationStates.birth_date.state
-    )  # pragma: no cover
+    await messenger_client.answer_callback(callback_id=incoming.callback_id)
 
 
 @router.message(BloggerRegistrationStates.birth_date)

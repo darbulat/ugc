@@ -3,9 +3,19 @@
 from collections.abc import Mapping
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
-from ugc_bot.application.geography import has_unspecified_geography
+from ugc_bot.application.geography import (
+    GEO_TOKEN_SPLIT_RE,
+    invalid_order_geography,
+    normalize_geo_token,
+)
 from ugc_bot.domain.enums import BloggerGender, OrderType
 from ugc_bot.domain.order_targeting import validate_range
 from ugc_bot.infrastructure.db.models import OrderModel
@@ -94,6 +104,49 @@ class OrderAudiencePreview(BaseModel):
         return self
 
 
+def dispatch_area_options(geography: str | None) -> list[str]:
+    """Suggest the current set and its individual places, keeping spelling."""
+    label = (geography or "").strip()
+    options: dict[str, str] = {}
+    for part in [label, *GEO_TOKEN_SPLIT_RE.split(label)]:
+        if part.strip():
+            options.setdefault(normalize_geo_token(part), part.strip())
+    return list(options.values())
+
+
+def audience_errors(order, values: Mapping) -> dict[str, str]:
+    """Validate changed ranges with the other bound from the saved order."""
+    errors = {}
+    for fields, hint in (
+        (
+            ("min_age", "max_age"),
+            "Проверьте диапазон возраста от 0 до 120 лет.",
+        ),
+        (("min_followers", "max_followers"), "Проверьте диапазон подписчиков."),
+        (
+            ("min_publications", "max_publications"),
+            "Проверьте диапазон публикаций.",
+        ),
+        (("min_rating",), "Укажите рейтинг от 0 до 5."),
+        (("price_filter_delta",), "Проверьте допустимое отклонение цены."),
+    ):
+        changed = [
+            key
+            for key in fields
+            if key in values and values[key] != getattr(order, key, None)
+        ]
+        if not changed:
+            continue
+        merged = {
+            key: values.get(key, getattr(order, key, None)) for key in fields
+        }
+        try:
+            OrderAudiencePreview.model_validate(merged)
+        except ValidationError:
+            errors[changed[0]] = hint
+    return errors
+
+
 def changed_text_errors(order: OrderModel, values: Mapping) -> dict[str, str]:
     errors = {}
     for name, limit in ORDER_EDITOR_LIMITS.items():
@@ -108,7 +161,7 @@ def changed_text_errors(order: OrderModel, values: Mapping) -> dict[str, str]:
         elif (
             name == "geography"
             and normalized != saved
-            and has_unspecified_geography(normalized)
+            and invalid_order_geography(normalized)
         ):
             errors[name] = ORDER_GEOGRAPHY_HINT
     return errors

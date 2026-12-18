@@ -89,7 +89,9 @@ from ugc_bot.admin.order_editor import (
     ORDER_EDITOR_SECTIONS,
     ORDER_GEOGRAPHY_HINT,
     OrderAudiencePreview,
+    audience_errors,
     changed_text_errors,
+    dispatch_area_options,
 )
 from ugc_bot.admin.order_review import register_order_review
 from ugc_bot.admin.order_summary import (
@@ -132,7 +134,7 @@ from ugc_bot.application.creator_offer_cards import (
 from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.application.geography import (
     get_geometry_queries_from_spec,
-    has_unspecified_geography,
+    invalid_order_geography,
     parse_geography,
 )
 from ugc_bot.application.ports import OrderRepository
@@ -2703,6 +2705,8 @@ class OrderAdmin(ModelView, model=OrderModel):
             raise ValueError("Заказ удалён.")
         if data.get("status") == OrderStatus.DELETED:
             raise ValueError("Для удаления используйте кнопку «Удалить заказ».")
+        if errors := audience_errors(model, data):
+            raise ValueError(next(iter(errors.values())))
         if is_created:
             model.creator_offer_card = {}
         if (
@@ -3876,7 +3880,7 @@ def _register_order_audience_preview_route(app: FastAPI, require_admin) -> None:
 
 async def _preview_geography(order, intake, value, session) -> dict:
     geography = (value or "").strip() or None
-    if has_unspecified_geography(geography):
+    if invalid_order_geography(geography):
         raise HTTPException(422, ORDER_GEOGRAPHY_HINT)
     if geography == ((order.geography or "").strip() or None):
         return {}
@@ -3917,6 +3921,8 @@ async def _preview_order_audience(
                         or override.get(name) is None
                     ):
                         override.pop(name, None)
+                if errors := audience_errors(order, override):
+                    raise HTTPException(422, next(iter(errors.values())))
                 if "geography" in override:
                     override.update(
                         await _preview_geography(
@@ -4069,7 +4075,10 @@ def _bind_order_edit_form(model, form_type, submitted, saved, locked_fields):
         )
     form = form_type(validation_data)
     valid = form.validate()
-    for name, error in changed_text_errors(model, form.data).items():
+    errors = changed_text_errors(model, form.data) | audience_errors(
+        model, form.data
+    )
+    for name, error in errors.items():
         form[name].errors = [*form[name].errors, error]
         valid = False
     return form, valid, missing_locked_fields
@@ -4110,6 +4119,7 @@ async def _inject_order_editor_context(context, request, model_view, model):
             model.order_type, model.deadlines
         ),
         saved_closure_reason=reasons.get(model.order_id),
+        dispatch_areas=dispatch_area_options(model.geography),
         order_sections=ORDER_EDITOR_SECTIONS,
         order_limits=ORDER_EDITOR_LIMITS,
         order_hints=ORDER_EDITOR_HINTS,

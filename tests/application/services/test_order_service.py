@@ -659,3 +659,74 @@ async def test_create_order_currency_defaults_to_rub_without_user_country(
         bloggers_needed=3,
     )
     assert order.currency == "RUB"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("area", [None, "Весь мир", "Омск"])
+async def test_edit_geography_never_reuses_other_boundaries(
+    user_repo, advertiser_repo, order_repo, area
+):
+    from unittest.mock import AsyncMock
+
+    advertiser = await create_test_advertiser(
+        user_repo, advertiser_repo, status=UserStatus.ACTIVE
+    )
+    service = build_order_service(user_repo, advertiser_repo, order_repo)
+    service.geocoder = AsyncMock()
+    lookup = service.geocoder.get_multipolygon_wkt_for_queries
+    lookup.return_value = "MULTIPOLYGON(((0 0,0 3,3 3,3 0,0 0)))"
+    fields = dict(
+        advertiser_id=advertiser,
+        order_type=OrderType.UGC_ONLY,
+        product_link="https://example.com",
+        offer_text="Offer",
+        barter_description=None,
+        price=1000.0,
+        bloggers_needed=3,
+    )
+    order = await service.create_order(**fields, geography="Москва")
+    unchanged = await service.update_order(
+        **fields, order_id=order.order_id, geography="Москва"
+    )
+    assert unchanged.location_geometry == lookup.return_value
+    lookup.assert_awaited_once()
+    if area is None or area == "Весь мир":
+        service.geocoder = None
+        updated = await service.update_order(
+            **fields, order_id=order.order_id, geography=area
+        )
+        assert updated.location_geometry is None
+        assert updated.geography == area
+    else:
+        for failure in (None, TimeoutError()):
+            lookup.return_value = None
+            lookup.side_effect = failure
+            with pytest.raises(
+                OrderCreationError, match="geography_unavailable"
+            ):
+                await service.update_order(
+                    **fields, order_id=order.order_id, geography=area
+                )
+            assert await order_repo.get_by_id(order.order_id) == unchanged
+        lookup.reset_mock(side_effect=True)
+        lookup.return_value = "MULTIPOLYGON(((1 1,1 2,2 2,2 1,1 1)))"
+        retry = await service.update_order(
+            **fields, order_id=order.order_id, geography=area
+        )
+        assert retry.location_geometry == lookup.return_value
+        lookup.assert_awaited_once_with([("омск", None, "")])
+
+        async def changed_during_lookup(queries):
+            from dataclasses import replace
+
+            await order_repo.save(
+                replace(retry, geography="Томск", location_geometry=None)
+            )
+            return lookup.return_value
+
+        lookup.side_effect = changed_during_lookup
+        with pytest.raises(OrderCreationError, match="geography_changed"):
+            await service.update_order(
+                **fields, order_id=order.order_id, geography="Тула"
+            )
+        assert (await order_repo.get_by_id(order.order_id)).geography == "Томск"

@@ -13,7 +13,7 @@ import re
 from datetime import date
 from urllib.parse import urlparse
 
-from ugc_bot.application.geography import has_unspecified_geography
+from ugc_bot.application.geography import invalid_order_geography
 
 INSTAGRAM_URL_REGEX = re.compile(
     r"^(https?://)?(www\.)?instagram\.com/[A-Za-z0-9._]+/?$"
@@ -340,7 +340,7 @@ def validate_geography(
     err = validate_not_bot_command(v, texts=texts)
     if err is not None:
         return err
-    if not v or has_unspecified_geography(v):
+    if not v or invalid_order_geography(v):
         return _msg(
             texts,
             "err_geo_required",

@@ -294,7 +294,7 @@
           <label class="form-label" for="dispatch-terms-geography">Город, регион или страна</label>
           <input class="form-control" id="dispatch-terms-geography" name="geography" value="{{ obj.geography or '' }}" maxlength="200" aria-describedby="dispatch-terms-geography-hint" list="dispatch-areas">
           <datalist id="dispatch-areas">
-            {% for area in ["Москва", "Московская область", "Москва, Московская область", "Санкт-Петербург", "Ленинградская область", "Санкт-Петербург, Ленинградская область"] %}
+            {% for area in dispatch_areas %}
               <option value="{{ area }}"></option>
             {% endfor %}
           </datalist>

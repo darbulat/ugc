@@ -12,7 +12,7 @@ from ugc_bot.application.errors import (
     OrderNotActiveError,
     OrderNotFoundError,
 )
-from ugc_bot.application.geography import parse_geography
+from ugc_bot.application.geography import required_dispatch_city
 from ugc_bot.application.order_intake_ports import OrderIntakeRepository
 from ugc_bot.application.ports import (
     BloggerProfileRepository,
@@ -471,12 +471,10 @@ class OfferDispatchService:
         if order is None:
             return None, [], frozenset(), frozenset()
         intake = self.intake_repository if order.financial_version else None
-        geography = (order.geography or "").strip()
-        required_city = None
-        if geography and not (order.location_geometry or "").strip():
-            spec = parse_geography(geography)
-            if spec is None or spec.type != "world":
-                required_city = geography
+        required_city = required_dispatch_city(
+            order.geography,
+            has_area=bool((order.location_geometry or "").strip()),
+        )
         if required_city is not None and intake is None:
             raise OrderGeographyUnavailableError(
                 "Order geography filter is unavailable."

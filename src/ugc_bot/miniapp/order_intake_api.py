@@ -17,11 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from ugc_bot.application.geography import (
-    WORLD_PHRASES,
-    has_unspecified_geography,
-    parse_geography,
-)
+from ugc_bot.application.geography import invalid_order_geography
 from ugc_bot.application.native_principal_ports import (
     AuthenticatedMessengerPrincipal,
 )
@@ -67,15 +63,10 @@ class IntakeTargeting(BaseModel):
 
     @model_validator(mode="after")
     def valid_targeting(self) -> Self:
-        if self.geography is not None:
-            spec = parse_geography(self.geography)
-            if (
-                not spec
-                or spec.type != "places"
-                or WORLD_PHRASES.intersection(spec.values)
-                or has_unspecified_geography(self.geography)
-            ):
-                raise ValueError("invalid_target_area")
+        if invalid_order_geography(
+            self.geography or self.city, allow_world=False
+        ):
+            raise ValueError("invalid_target_area")
         values = self.model_dump()
         values["platforms"] = tuple(values["platforms"])
         OrderTargeting(**values)

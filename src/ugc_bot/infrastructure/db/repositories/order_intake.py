@@ -8,7 +8,6 @@ from uuid import UUID
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.domain.order_intake import (
     AccompanimentLead,
     IntakeClient,
@@ -16,7 +15,6 @@ from ugc_bot.domain.order_intake import (
     OrderIntakeReceipt,
     OrderIntakeResult,
 )
-from ugc_bot.domain.order_targeting import OrderTargeting
 from ugc_bot.domain.publication_results import stored_result_deadline
 from ugc_bot.infrastructure.db.browser_checkout_models import (
     BROWSER_LINKS,
@@ -36,7 +34,6 @@ from ugc_bot.infrastructure.db.order_intake_models import (
     ACCOMPANIMENT_LEADS,
     INTAKE_RECEIPTS,
     LEAD_OUTBOX,
-    ORDER_DISPATCH_CITY_OVERRIDES,
     ORDER_DISPATCH_GEOGRAPHY_EDITS,
 )
 from ugc_bot.infrastructure.db.repositories.consultation_checkout import (
@@ -44,7 +41,11 @@ from ugc_bot.infrastructure.db.repositories.consultation_checkout import (
 )
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
 from ugc_bot.infrastructure.db.social_models import SocialAccountModel
-from ugc_bot.infrastructure.db.work_cities import matches_city
+from ugc_bot.infrastructure.db.work_cities import (
+    dispatch_filters,
+    matches_city,
+    saved_filters,
+)
 
 
 def canonical(value: Any) -> Any:
@@ -104,41 +105,6 @@ class SqlAlchemyOrderIntakeRepository:
             .values(deadlines=stored_result_deadline(days))
         )
 
-    async def _dispatch_targeting(self, order_id, session, *, for_update=False):
-        statement = (
-            select(
-                INTAKE_RECEIPTS.c.result,
-                ORDER_DISPATCH_CITY_OVERRIDES.c.city,
-                ORDER_DISPATCH_GEOGRAPHY_EDITS.c.order_id,
-            )
-            .select_from(INTAKE_RECEIPTS)
-            .outerjoin(
-                ORDER_DISPATCH_CITY_OVERRIDES,
-                ORDER_DISPATCH_CITY_OVERRIDES.c.order_id
-                == INTAKE_RECEIPTS.c.order_id,
-            )
-            .outerjoin(
-                ORDER_DISPATCH_GEOGRAPHY_EDITS,
-                ORDER_DISPATCH_GEOGRAPHY_EDITS.c.order_id
-                == INTAKE_RECEIPTS.c.order_id,
-            )
-            .where(INTAKE_RECEIPTS.c.order_id == order_id)
-        )
-        if for_update:
-            statement = statement.with_for_update(of=INTAKE_RECEIPTS)
-        row = (await _session(session).execute(statement)).one_or_none()
-        if row is None:
-            return {}
-        result, city_override, geography_edited = row
-        values = dict(result.get("targeting") or {})
-        if geography_edited is not None:
-            values.pop("city", None)
-            values.pop("geography", None)
-        elif city_override is not None:
-            values["city"] = city_override
-            values.pop("geography", None)
-        return values
-
     async def use_order_geography(
         self, order_id: UUID, *, session: object
     ) -> bool:
@@ -160,34 +126,26 @@ class SqlAlchemyOrderIntakeRepository:
     async def target_platforms_for_order(
         self, order_id: UUID, *, session: object
     ) -> tuple[str, ...]:
-        values = await self._dispatch_targeting(order_id, session)
-        return tuple(values.get("platforms", ()))
+        platforms = await _session(session).scalar(
+            select(INTAKE_RECEIPTS.c.result["targeting"]["platforms"]).where(
+                INTAKE_RECEIPTS.c.order_id == order_id
+            )
+        )
+        return tuple(platforms or ())
 
     async def exact_city_for_order(
         self, order_id, *, session, for_update=False
     ):
-        values = await self._dispatch_targeting(
-            order_id, session, for_update=for_update
-        )
-        city = values.get("city")
-        if city is not None and (not isinstance(city, str) or not city.strip()):
-            raise ValueError("invalid_targeting_city")
-        return city.strip() if city is not None else None
+        statement = dispatch_filters(order_id, for_update=for_update)
+        row = (await _session(session).execute(statement)).one_or_none()
+        return saved_filters(row).city
 
     async def filter_candidates(
         self, order_id, creator_ids, *, session, required_city=None
     ):
         db = _session(session)
-        values = await self._dispatch_targeting(order_id, session)
-        values["platforms"] = tuple(values.get("platforms", ()))
-        criteria = OrderTargeting(**values)
-        if required_city is not None and (
-            criteria.city is None
-            or criteria.city.casefold() != required_city.casefold()
-        ):
-            raise OrderGeographyUnavailableError(
-                "Order geography filter is unavailable."
-            )
+        row = (await db.execute(dispatch_filters(order_id))).one_or_none()
+        criteria = saved_filters(row, required_city)
         if not creator_ids or not (criteria.city or criteria.platforms):
             return creator_ids
         statement = select(BloggerProfileModel.user_id).where(

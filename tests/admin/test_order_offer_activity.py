@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, insert, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -255,6 +256,7 @@ def test_editor_preview_uses_unsaved_filters_without_changing_order(
         status=OrderStatus.PENDING_MODERATION,
         created_at=datetime.now(UTC),
         geography="Россия",
+        max_age=40,
     )
     session = object()
 
@@ -305,6 +307,12 @@ def test_editor_preview_uses_unsaved_filters_without_changing_order(
         == 422
     )
 
+    assert client.get(path, params={"min_age": 41}).status_code == 422
+    assert (
+        client.get(path, params={"geography": "Россия и мир"}).status_code
+        == 422
+    )
+    dispatcher.count_order_candidates.assert_awaited_once()
     priced_order = replace(order, financial_version="test", geography="Казань")
     dispatcher.order_repo.get_by_id.return_value = priced_order
     assert client.get(path, params={"geography": "Россия"}).status_code == 422
@@ -324,3 +332,35 @@ def test_editor_preview_uses_unsaved_filters_without_changing_order(
     assert client.get(path).status_code == 503
     dispatcher.order_repo.get_by_id.return_value = None
     assert client.get(path).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        {"min_age": 41},
+        {"max_followers": 99},
+        {"min_publications": -1},
+        {"min_rating": 6},
+        {"price_filter_delta": -1},
+    ],
+)
+@pytest.mark.asyncio
+async def test_order_save_checks_effective_audience(bounds):
+    model = SimpleNamespace(
+        status=OrderStatus.ACTIVE, max_age=40, min_followers=100
+    )
+    with pytest.raises(ValueError, match="Проверьте|Укажите"):
+        await admin_app.OrderAdmin.on_model_change(
+            None, bounds, model, False, None
+        )
+    await admin_app.OrderAdmin.on_model_change(
+        None, {"min_age": 41, "max_age": None}, model, False, None
+    )
+
+
+def test_dispatch_area_options_follow_the_order():
+    from ugc_bot.admin.order_editor import dispatch_area_options
+
+    assert dispatch_area_options(None) == []
+    label = "Орёл, Тула / Орел"
+    assert dispatch_area_options(label) == [label, "Орёл", "Тула"]
