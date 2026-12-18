@@ -811,35 +811,6 @@ class SqlAlchemyInteractionRepository(InteractionRepository):
             results = exec_result.scalars()
             return [_to_interaction_entity(item) for item in results]
 
-    async def list_due_for_feedback(
-        self, cutoff: datetime, session: object | None = None
-    ) -> Iterable[Interaction]:
-        """List interactions due for feedback."""
-        async with _resolve_session(
-            self.session_factory, session
-        ) as db_session:
-            status_param = cast(
-                bindparam(
-                    "status_1",
-                    value=InteractionStatus.PENDING.value,
-                    type_=String(),
-                ),
-                InteractionModel.status.type,
-            )
-            exec_result = await db_session.execute(
-                select(InteractionModel)
-                .join(
-                    OrderModel, OrderModel.order_id == InteractionModel.order_id
-                )
-                .where(
-                    InteractionModel.next_check_at <= cutoff,
-                    InteractionModel.status == status_param,
-                    OrderModel.work_results_enabled.is_(False),
-                )
-            )
-            results = exec_result.scalars()
-            return [_to_interaction_entity(item) for item in results]
-
     async def list_by_status(
         self, status: InteractionStatus, session: object | None = None
     ) -> Iterable[Interaction]:
@@ -901,22 +872,6 @@ class SqlAlchemyInteractionRepository(InteractionRepository):
                 await guards.block_for_interaction(
                     interaction, session=db_session, reopen=reopen
                 )
-
-    async def update_next_check_at(
-        self,
-        interaction_id: UUID,
-        next_check_at: datetime,
-        session: object | None = None,
-    ) -> None:
-        """Update next_check_at for an interaction."""
-        async with _resolve_session(
-            self.session_factory, session
-        ) as db_session:
-            await db_session.execute(
-                update(InteractionModel)
-                .where(InteractionModel.interaction_id == interaction_id)
-                .values(next_check_at=next_check_at)
-            )
 
     async def list_disputed_blogger_ids(
         self, session: object | None = None

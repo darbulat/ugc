@@ -1425,19 +1425,6 @@ class InMemoryInteractionRepository(InteractionRepository):
             if item.order_id == order_id
         ]
 
-    async def list_due_for_feedback(
-        self, cutoff: datetime, session: object | None = None
-    ) -> Iterable[Interaction]:
-        """List interactions due for feedback."""
-
-        return [
-            item
-            for item in self.interactions.values()
-            if item.next_check_at is not None
-            and item.next_check_at <= cutoff
-            and item.status == InteractionStatus.PENDING
-        ]
-
     async def list_by_status(
         self, status: InteractionStatus, session: object | None = None
     ) -> Iterable[Interaction]:
@@ -1453,19 +1440,6 @@ class InMemoryInteractionRepository(InteractionRepository):
         """Persist interaction in memory."""
 
         self.interactions[interaction.interaction_id] = interaction
-
-    async def update_next_check_at(
-        self,
-        interaction_id: UUID,
-        next_check_at: datetime,
-        session: object | None = None,
-    ) -> None:
-        """Update next_check_at for an interaction."""
-
-        interaction = self.interactions.get(interaction_id)
-        if interaction is not None:
-            updated = replace(interaction, next_check_at=next_check_at)
-            self.interactions[interaction_id] = updated
 
     async def list_disputed_blogger_ids(
         self, session: object | None = None

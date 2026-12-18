@@ -24,6 +24,25 @@ trap 'cleanup "$?"' EXIT
 bash scripts/check_admin_image_import.sh "$image" | tee "$tmp/import.log"
 grep -Fxq 'Admin Python import OK' "$tmp/import.log"
 
+# Inspect the files that actually reached the release image.
+docker run --rm -i --pull=never --network=none --entrypoint python "$image" - <<'PY'
+from pathlib import Path
+
+scripts = Path("/app/scripts")
+for name in (
+    "backup_loop.sh", "backup_db.py", "base_backup.py", "wal_uploader.py",
+    "restore_db.py", "pitr_restore.py", "generate_product_flowchart.py",
+):
+    assert (scripts / name).is_file(), name
+for pattern in (
+    "backfill_*.py", "*residual_purge*.py", "convert_blogger_currencies.py",
+    "*pending_referrals*.py", "nullify_role_chosen_at_without_profile.py",
+    "survey_messenger.py", "notify_max_users.py", "remind_unconfirmed_instagram.py",
+    "**/__pycache__", "**/*.pyc",
+):
+    assert not any(scripts.glob(pattern)), pattern
+PY
+
 # Use the real relabeling rules and discover only containers from this test.
 sed "/refresh_interval: 5s/a\\
         filters:\\

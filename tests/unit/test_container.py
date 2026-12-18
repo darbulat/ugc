@@ -236,21 +236,6 @@ def test_container_build_instagram_stats_provider_returns_scrapecreators() -> (
     assert isinstance(client, ScrapeCreatorsProfileClient)
 
 
-def test_container_build_feedback_scheduler_deps() -> None:
-    """build_feedback_scheduler_deps returns deps with interaction_repo."""
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-        }
-    )
-    container = Container(config)
-    deps = container.build_feedback_scheduler_deps()
-    assert "interaction_repo" in deps
-    assert "interaction_service" in deps
-    assert "interval_seconds" not in deps
-
-
 def test_container_build_instagram_stats_collector_scheduler_deps() -> None:
     """Stats collector scheduler deps include service and interval."""
     config = AppConfig.model_validate(

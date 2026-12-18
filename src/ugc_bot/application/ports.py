@@ -672,12 +672,6 @@ class InteractionRepository(ABC):
         """List interactions for order."""
 
     @abstractmethod
-    async def list_due_for_feedback(
-        self, cutoff: datetime, session: object | None = None
-    ) -> Iterable[Interaction]:
-        """List interactions due for feedback (PENDING)."""
-
-    @abstractmethod
     async def list_by_status(
         self, status: "InteractionStatus", session: object | None = None
     ) -> Iterable[Interaction]:
@@ -688,15 +682,6 @@ class InteractionRepository(ABC):
         self, interaction: Interaction, session: object | None = None
     ) -> None:
         """Persist interaction."""
-
-    @abstractmethod
-    async def update_next_check_at(
-        self,
-        interaction_id: UUID,
-        next_check_at: datetime,
-        session: object | None = None,
-    ) -> None:
-        """Update next_check_at (e.g. after sending feedback request)."""
 
     @abstractmethod
     async def list_disputed_blogger_ids(

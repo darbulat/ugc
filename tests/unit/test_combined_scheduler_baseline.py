@@ -58,10 +58,6 @@ async def test_enabled_loops_receive_dependencies_and_cancel_peers_on_failure(
     deps = {
         key: object()
         for key in (
-            "interaction_repo",
-            "interaction_service",
-            "user_role_service",
-            "profile_service",
             "order_repo",
             "transaction_manager",
             "referral_income_entry_repo",
@@ -69,14 +65,13 @@ async def test_enabled_loops_receive_dependencies_and_cancel_peers_on_failure(
         )
     }
     container = Mock(transaction_manager=None)
-    container.build_feedback_scheduler_deps.return_value = deps
     container.build_referral_reconciliation_deps.return_value = deps
     started = asyncio.Event()
     cancelled = []
     calls = {}
 
-    async def feedback(*args, **kwargs):
-        calls["feedback"] = (args, kwargs)
+    async def digest(*args, **kwargs):
+        calls["digest"] = (args, kwargs)
         await started.wait()
         if failure:
             raise RuntimeError("scheduler backend failed")
@@ -98,15 +93,14 @@ async def test_enabled_loops_receive_dependencies_and_cancel_peers_on_failure(
             finally:
                 cancelled.append("referral")
 
-    monkeypatch.setattr(scheduler, "feedback_loop", feedback)
+    monkeypatch.setattr(scheduler, "digest_loop", digest)
     monkeypatch.setattr(scheduler, "role_reminder_loop", reminder)
     monkeypatch.setattr(scheduler, "referral_loop", referral)
     bot = object()
     await scheduler._run_all(config, container, bot)
-    args, kwargs = calls["feedback"]
+    args, kwargs = calls["digest"]
     assert args == (config, container, bot)
     assert kwargs == {}
-    container.build_feedback_scheduler_deps.assert_not_called()
     container.build_bot_texts_service.assert_not_called()
     assert calls["reminder"] == (
         {"telegram": boundaries[1]},
