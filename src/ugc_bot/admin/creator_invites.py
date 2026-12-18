@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import exists, func, select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -210,23 +210,13 @@ def register_creator_invites(  # noqa: C901
                 except ValueError as exc:
                     known = ERRORS.get(str(exc), "Проверьте контакты.")
             now = datetime.now(timezone.utc)
-            pending = (
-                select(func.count())
-                .where(
-                    INVITES.c.item_id == OrderItemModel.paid_item_id,
-                    INVITES.c.consented_at.is_(None),
-                    INVITES.c.expires_at > now,
-                )
-                .scalar_subquery()
-            )
             items = db.execute(
                 available_positions(order_id, now)
                 .with_only_columns(
                     OrderItemModel.paid_item_id,
                     OrderItemModel.ordinal,
-                    pending.label("pending_invites"),
                 )
-                .order_by(pending, OrderItemModel.ordinal)
+                .order_by(OrderItemModel.ordinal)
             ).all()
             invites = (
                 db.execute(

@@ -17,16 +17,16 @@ from ugc_bot.application.creator_offer_cards import (
     client_contact_links,
     client_contact_text,
 )
-from ugc_bot.bot.offer_links import TTL, available, link_payload
+from ugc_bot.bot.offer_links import TTL, link_payload
 from ugc_bot.domain.creator_invites import instagram_handle
 from ugc_bot.domain.enums import OrderStatus, UserStatus
-from ugc_bot.domain.offer_intake import RESERVE_WINDOW
+from ugc_bot.domain.offer_intake import direct_roster, reserve_deadline
 from ugc_bot.infrastructure.db.models import (
     OfferDispatchModel,
     OrderModel,
     UserModel,
 )
-from ugc_bot.infrastructure.db.offer_links import CONTACTS, VISITS
+from ugc_bot.infrastructure.db.offer_links import CONTACTS, VISITS, available
 from ugc_bot.infrastructure.db.order_selection import picked_order_count
 from ugc_bot.infrastructure.db.repositories.creator_invites import (
     matching_creator_profiles,
@@ -51,9 +51,7 @@ async def _order(db, oid, *, lock=False):
 
 
 def _direct(order):
-    return order.offer_reserve_until is None and (
-        order.complimentary or not order.financial_version
-    )
+    return order.offer_reserve_until is None and direct_roster(order)
 
 
 async def panel(db, oid, bot):
@@ -215,16 +213,18 @@ async def _finish_delivery(db, oid, identity, state):
         .where(CONTACTS.c.id == identity)
         .values(state=state, in_main=main and state != "failed")
     )
-    if not main or order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED):
+    if (
+        not main
+        or order.dispatch_stopped
+        or order.status not in (OrderStatus.ACTIVE, OrderStatus.CLOSED)
+    ):
         return
     full = await _picked(db, oid) >= order.bloggers_needed
     if state == "sent" and full and order.status == OrderStatus.ACTIVE:
         now = datetime.now(timezone.utc)
         order.status = OrderStatus.CLOSED
         order.completed_at = order.completed_at or now
-        order.offer_reserve_until = (
-            order.offer_reserve_until or now + RESERVE_WINDOW
-        )
+        order.offer_reserve_until = reserve_deadline(order, now)
     elif state == "failed" and not full and order.offer_reserve_until:
         # A concurrent response filled the last slot while Telegram was pending.
         order.status = OrderStatus.ACTIVE

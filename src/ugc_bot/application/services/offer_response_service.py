@@ -24,7 +24,11 @@ from ugc_bot.application.services.paid_selection_interest import (
 )
 from ugc_bot.domain.entities import OfferDispatch, Order
 from ugc_bot.domain.enums import MessengerType, OrderStatus
-from ugc_bot.domain.offer_intake import RESERVE_WINDOW, intake_open
+from ugc_bot.domain.offer_intake import (
+    direct_roster,
+    reserve_deadline,
+    roster_open,
+)
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
 
@@ -175,17 +179,12 @@ class OfferResponseService:
             now = datetime.now(timezone.utc)
             if order is None:
                 raise OrderNotFoundError("Order not found.")
-            if order.financial_version is not None and not order.complimentary:
+            if not direct_roster(order):
                 raise OrderCreationError("paid_selection_runtime_unavailable")
             accepted_count = await self.dispatch_repo.count_accepted_by_order(
                 order_id, session=session
             )
-            if not intake_open(
-                order.status,
-                order.dispatch_stopped,
-                order.offer_reserve_until,
-                now=now,
-            ):
+            if not roster_open(order, now=now):
                 raise OrderNotActiveError("Order is not active.")
             if await self.dispatch_repo.exists_responded(
                 order_id, blogger_id, session=session
@@ -315,7 +314,7 @@ def _update_order_after_response(
         status=new_status,
         completed_at=completed_at,
         offer_reserve_until=(
-            order.offer_reserve_until or now + RESERVE_WINDOW
+            reserve_deadline(order, now)
             if response_count >= order.bloggers_needed
             else order.offer_reserve_until
         ),

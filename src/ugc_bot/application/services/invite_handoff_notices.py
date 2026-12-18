@@ -31,6 +31,19 @@ from ugc_bot.infrastructure.db.repositories.bot_availability import (
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
 
 
+async def _creator_invite_open(db, order, at):
+    if order["consented_at"] is not None:
+        return False
+    return (
+        await db.scalar(
+            creator_invites.open_positions(order["order_id"], at)
+            .with_only_columns(OrderItemModel.paid_item_id)
+            .where(OrderItemModel.paid_item_id == order["item_id"])
+        )
+        is not None
+    )
+
+
 async def _claim(service, identity, kind, *, manual=False):
     async with service.transactions.transaction() as session:
         db = _session(session)
@@ -65,6 +78,8 @@ async def _claim(service, identity, kind, *, manual=False):
             .one_or_none()
         )
         if order is None:
+            return None
+        if kind == "creator" and not await _creator_invite_open(db, order, at):
             return None
         recipient = order["target_id"]
         if kind == "customer":

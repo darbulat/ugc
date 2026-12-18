@@ -180,11 +180,8 @@ class SqlAlchemyClientOrderViewRepository:
         ).all()
         from ugc_bot.admin.order_progress import load_async_order_progress
         from ugc_bot.infrastructure.db.models import OfferDispatchModel
-        from ugc_bot.infrastructure.db.work_cities import current_order
 
-        progress = await load_async_order_progress(
-            db, [row for row in rows if current_order(row)]
-        )
+        progress = await load_async_order_progress(db, rows)
         legacy = [row.order_id for row in rows if row.order_id not in progress]
         counts = await delivered_counts(db, legacy) if legacy else {}
         # An older manual introduction may exist without a dispatch record.

@@ -89,9 +89,8 @@ async def transfer_activity(db, order_id):
             if row.creator_id not in saved
         )
         from ugc_bot.admin.manual_deliveries import direct_history
-        from ugc_bot.infrastructure.db.work_cities import current_order
 
-        if current_order(order) and db.get_bind().dialect.name == "postgresql":
+        if db.get_bind().dialect.name == "postgresql":
             history = merge_manual_history(
                 history, await db.run_sync(direct_history, order_id)
             )
@@ -144,6 +143,7 @@ async def transfer_activity(db, order_id):
             )
             for row in candidates
         ],
+        delivery_states={str(cid): state for cid, state in states.items()},
         labels=STATES,
         can_send=await can_transfer_from_order(db, order),
     )

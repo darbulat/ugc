@@ -1,6 +1,7 @@
 """Operator, owner and creator races on the real selection schema."""
 
 import asyncio
+from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -25,6 +26,7 @@ from ugc_bot.infrastructure.db.models import OrderModel as Order
 from ugc_bot.infrastructure.db.models import UserModel
 from ugc_bot.infrastructure.db.order_selection import filled_count
 from ugc_bot.infrastructure.db.repositories.creator_transfers import (
+    SqlCreatorTransfers,
     delivered_count,
 )
 from ugc_bot.infrastructure.db.selection_decisions import (
@@ -67,6 +69,10 @@ async def test_owner_approval_is_private_once_and_price_survives_transfer(
 ):
     c = campaign
     owner = await proposal(c)
+    async with c.tm.transaction() as db:
+        (await db.get(Order, c.oid)).created_at = datetime(
+            2026, 8, 1, tzinfo=timezone.utc
+        )
     page = await workspace(c)
     assert page["remaining"] == 1 and page["pending_count"] == 1
     assert page["rows"][0]["ask_price"]
@@ -120,6 +126,30 @@ async def test_owner_approval_is_private_once_and_price_survives_transfer(
         assert await filled_count(db, c.oid) == 1
         assert order.offer_reserve_until == until
         assert len((await histories(db, c.oid))[str(c.uid)]) == 4
+
+
+async def test_unconfirmed_delivery_keeps_main_place_without_resend(
+    campaign, intake_env
+):
+    c = campaign
+    await proposal(c)
+    async with c.tm.transaction() as db:
+        assert (
+            await decide(db, c.oid, c.uid, "approve", "operator") == "handoff"
+        )
+    service, transport = transfer_service(intake_env)
+    transport.send.side_effect = TimeoutError()
+    for _ in range(2):
+        assert await service.send(c.oid, c.uid, operator="client") == "unknown"
+    transport.send.assert_awaited_once()
+    page = await workspace(c)
+    row = page["rows"][0]
+    assert row["state"] == "unknown"
+    assert not row["can_reserve"] and not row["can_send"]
+    with pytest.raises(ValueError):
+        async with c.tm.transaction() as db:
+            await decide(db, c.oid, c.uid, "reserve", "operator")
+    assert (await workspace(c))["remaining"] == 0
 
 
 async def test_manual_rejection_is_final_and_leaves_place_free(campaign):
@@ -188,6 +218,11 @@ async def test_paid_approval_uses_captured_position_and_normal_delivery(
             )
         )
         await db.flush()
+        order = await db.get(Order, oid)
+        with pytest.raises(ValueError, match="transfer_candidate_required"):
+            await SqlCreatorTransfers(require_approval=True)._source(
+                db, order, uid, order.advertiser_id
+            )
         assert await filled_count(db, oid) == 1
         assert await decide(db, oid, uid, "approve", "operator") == "queued"
         assert await filled_count(db, oid) == 2
@@ -259,6 +294,9 @@ async def test_direct_consent_and_verified_identity_required(
     c = campaign
     await c.verify()
     async with c.tm.transaction() as db:
+        (await db.get(Order, c.oid)).created_at = datetime(
+            2026, 8, 1, tzinfo=timezone.utc
+        )
         u = await db.get(UserModel, c.uid)
         u.telegram = "@" + c.form["telegram"]
     with (
@@ -282,6 +320,25 @@ async def test_direct_consent_and_verified_identity_required(
         )
         send.assert_awaited_once()
     assert await c.service.offer_dispatch_repo.picked_count(c.oid) == 1
+
+
+async def test_known_creator_cannot_bypass_paused_link(campaign):
+    from sqlalchemy import update
+
+    from ugc_bot.admin.offer_links import add_to_roster
+    from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
+
+    c = campaign
+    await c.verify()
+    async with c.tm.transaction() as db:
+        (await db.get(UserModel, c.uid)).telegram = "@" + c.form["telegram"]
+        await db.execute(
+            update(CONTROLS)
+            .where(CONTROLS.c.order_id == c.oid)
+            .values(paused=True)
+        )
+    assert "Проверьте" in await add_to_roster(c.tm, c.oid, c.form, c.config)
+    assert await c.service.offer_dispatch_repo.picked_count(c.oid) == 0
 
 
 async def test_direct_handoff_is_extra_and_does_not_duplicate_a_later_pick(

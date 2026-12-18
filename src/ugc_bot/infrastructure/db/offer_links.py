@@ -44,6 +44,35 @@ VISITS = sa.Table(
 )
 
 
+async def available(db, order):
+    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
+    from ugc_bot.application.creator_offer_cards import (
+        validate_creator_card_activation,
+    )
+    from ugc_bot.domain.offer_intake import roster_open
+    from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
+    from ugc_bot.infrastructure.db.models import OrderModel
+
+    if not (order and roster_open(order) and order.creator_offer_card):
+        return False
+    try:
+        validate_creator_card_activation(order)
+    except ValueError:
+        return False
+    if await db.scalar(
+        sa.select(OrderModel.order_id).where(
+            OrderModel.order_id == order.order_id,
+            _is_test_order() | order_archived(),
+        )
+    ):
+        return False
+    return not await db.scalar(
+        sa.select(CONTROLS.c.paused).where(
+            CONTROLS.c.order_id == order.order_id
+        )
+    )
+
+
 async def manual_member(db, order_id, profile):
     from ugc_bot.domain.creator_invites import instagram_handle
 

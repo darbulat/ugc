@@ -394,10 +394,8 @@ class SqlCreatorTransfers:
             or not str(client.telegram_id).isdigit()
         ):
             raise ValueError("transfer_customer_unavailable")
-        from ugc_bot.infrastructure.db.work_cities import current_order
-
         counteroffer = offer.accepted is False
-        if self.require_approval and counteroffer and current_order(order):
+        if self.require_approval and counteroffer:
             raise ValueError("transfer_candidate_required")
         if not counteroffer:
             available = await db.scalar(

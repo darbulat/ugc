@@ -8,7 +8,11 @@ from sqlalchemy import select
 
 from ugc_bot.domain.creator_invites import instagram_handle
 from ugc_bot.domain.enums import AuditAction, OrderStatus, UserStatus
-from ugc_bot.domain.offer_intake import RESERVE_WINDOW, intake_open
+from ugc_bot.domain.offer_intake import (
+    direct_roster,
+    reserve_deadline,
+    roster_open,
+)
 from ugc_bot.infrastructure.db.creator_transfer_models import TRANSFERS
 from ugc_bot.infrastructure.db.instagram_maintenance_models import (
     instagram_available,
@@ -23,7 +27,7 @@ from ugc_bot.infrastructure.db.order_selection import picked_order_count
 from ugc_bot.infrastructure.db.repositories.paid_selection import (
     SqlAlchemyPaidSelectionRepository,
 )
-from ugc_bot.infrastructure.db.work_cities import check_location, current_order
+from ugc_bot.infrastructure.db.work_cities import check_location
 
 KIND = "creator_selection_decision"
 LABELS = {
@@ -76,12 +80,8 @@ async def context(db, oid, cid):
     require(
         order
         and order.advertiser_id == owner
-        and current_order(order)
-        and bool(parties)
-        == bool(order.financial_version and not order.complimentary)
-        and intake_open(
-            order.status, order.dispatch_stopped, order.offer_reserve_until
-        )
+        and bool(parties) == (not direct_roster(order))
+        and roster_open(order)
     )
     offer = await db.scalar(
         select(Offer)
@@ -218,9 +218,7 @@ async def decide(db, oid, cid, choice, actor, *, request=None, principal=None):
         )
     if choice in {"main", "reserve"}:
         require(
-            offer.accepted is True
-            and not principal
-            and (order.complimentary or not order.financial_version)
+            offer.accepted is True and not principal and direct_roster(order)
         )
         require(offer.in_offer == (choice == "reserve"))
     else:
@@ -250,7 +248,7 @@ async def decide(db, oid, cid, choice, actor, *, request=None, principal=None):
     handle = await checked_profile(db, order, cid)
     if principal:
         require(handle == past[-1]["handle"])
-    if order.financial_version and not order.complimentary:
+    if not direct_roster(order):
         # Keep the original refusal price. Only the verified command above can
         # transition it to the standard allocation and delivery path.
         offer.accepted = None
@@ -283,9 +281,7 @@ async def place(db, order, offer, choice):
     if count + 1 == order.bloggers_needed:
         order.status = OrderStatus.CLOSED
         order.completed_at = order.completed_at or now
-        order.offer_reserve_until = (
-            order.offer_reserve_until or now + RESERVE_WINDOW
-        )
+        order.offer_reserve_until = reserve_deadline(order, now)
     from ugc_bot.infrastructure.db.models import InteractionModel
 
     known = await db.scalar(
@@ -299,6 +295,7 @@ async def place(db, order, offer, choice):
 
 
 async def manual_pick(db, oid, form, operator):
+    from ugc_bot.infrastructure.db.offer_links import available
     from ugc_bot.infrastructure.db.repositories.creator_invites import (
         matching_creator_profiles,
         telegram_handle,
@@ -328,11 +325,9 @@ async def manual_pick(db, oid, form, operator):
     require(
         order
         and order.advertiser_id == owner
-        and current_order(order)
-        and (order.complimentary or not order.financial_version)
-        and intake_open(
-            order.status, order.dispatch_stopped, order.offer_reserve_until
-        )
+        and direct_roster(order)
+        and order.offer_reserve_until is None
+        and await available(db, order)
     )
     require(await checked_profile(db, order, cid) == ig)
     creator = await db.get(User, cid)
