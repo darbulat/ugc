@@ -616,7 +616,7 @@ def rollback_services(directory, services, previous):
         )
 
 
-def post_release_cleanup(destination, directory, *, apply=False):
+def post_release_cleanup(destination, directory, *, apply=None):
     """Run only under the deployment lock after durable verification."""
     try:
         if __package__:
@@ -628,13 +628,15 @@ def post_release_cleanup(destination, directory, *, apply=False):
                 import release_cleanup
             finally:
                 sys.path.pop(0)
+        if apply is None:
+            apply = release_cleanup.automatic_cleanup()
         release_cleanup.run_locked(destination, directory, apply=apply)
     except Exception as exc:
         # Cleanup cannot invalidate a successful rollout or reveal config.
         print("Cleanup stopped:", type(exc).__name__, flush=True)
 
 
-def release(directory, services, *, apply_cleanup=False):
+def release(directory, services, *, apply_cleanup=None):
     manifest = verify_archive(directory)
     revision = manifest["revision"]
     revision_directory = RELEASE_ROOT / revision
@@ -743,7 +745,15 @@ def main():
     mode.add_argument(
         "--apply-cleanup",
         action="store_true",
-        help="Opt into cleanup after success (default: report only)",
+        default=None,
+        help="Apply cleanup after this successful release",
+    )
+    mode.add_argument(
+        "--dry-run-cleanup",
+        dest="apply_cleanup",
+        action="store_false",
+        default=None,
+        help="Report only for this release, overriding host policy",
     )
     args = parser.parse_args()
     if len(args.services) != len(set(args.services)):
