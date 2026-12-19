@@ -30,6 +30,7 @@ REV = re.compile("[a-f0-9]{40}")
 DIGEST = re.compile("sha256:[a-f0-9]{64}")
 MIN_AGE = 48 * 3600
 PREVIOUS = 2
+OPERATIONS = Path("/opt/myapp/ugc-ops")
 # Compose snapshots can also contain intentionally exited one-off jobs.
 REQUIRED_RUNNING = set(release.PORTS) | {
     "scheduler",
@@ -52,6 +53,24 @@ def read(path):
     require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid())
     require(not info.st_mode & 0o077 and path.resolve(strict=True) == path)
     return json.loads(path.read_bytes())
+
+
+def automatic_cleanup():
+    """Only the installed hook can opt in via private host metadata."""
+    if Path(__file__).absolute().parent != OPERATIONS:
+        return False
+    record = OPERATIONS / "installed.json"
+    try:
+        info = OPERATIONS.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid())
+        require(not info.st_mode & 0o077 and record.lstat().st_nlink == 1)
+        policy = read(record)["release_cleanup"]
+        mode = policy["mode"]
+        require(mode in ("apply", "dry-run"))
+        return mode == "apply"
+    except (OSError, KeyError, TypeError, ValueError):
+        print("Invalid cleanup policy, using dry-run", flush=True)
+        return False
 
 
 def images(path):
@@ -276,7 +295,7 @@ def plan(expected):
     require(all(current[s] in local for s in running))
     pinned.update(images(anchor / "previous-compose.json").values())
     pinned.update(protect_history(history, current, local))
-    for file in Path("/opt/myapp/ugc-ops").glob("*image-id"):
+    for file in OPERATIONS.glob("*image-id"):
         pinned.add(file.read_text().strip())
     reserve_staged_tags(pinned)
     result = candidates(history, local, pinned, time.time() - MIN_AGE)

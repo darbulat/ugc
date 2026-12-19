@@ -234,7 +234,7 @@ def test_recheck_before_apply(history, monkeypatch):
     assert not history.mutations
 
 
-def test_cli_cannot_apply_or_race_deployment(history, monkeypatch):
+def test_cli_cannot_apply_or_race_deployment(history, installed, monkeypatch):
     lock = history.root / "lock"
     monkeypatch.setattr(cleanup.staging, "LOCK", str(lock))
     monkeypatch.setattr(sys, "argv", ["cleanup", "--dry-run"])
@@ -249,9 +249,112 @@ def test_cli_cannot_apply_or_race_deployment(history, monkeypatch):
     assert not history.mutations
 
 
+@pytest.fixture
+def installed(history, monkeypatch):
+    ops = history.tmp_path / "ops"
+    ops.mkdir(mode=0o700)
+    monkeypatch.setattr(cleanup, "OPERATIONS", ops)
+    monkeypatch.setattr(cleanup, "__file__", str(ops / "release_cleanup.py"))
+    record = ops / "installed.json"
+    save(record, {"release_cleanup": {"mode": "apply"}})
+    return record
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        "dry-run",
+        "invalid",
+        "boolean",
+        "missing",
+        "malformed",
+        "public",
+        "parent",
+        "link",
+        "symlink",
+        "other-directory",
+    ],
+)
+def test_unsafe_policy_only_reports(
+    installed, history, monkeypatch, issue, capsys
+):
+    if issue in {"dry-run", "invalid", "boolean"}:
+        mode = True if issue == "boolean" else issue
+        save(installed, {"release_cleanup": {"mode": mode}})
+    elif issue == "missing":
+        installed.unlink()
+    elif issue == "malformed":
+        installed.write_text("invalid private record")
+    elif issue == "public":
+        installed.chmod(0o644)
+    elif issue == "parent":
+        installed.parent.chmod(0o755)
+    elif issue == "link":
+        installed.with_suffix(".other").hardlink_to(installed)
+    elif issue == "symlink":
+        installed.symlink_to(installed.rename(installed.with_suffix(".other")))
+    elif issue == "other-directory":
+        monkeypatch.setattr(cleanup, "__file__", str(history.root / "other.py"))
+    release.post_release_cleanup(history.anchor, None)
+    out = capsys.readouterr().out
+    assert "Cleanup dry-run" in out and "invalid private record" not in out
+    assert not history.mutations
+
+
+def test_persistent_setting_and_one_off_override(installed, history, capsys):
+    release.post_release_cleanup(history.anchor, None, apply=False)
+    assert "Cleanup dry-run" in capsys.readouterr().out
+    assert not history.mutations
+    release.post_release_cleanup(history.anchor, None)
+    assert "Cleanup apply" in capsys.readouterr().out
+    assert history.mutations == [
+        ["docker", "image", "rm", "--no-prune", digest(1)]
+    ]
+    assert {digest(i) for i in (2, 3, 4)} <= history.local
+    save(installed, {"release_cleanup": {"mode": "dry-run"}})
+    release.post_release_cleanup(history.anchor, None)
+    assert "Cleanup dry-run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [
+        (None, None),
+        ("--apply-cleanup", True),
+        ("--dry-run-cleanup", False),
+        ("--check-only", None),
+    ],
+)
+def test_cli_policy_selection(installed, history, monkeypatch, flag, expected):
+    directory = history.root
+    deploy, check = Mock(), Mock()
+    monkeypatch.setattr(release, "release", deploy)
+    monkeypatch.setattr(release, "check_release", check)
+    monkeypatch.setattr(release, "load_snapshot_environment", Mock())
+    monkeypatch.setattr(
+        release, "open_lock", lambda _: (directory / "lock").open("w")
+    )
+    argv = ["production_release.py", str(directory), "app"]
+    monkeypatch.setattr(sys, "argv", argv + ([flag] if flag else []))
+    previous = os.umask(0o077)
+    try:
+        release.main()
+    finally:
+        os.umask(previous)
+    if flag == "--check-only":
+        check.assert_called_once_with(directory, ["app"])
+        deploy.assert_not_called()
+    else:
+        check.assert_not_called()
+        deploy.assert_called_once_with(
+            directory, ["app"], apply_cleanup=expected
+        )
+    assert not history.mutations
+
+
 @pytest.mark.parametrize("fail", [False, True])
 def test_hook_only_after_switch_and_cleanup_error_is_isolated(
-    history, monkeypatch, fail, capsys
+    history, installed, monkeypatch, fail, capsys
 ):
     delivery = history.tmp_path / "new"
     delivery.mkdir()
@@ -284,14 +387,14 @@ def test_hook_only_after_switch_and_cleanup_error_is_isolated(
     monkeypatch.setattr(cleanup, "run_locked", hook)
     if fail:
         with pytest.raises(RuntimeError):
-            release.release(delivery, ["app"], apply_cleanup=True)
+            release.release(delivery, ["app"])
         hook.assert_not_called()
         assert cleanup.current_release() == history.anchor
     else:
         release.release(delivery, ["app"])
         target = cleanup.current_release()
         assert target.parent.name == rev
-        hook.assert_called_once_with(target, delivery, apply=False)
+        hook.assert_called_once_with(target, delivery, apply=True)
         out = capsys.readouterr().out
         assert "Cleanup stopped" in out and "private diagnostic" not in out
 
