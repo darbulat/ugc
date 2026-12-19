@@ -1,4 +1,4 @@
-"""Remove only verified, redundant production delivery archives from /tmp."""
+"""Remove only verified, redundant production delivery archives from staging."""
 
 import argparse
 import fcntl
@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 STAGING = Path("/tmp")
+DELIVERY = Path("/opt/myapp/ugc-release-staging")
 RELEASES = Path("/opt/myapp/ugc-releases")
 LOCK = "/tmp/ugc-production-deploy.lock"
 AGE = 14 * 86400
@@ -110,32 +111,53 @@ def referenced(folder):
     return False
 
 
-def clean(folder, release, cutoff, *, apply=False, legacy=False):
-    # The timer only recognizes exact UMC staging names. Legacy directories
-    # require an explicit one-off opt-in and retain every sidecar.
-    match = NAME.fullmatch(folder.name)
-    require(folder.parent == STAGING and folder.resolve(strict=True) == folder)
-    require(match or (legacy and re.fullmatch(r"ugc[\w.-]+", folder.name)))
+def delivery_revision(folder):
+    """Require the exact delivery layout, including the modern PR folders."""
+    if folder.parent == DELIVERY:
+        if re.fullmatch("[a-f0-9]{40}", folder.name):
+            return folder.name
+        if re.fullmatch(r"pr[0-9]+-[a-zA-Z0-9]{8}", folder.name):
+            return ""
+    elif folder.parent == STAGING and (match := NAME.fullmatch(folder.name)):
+        return match[1]
+    return None
+
+
+def copy_identity(folder, cutoff):
     directory = identity(folder, cutoff, folder=True)
     names = [*ARCHIVES, MANIFEST]
     if (folder / ZIP).exists():
         names.append(ZIP)
-    files = {folder / n: identity(folder / n, cutoff) for n in names}
+    return directory, {folder / n: identity(folder / n, cutoff) for n in names}
+
+
+def clean(folder, release, cutoff, *, apply=False, legacy=False, expected=None):
+    require(type(apply) is bool)
+    # The timer only recognizes exact UMC staging names. Legacy directories
+    # require an explicit one-off opt-in and retain every sidecar.
+    prefix = delivery_revision(folder)
+    require(folder.resolve(strict=True) == folder)
+    if prefix is None:
+        require(legacy and folder.parent == STAGING)
+        require(re.fullmatch(r"ugc[\w.-]+", folder.name))
+    directory, files = copy_identity(folder, cutoff)
+    require(expected is None or expected == (directory, files))
     require(not referenced(folder))
     manifest = release.verify_archive(folder)
-    if match:
-        require(manifest["revision"].startswith(match[1]))
+    if prefix:
+        require(manifest["revision"].startswith(prefix))
     require(preserved_source(manifest))
     # Check the installed image identity, including containerd manifest IDs.
     release.loaded_ci_image(folder, manifest)
-    if ZIP in names:
+    if folder / ZIP in files:
         verify_zip(folder, manifest)
-    targets = [folder / n for n in names if n != MANIFEST]
+    targets = [p for p in files if p.name != MANIFEST]
     require(directory == identity(folder, cutoff, folder=True))
     require(all(identity(p, cutoff) == saved for p, saved in files.items()))
     total = sum(p.stat().st_size for p in targets)
     if apply:
         require(not referenced(folder))
+        require(copy_identity(folder, cutoff) == (directory, files))
         for path in targets:
             require(identity(path, cutoff) == files[path])
             path.unlink()
