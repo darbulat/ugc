@@ -1,5 +1,6 @@
 """Manual contact stays in the card and shares the paid allocation proof."""
 
+import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -39,6 +40,7 @@ from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     ManagerOrderModel,
     OrderItemModel,
+    OrderModel,
     UserModel,
 )
 from ugc_bot.infrastructure.db.order_review_models import OWNERS
@@ -49,6 +51,84 @@ from ugc_bot.infrastructure.messenger.telegram.adapter import (
 )
 
 __all__ = ["financial_pg_engine", "intake_env"]
+
+
+@pytest.mark.asyncio
+async def test_paid_place_accepts_one_invite_and_obeys_stop(intake_env):
+    from ugc_bot.infrastructure.db.repositories.creator_invites import (
+        available_positions,
+    )
+
+    env = intake_env
+    _, oid, _, _, _ = await paid_order(env, interested_creators=0)
+    engine, at = env["pg"], env["clock"].now()
+    with Session(engine) as db, db.begin():
+        item_id = db.scalar(available_positions(oid, at)).paid_item_id
+
+    def invite(handle):
+        with Session(engine) as db, db.begin():
+            return create_invite(db, oid, item_id, None, handle, at)
+
+    outcomes = await asyncio.gather(
+        asyncio.to_thread(invite, "creator_one"),
+        asyncio.to_thread(invite, "creator_two"),
+        return_exceptions=True,
+    )
+    assert [str(v) for v in outcomes if isinstance(v, Exception)] == [
+        "creator_invite_position_unavailable"
+    ]
+    with Session(engine) as db, db.begin():
+        assert db.scalar(available_positions(oid, at)) is not None
+        order = db.get(OrderModel, oid)
+        order.offer_reserve_until = at
+        db.flush()
+        assert db.scalar(available_positions(oid, at)) is None
+        with pytest.raises(
+            ValueError, match="creator_invite_position_unavailable"
+        ):
+            create_invite(db, oid, None, None, "expired_creator", at)
+        order.offer_reserve_until = None
+        order.dispatch_stopped = True
+        db.flush()
+        assert db.scalar(available_positions(oid, at)) is None
+        with pytest.raises(
+            ValueError, match="creator_invite_position_unavailable"
+        ):
+            create_invite(db, oid, None, None, "another_creator", at)
+
+
+@pytest.mark.asyncio
+async def test_normal_response_frees_invitee_to_take_another_position(
+    intake_env,
+):
+    from tests.postgres_financial.test_creator_social import seed_profile
+
+    env = intake_env
+    _, oid, _, _, _ = await paid_order(env, interested_creators=0)
+    engine, at = env["pg"], env["clock"].now()
+    with Session(engine) as db, db.begin():
+        cid = seed_profile(db, stable_id=uuid4().hex)
+        first = create_invite(db, oid, None, None, "invited_creator", at)
+
+    responses = env["container"].build_bot_services()["offer_response_service"]
+    assert (await responses.paid_selection_service.respond(oid, cid)).accepted
+    with Session(engine) as db, db.begin():
+        second = create_invite(db, oid, None, None, "invited_creator", at)
+        assert second != first
+        positions = dict(
+            db.execute(
+                select(INVITES.c.id, INVITES.c.item_id).where(
+                    INVITES.c.order_id == oid
+                )
+            ).all()
+        )
+        assert positions[first] != positions[second]
+        assert (
+            create_invite(
+                db, oid, positions[second], None, "invited_creator", at
+            )
+            == second
+        )
 
 
 @pytest.mark.asyncio
@@ -86,6 +166,18 @@ async def test_contact_via_scoped_invite_after_deadline(intake_env):
             )
             == external
         )
+        with pytest.raises(
+            ValueError, match="creator_invite_position_unavailable"
+        ):
+            create_invite(
+                db, order_id, first, manager, "@another_creator", clock.now()
+            )
+        with pytest.raises(
+            ValueError, match="creator_invite_already_interested"
+        ):
+            create_invite(
+                db, order_id, second, manager, "@from_instagram", clock.now()
+            )
         known_creator = seed_profile(db, stable_id=uuid4().hex)
         db.execute(
             update(UserModel)
@@ -105,6 +197,20 @@ async def test_contact_via_scoped_invite_after_deadline(intake_env):
             "https://instagram.com/from_database",
             clock.now(),
         )
+    from ugc_bot.application.services.invite_handoff_notices import (
+        deliver_invite_notice,
+    )
+
+    with Session(engine) as db, db.begin():
+        db.get(OrderModel, order_id).dispatch_stopped = True
+    transport = AsyncMock()
+    assert (
+        await deliver_invite_notice(service, transport, known, "creator")
+        is None
+    )
+    transport.send_message.assert_not_awaited()
+    with Session(engine) as db, db.begin():
+        db.get(OrderModel, order_id).dispatch_stopped = False
     await service.open_invite(known, known_creator)
     async with summary.transactions.transaction() as session:
         [visit] = await order_visitors(session, order_id)

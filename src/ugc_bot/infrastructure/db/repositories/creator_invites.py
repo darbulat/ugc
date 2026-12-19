@@ -56,12 +56,67 @@ def free_positions(order_id):
     )
 
 
-def available_positions(order_id, at):
+def _outstanding(at):
+    """Unconfirmed links expire. Staff-recorded consent keeps its position."""
+    return and_(
+        INVITES.c.consented_at.is_(None),
+        or_(INVITES.c.reported_at.is_not(None), INVITES.c.expires_at > at),
+    )
+
+
+def _pending_invite(order_id, at):
+    # A normal response can fill a place while its link is still valid.
+    # Preserve that link in history without blocking another free place.
+    return and_(
+        INVITES.c.order_id == order_id,
+        _outstanding(at),
+        INVITES.c.item_id.in_(
+            free_positions(order_id).with_only_columns(
+                OrderItemModel.paid_item_id
+            )
+        ),
+    )
+
+
+def inviting_order(at):
+    """A stopped private rehearsal is never a paid invitation."""
+    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
+
+    return and_(
+        OrderModel.status == OrderStatus.ACTIVE,
+        ~order_archived(),
+        or_(
+            preview_order(),
+            and_(
+                OrderModel.financial_version.is_not(None),
+                OrderModel.complimentary.is_(False),
+                OrderModel.dispatch_stopped.is_(False),
+                ~_is_test_order(),
+                or_(
+                    OrderModel.offer_reserve_until.is_(None),
+                    OrderModel.offer_reserve_until > at,
+                ),
+            ),
+        ),
+    )
+
+
+def open_positions(order_id, at):
+    """Free positions on an order that still accepts invitations."""
     return free_positions(order_id).where(
+        select(OrderModel.order_id)
+        .where(OrderModel.order_id == order_id, inviting_order(at))
+        .correlate(OrderItemModel)
+        .exists(),
+    )
+
+
+def available_positions(order_id, at):
+    return open_positions(order_id, at).where(
         ~exists().where(
             INVITES.c.item_id == OrderItemModel.paid_item_id,
-            or_(INVITES.c.reported_at.is_not(None), INVITES.c.expires_at > at),
-        )
+            _outstanding(at),
+        ),
     )
 
 
@@ -129,7 +184,12 @@ def order_for_invite(db, order_id, *, lock=False):
             preview_order(),
         ),
     )
-    return db.scalar(query.with_for_update() if lock else query)
+    if lock:
+        # A manager may have loaded this order before another writer committed.
+        query = query.with_for_update().execution_options(
+            populate_existing=True
+        )
+    return db.scalar(query)
 
 
 def telegram_handle(value):
@@ -179,6 +239,49 @@ def matching_creator_profiles(db, instagram, telegram):
     return matches
 
 
+def _existing_invite(db, order, item_id, handle, telegram, manager_id, at):
+    """Reuse matching links and reject conflicts under the order lock."""
+    identity = INVITES.c.instagram == handle
+    if telegram:
+        identity = or_(identity, INVITES.c.telegram == telegram)
+    position = INVITES.c.item_id == item_id
+    if order.complimentary:
+        # Private rehearsals can exercise several links before consent.
+        position &= INVITES.c.reported_at.is_not(None)
+    existing = None
+    for row in db.execute(
+        select(
+            INVITES.c.id,
+            INVITES.c.item_id,
+            INVITES.c.instagram,
+            INVITES.c.telegram,
+            INVITES.c.manager_id,
+            INVITES.c.reported_at,
+            INVITES.c.expires_at,
+        )
+        .where(
+            _pending_invite(order.order_id, at),
+            or_(identity, position),
+        )
+        .order_by(
+            INVITES.c.reported_at.is_not(None).desc(),
+            INVITES.c.expires_at.desc(),
+            INVITES.c.id,
+        )
+    ):
+        if row.item_id != item_id:
+            raise ValueError("creator_invite_already_interested")
+        if (row.instagram, row.telegram, row.manager_id) != (
+            handle,
+            telegram,
+            manager_id,
+        ):
+            raise ValueError("creator_invite_position_unavailable")
+        if existing is None:
+            existing = row
+    return existing
+
+
 def create_invite(  # noqa: C901, PLR0912
     db,
     order_id,
@@ -204,15 +307,10 @@ def create_invite(  # noqa: C901, PLR0912
         previous_item = db.scalar(
             select(INVITES.c.item_id)
             .where(
-                INVITES.c.order_id == order_id,
+                _pending_invite(order_id, at),
                 INVITES.c.instagram == handle,
                 INVITES.c.telegram.is_not_distinct_from(telegram),
                 INVITES.c.manager_id.is_not_distinct_from(manager_id),
-                INVITES.c.consented_at.is_(None),
-                or_(
-                    INVITES.c.reported_at.is_not(None),
-                    INVITES.c.expires_at > at,
-                ),
             )
             .order_by(INVITES.c.expires_at.desc())
             .limit(1)
@@ -224,7 +322,9 @@ def create_invite(  # noqa: C901, PLR0912
             .limit(1)
         )
     if not db.scalar(
-        free_positions(order_id).where(OrderItemModel.paid_item_id == item_id)
+        open_positions(order_id, at).where(
+            OrderItemModel.paid_item_id == item_id
+        )
     ):
         raise ValueError("creator_invite_position_unavailable")
     managers = {row.user_id for row in db.execute(team(order))}
@@ -258,64 +358,9 @@ def create_invite(  # noqa: C901, PLR0912
     ):
         raise ValueError("creator_invite_already_interested")
 
-    reserved = db.execute(
-        select(
-            INVITES.c.id,
-            INVITES.c.instagram,
-            INVITES.c.telegram,
-            INVITES.c.manager_id,
-            INVITES.c.expires_at,
-        ).where(
-            INVITES.c.item_id == item_id,
-            INVITES.c.reported_at.is_not(None),
-        )
-    ).one_or_none()
-    if reserved:
-        if (
-            reserved.instagram != handle
-            or reserved.telegram != telegram
-            or reserved.manager_id != manager_id
-        ):
-            raise ValueError("creator_invite_position_unavailable")
-        if reserved.expires_at <= at:
-            db.execute(
-                INVITES.update()
-                .where(INVITES.c.id == reserved.id)
-                .values(
-                    expires_at=at + timedelta(days=30),
-                )
-            )
-        return reserved.id
-    if db.scalar(
-        select(INVITES.c.id)
-        .where(
-            INVITES.c.order_id == order_id,
-            INVITES.c.item_id != item_id,
-            INVITES.c.reported_at.is_not(None),
-            ((INVITES.c.instagram == handle) | (INVITES.c.telegram == telegram))
-            if telegram
-            else INVITES.c.instagram == handle,
-        )
-        .limit(1)
-    ):
-        raise ValueError("creator_invite_already_interested")
-    existing = db.execute(
-        select(INVITES.c.id, INVITES.c.reported_at, INVITES.c.expires_at)
-        .where(
-            INVITES.c.order_id == order_id,
-            INVITES.c.item_id == item_id,
-            INVITES.c.instagram == handle,
-            INVITES.c.telegram.is_not_distinct_from(telegram),
-            INVITES.c.manager_id.is_not_distinct_from(manager_id),
-            INVITES.c.consented_at.is_(None),
-            (INVITES.c.expires_at > at) | INVITES.c.reported_at.is_not(None),
-        )
-        .order_by(
-            INVITES.c.reported_at.is_not(None).desc(),
-            INVITES.c.expires_at.desc(),
-        )
-        .limit(1)
-    ).one_or_none()
+    existing = _existing_invite(
+        db, order, item_id, handle, telegram, manager_id, at
+    )
     values = {}
     if consent_source and (existing is None or existing.reported_at is None):
         values = dict(
@@ -325,7 +370,9 @@ def create_invite(  # noqa: C901, PLR0912
             creator_name=creator_name or None,
         )
     if existing:
-        if values and existing.expires_at < at + timedelta(days=30):
+        if existing.expires_at <= at or (
+            values and existing.expires_at < at + timedelta(days=30)
+        ):
             values["expires_at"] = at + timedelta(days=30)
         if values:
             db.execute(

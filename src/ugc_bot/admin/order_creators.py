@@ -125,7 +125,8 @@ def creator_workspace(
                 work=None,
                 video=None,
                 delivered=False,
-                state=None,
+                # Main members are absent from the reserve candidate list.
+                state=(transfers or {}).get("delivery_states", {}).get(key),
                 can_send=False,
                 source=None,
                 sent_at=None,
@@ -312,22 +313,17 @@ def _row_decisions(row, events, active, direct, free):
             row["can_reserve"] = row["state"] not in ("sending", "unknown")
             if action in ("main", "approve") and not row["delivered"]:
                 row["can_send"] = row["state"] in (None, "failed")
-        elif free and (row["group"] == "reserve" or action == "reserve"):
-            row["can_pick"] = True
+        elif free and row["group"] == "reserve":
+            row["can_pick"] = row["state"] not in ("sending", "unknown")
 
 
 async def _decisions(session, order, workspace, enabled):
-    from ugc_bot.domain.offer_intake import intake_open
+    from ugc_bot.domain.offer_intake import direct_roster, roster_open
     from ugc_bot.infrastructure.db.selection_decisions import histories
-    from ugc_bot.infrastructure.db.work_cities import current_order
 
-    if not current_order(order):
-        return
     by_creator = await histories(session, order.order_id)
-    active = enabled and intake_open(
-        order.status, order.dispatch_stopped, order.offer_reserve_until
-    )
-    direct = order.complimentary or not order.financial_version
+    active = enabled and roster_open(order)
+    direct = direct_roster(order)
     picked = workspace.get("picked_count", 0)
     for row in workspace["rows"]:
         events = by_creator.get(row["creator_id"], [])

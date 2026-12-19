@@ -11,13 +11,10 @@ from uuid import UUID
 
 from sqlalchemy import select, update
 
-from ugc_bot.application.creator_offer_cards import (
-    validate_creator_card_activation,
-)
 from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.domain.creator_invites import instagram_handle
 from ugc_bot.domain.enums import UserStatus
-from ugc_bot.domain.offer_intake import intake_open, reserve_notice
+from ugc_bot.domain.offer_intake import reserve_notice
 from ugc_bot.infrastructure.db.dispatch_control import CLAIMS, CONTROLS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
@@ -27,6 +24,7 @@ from ugc_bot.infrastructure.db.models import (
 from ugc_bot.infrastructure.db.offer_links import (
     CONTACTS,
     VISITS,
+    available,
     manual_member,
 )
 
@@ -77,44 +75,12 @@ def decode(token, value):
     return identity, private
 
 
-def active(order):
-    return bool(
-        order
-        and intake_open(
-            order.status, order.dispatch_stopped, order.offer_reserve_until
-        )
-        and order.creator_offer_card
-    )
-
-
 def _ready(profile):
     return profile and profile.confirmed and profile.instagram_user_id
 
 
 def _visit(order_id, user_id):
     return (VISITS.c.order_id == order_id) & (VISITS.c.user_id == user_id)
-
-
-async def available(db, order):
-    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
-    from ugc_bot.infrastructure.db.models import OrderModel
-
-    if not active(order):
-        return False
-    try:
-        validate_creator_card_activation(order)
-    except ValueError:
-        return False
-    if await db.scalar(
-        select(OrderModel.order_id).where(
-            OrderModel.order_id == order.order_id,
-            _is_test_order() | order_archived(),
-        )
-    ):
-        return False
-    return not await db.scalar(
-        select(CONTROLS.c.paused).where(CONTROLS.c.order_id == order.order_id)
-    )
 
 
 async def _check(db, order, user_id, contact_id):

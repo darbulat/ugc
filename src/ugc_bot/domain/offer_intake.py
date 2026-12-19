@@ -27,6 +27,23 @@ def intake_open(
     )
 
 
+def roster_open(order, *, now: datetime | None = None) -> bool:
+    """Admission follows the order lifecycle, including the reserve window."""
+    return intake_open(
+        order.status, order.dispatch_stopped, order.offer_reserve_until, now=now
+    )
+
+
+def direct_roster(order) -> bool:
+    """Paid positions are allocated only by the financial selection service."""
+    return order.complimentary or order.financial_version is None
+
+
+def reserve_deadline(order, now: datetime) -> datetime:
+    """The first full roster starts the window. Transfers never extend it."""
+    return order.offer_reserve_until or now + RESERVE_WINDOW
+
+
 def reserve_notice(reserve_until: datetime, locale: str = "ru") -> str:
     deadline = reserve_until.replace(
         tzinfo=reserve_until.tzinfo or timezone.utc
