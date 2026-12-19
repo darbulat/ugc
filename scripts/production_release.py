@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -615,7 +616,25 @@ def rollback_services(directory, services, previous):
         )
 
 
-def release(directory, services):
+def post_release_cleanup(destination, directory, *, apply=False):
+    """Run only under the deployment lock after durable verification."""
+    try:
+        if __package__:
+            from scripts import release_cleanup
+        else:
+            # Isolated Python omits the private operations directory.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            try:
+                import release_cleanup
+            finally:
+                sys.path.pop(0)
+        release_cleanup.run_locked(destination, directory, apply=apply)
+    except Exception as exc:
+        # Cleanup cannot invalidate a successful rollout or reveal config.
+        print("Cleanup stopped:", type(exc).__name__, flush=True)
+
+
+def release(directory, services, *, apply_cleanup=False):
     manifest = verify_archive(directory)
     revision = manifest["revision"]
     revision_directory = RELEASE_ROOT / revision
@@ -698,6 +717,7 @@ def release(directory, services):
     os.replace(pending, RELEASE_ROOT / "current")
     sync_directory(RELEASE_ROOT)
     print(f"Release {revision} verified", flush=True)
+    post_release_cleanup(destination, directory, apply=apply_cleanup)
 
 
 def check_release(directory, services):
@@ -714,11 +734,17 @@ def check_release(directory, services):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
     parser.add_argument("services", nargs="+", choices=tuple(PORTS))
     parser.add_argument("--snapshot-environment", type=Path)
-    parser.add_argument("--check-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-only", action="store_true")
+    mode.add_argument(
+        "--apply-cleanup",
+        action="store_true",
+        help="Opt into cleanup after success (default: report only)",
+    )
     args = parser.parse_args()
     if len(args.services) != len(set(args.services)):
         parser.error("Services must be unique")
@@ -727,8 +753,11 @@ def main():
     load_snapshot_environment(args.snapshot_environment)
     with open_lock("/tmp/ugc-production-deploy.lock") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        operation = check_release if args.check_only else release
-        operation(args.directory.resolve(strict=True), ordered)
+        directory = args.directory.resolve(strict=True)
+        if args.check_only:
+            check_release(directory, ordered)
+        else:
+            release(directory, ordered, apply_cleanup=args.apply_cleanup)
 
 
 if __name__ == "__main__":
