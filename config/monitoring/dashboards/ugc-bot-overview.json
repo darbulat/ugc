@@ -2,9 +2,9 @@
   "uid": "ugc-bot-overview",
   "title": "UGC Bot Overview",
   "tags": ["ugc", "application", "business"],
-  "timezone": "browser",
+  "timezone": "Europe/Moscow",
   "schemaVersion": 38,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {"from": "now-6h", "to": "now"},
   "panels": [
@@ -101,104 +101,112 @@
     },
     {
       "type": "stat",
-      "title": "Total Orders (24h)",
+      "title": "Создано заказов за 24 ч",
       "gridPos": {"h": 6, "w": 6, "x": 0, "y": 32},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_orders_created_total[24h])",
-          "legendFormat": "orders"
+          "instant": true,
+          "range": false,
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"order\",step=\"created\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Заказы"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "stat",
-      "title": "Total Registrations (24h)",
+      "title": "Завершено регистраций по ролям за 24 ч",
       "gridPos": {"h": 6, "w": 6, "x": 6, "y": 32},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_blogger_registrations_total[24h]) + increase(ugc_advertiser_registrations_total[24h])",
-          "legendFormat": "registrations"
+          "instant": true,
+          "range": false,
+          "expr": "sum by(role) (ugc_funnel_unique{period=\"current\",step=\"complete\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "{{role}}"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "stat",
-      "title": "Conversion Rate (24h)",
+      "title": "Оплачено из новых платных заказов за 24 ч",
       "gridPos": {"h": 6, "w": 6, "x": 12, "y": 32},
       "targets": [
         {
           "refId": "A",
-          "expr": "(rate(ugc_orders_paid_total[24h]) / (rate(ugc_orders_created_total[24h]) + 1)) * 100",
-          "legendFormat": "conversion %"
+          "instant": true,
+          "range": false,
+          "expr": "ugc:order_paid_percent",
+          "legendFormat": "Доля, %"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "percent", "min": 0, "max": 100}, "overrides": []}
     },
     {
       "type": "stat",
-      "title": "Payment Failed (24h)",
+      "title": "Заказы с ошибкой оплаты за 24 ч",
       "gridPos": {"h": 6, "w": 6, "x": 18, "y": 32},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_payment_failed_total[24h])",
-          "legendFormat": "failed"
+          "instant": true,
+          "range": false,
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"order\",step=\"failed\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Ошибка"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "timeseries",
-      "title": "Blogger Registrations",
+      "title": "Креаторы за последние 24 ч",
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 38},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_blogger_registrations_total[1h])",
-          "legendFormat": "bloggers/hour"
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"creator\",step=\"complete\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Креаторы"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "timeseries",
-      "title": "Advertiser Registrations",
+      "title": "Заказчики за последние 24 ч",
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 38},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_advertiser_registrations_total[1h])",
-          "legendFormat": "advertisers/hour"
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"customer\",step=\"complete\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Заказчики"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "timeseries",
-      "title": "Orders Created",
+      "title": "Создано заказов за последние 24 ч",
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 46},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_orders_created_total[1h])",
-          "legendFormat": "created/hour"
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"order\",step=\"created\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Создано заказов"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
     },
     {
       "type": "timeseries",
-      "title": "Orders Paid",
+      "title": "Оплачено заказов за последние 24 ч",
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 46},
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(ugc_orders_paid_total[1h])",
-          "legendFormat": "paid/hour"
+          "expr": "sum(ugc_funnel_unique{period=\"current\",role=\"order\",step=\"paid\"}) and on() (ugc:snapshot_ready == 1)",
+          "legendFormat": "Оплачено заказов"
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
@@ -280,6 +288,28 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}
-    }
+    },
+    {"type": "timeseries", "title": "Все источники доступны · 1 означает готовность", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 70}, "targets": [{"refId": "A", "expr": "ugc:monitor_ready", "legendFormat": "Данные актуальны"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Технические сигналы за 30 минут", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 70}, "targets": [{"refId": "A", "expr": "ugc:technical_signals_30m", "legendFormat": "Ошибки или очередь"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Входы за час, включая возвраты", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 78}, "targets": [{"refId": "A", "expr": "sum by(channel,interface) (increase(ugc_flow_events_total{step=\"entry\",outcome=~\"attempt|2xx\"}[1h]))", "legendFormat": "{{channel}} · {{interface}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Снижение входов относительно вчерашнего часа", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 78}, "targets": [{"refId": "A", "expr": "ugc:traffic_decline", "legendFormat": "{{channel}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Уникальные аккаунты за сутки и предыдущие сутки", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 86}, "targets": [{"refId": "A", "expr": "(sum by(channel,period) (ugc_funnel_unique{role=\"account\",step=\"entry\"})) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{period}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Последний шаг за сутки · время по Москве", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 86}, "targets": [{"refId": "A", "expr": "(max by(role,step) (ugc_funnel_last_timestamp_seconds{period=\"current\"}) * 1000) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{role}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "dateTimeAsIso", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Начало регистрации · уникальные за 24 ч", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 94}, "targets": [{"refId": "A", "expr": "(ugc_funnel_unique{period=\"current\",role=\"account\",channel!=\"unknown\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Креаторы · уникальные за 24 ч", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 94}, "targets": [{"refId": "A", "expr": "(ugc_funnel_unique{period=\"current\",role=\"creator\",channel!=\"unknown\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Заказчики · уникальные за 24 ч", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 102}, "targets": [{"refId": "A", "expr": "(ugc_funnel_unique{period=\"current\",role=\"customer\",channel!=\"unknown\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Менеджеры · уникальные за 24 ч", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 102}, "targets": [{"refId": "A", "expr": "(ugc_funnel_unique{period=\"current\",role=\"manager\",channel!=\"unknown\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Заказы и счета · уникальные за 24 ч", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 110}, "targets": [{"refId": "A", "expr": "(ugc_funnel_unique{period=\"current\",role=\"order\",channel!=\"unknown\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Проверить верификацию · истекли коды, подтверждений нет", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 110}, "targets": [{"refId": "A", "expr": "ugc:verification_review", "legendFormat": "{{channel}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Запросы кода сверх первого за сутки", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 118}, "targets": [{"refId": "A", "expr": "(ugc_funnel_events{period=\"current\",step=\"code\"} - ugc_funnel_unique{period=\"current\",step=\"code\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Доля новых аккаунтов, дошедших до шага за сутки", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 118}, "targets": [{"refId": "A", "expr": "(100 * ugc_funnel_cohort{period=\"current\",role!=\"order\"} / on(channel) group_left() (sum by(channel) (ugc_funnel_unique{period=\"current\",step=\"entry\"}) > 0)) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{channel}} · {{role}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "percent", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Запросы в боте и Mini App за час", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 126}, "targets": [{"refId": "A", "expr": "sum by(channel,interface,step) (increase(ugc_flow_events_total{interface=~\"bot|miniapp\",outcome=~\"2xx|attempt\"}[1h]))", "legendFormat": "{{channel}} · {{interface}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Вебхуки и проверка Instagram за час", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 126}, "targets": [{"refId": "A", "expr": "sum by(channel,step,outcome) (increase(ugc_flow_events_total{interface=\"webhook\"}[1h]))", "legendFormat": "{{channel}} · {{step}} · {{outcome}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Технические ошибки и отказы за 30 минут", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 134}, "targets": [{"refId": "A", "expr": "sum by(channel,step,outcome) (increase(ugc_flow_events_total{outcome=~\"4xx|5xx|error|unavailable|rate_limit\"}[30m]))", "legendFormat": "{{channel}} · {{step}} · {{outcome}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Ожидание обработчика Telegram · p95", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 134}, "targets": [{"refId": "A", "expr": "histogram_quantile(0.95,sum by(le) (rate(ugc_telegram_queue_wait_seconds_bucket[5m])))", "legendFormat": "p95"}], "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Платёжные уведомления в обработке и на разборе", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 142}, "targets": [{"refId": "A", "expr": "(ugc_payment_receipts) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{state}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Возраст старейшего платёжного уведомления", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 142}, "targets": [{"refId": "A", "expr": "(ugc_payment_oldest_seconds) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{state}}"}], "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Telegram · ожидают обработки", "gridPos": {"h": 8, "w": 12, "x": 0, "y": 150}, "targets": [{"refId": "A", "expr": "sum(ugc_telegram_waiting_updates)", "legendFormat": "В очереди"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}},
+    {"type": "timeseries", "title": "Фактический канал на шаге, когда известен", "gridPos": {"h": 8, "w": 12, "x": 12, "y": 150}, "targets": [{"refId": "A", "expr": "(ugc_funnel_attributed_events{period=\"current\"}) and on() (ugc:snapshot_ready == 1)", "legendFormat": "{{source}} · {{step}}"}], "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []}}
   ]
 }

@@ -76,13 +76,20 @@ groups:
           description: 95th percentile HTTP latency is {{ $value | humanize }}s for 10 minutes.
 
       - alert: HighPaymentFailureRate
-        expr: '(rate(ugc_payment_failed_total[15m]) / (rate(ugc_orders_created_total[15m]) + 1)) > 0.1'
+        # Only settled outcomes. Missing snapshots and sparse windows stay quiet.
+        expr: |
+          (
+            sum(ugc_order_outcomes_15m{outcome="failed"})
+            / (sum(ugc_order_outcomes_15m{outcome=~"paid|failed"}) >= 10)
+          ) > 0.1
+          and on() (ugc_funnel_snapshot_ok == 1)
+          and on() (time() - ugc_funnel_cutoff_timestamp_seconds < 960)
         for: 15m
         labels:
           severity: critical
         annotations:
           summary: High payment failure rate
-          description: Payment failure rate is {{ $value | humanizePercentage }} for 15 minutes.
+          description: Failed order outcomes over 15m are {{ $value | humanizePercentage }} for 15 minutes.
 
       - alert: HighComplaintRate
         expr: 'rate(ugc_complaints_created_total[1h]) > 2 * rate(ugc_complaints_created_total[1h] offset 24h)'

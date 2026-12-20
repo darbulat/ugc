@@ -1,6 +1,7 @@
 """Service for order creation and validation."""
 
 import logging
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -341,12 +342,13 @@ class OrderService:
             )
 
             if self.metrics_collector and _financial_order_id is None:
-                self.metrics_collector.record_order_created(
-                    order_id=str(order.order_id),
-                    advertiser_id=str(order.advertiser_id),
-                    price=float(order.price),
-                    bloggers_needed=order.bloggers_needed,
-                )
+                with suppress(Exception):
+                    self.metrics_collector.record_order_created(
+                        order_id=str(order.order_id),
+                        advertiser_id=str(order.advertiser_id),
+                        price=float(order.price),
+                        bloggers_needed=order.bloggers_needed,
+                    )
 
             return order
 

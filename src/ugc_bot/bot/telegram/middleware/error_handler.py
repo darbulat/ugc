@@ -43,6 +43,7 @@ from ugc_bot.infrastructure.messenger.telegram.adapter import (
     TelegramEventAdapter,
 )
 from ugc_bot.metrics.collector import MetricsCollector
+from ugc_bot.metrics.traffic import signal
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,15 @@ class ErrorHandlerMiddleware(BaseMiddleware):
         """
         self.metrics_collector = metrics_collector
 
+    def _record_error(self, error_type, error_message, user_id) -> None:
+        with suppress(Exception):
+            if self.metrics_collector is not None:
+                self.metrics_collector.record_error(
+                    error_type=error_type,
+                    error_message=error_message,
+                    user_id=user_id or "unknown",
+                )
+
     async def __call__(
         self,
         handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
@@ -251,14 +261,7 @@ class ErrorHandlerMiddleware(BaseMiddleware):
                 },
             )
 
-            if self.metrics_collector and hasattr(
-                self.metrics_collector, "record_error"
-            ):
-                self.metrics_collector.record_error(
-                    error_type=error_type,
-                    error_message=error_message,
-                    user_id=user_id or "unknown",
-                )
+            self._record_error(error_type, error_message, user_id)
 
             currency_symbol = data.get("currency_symbol", "₽")
             user_message = _get_user_message(exc, currency_symbol)
@@ -288,14 +291,7 @@ class ErrorHandlerMiddleware(BaseMiddleware):
                 },
             )
 
-            if self.metrics_collector and hasattr(
-                self.metrics_collector, "record_error"
-            ):
-                self.metrics_collector.record_error(
-                    error_type=error_type,
-                    error_message=error_message,
-                    user_id=user_id or "unknown",
-                )
+            self._record_error(error_type, error_message, user_id)
             return None
 
         except TelegramNetworkError as exc:
@@ -314,14 +310,7 @@ class ErrorHandlerMiddleware(BaseMiddleware):
                 },
             )
 
-            if self.metrics_collector and hasattr(
-                self.metrics_collector, "record_error"
-            ):
-                self.metrics_collector.record_error(
-                    error_type=error_type,
-                    error_message=error_message,
-                    user_id=user_id or "unknown",
-                )
+            self._record_error(error_type, error_message, user_id)
 
             with suppress(Exception):
                 await _send_error_message(
@@ -334,6 +323,7 @@ class ErrorHandlerMiddleware(BaseMiddleware):
             return None
 
         except Exception as exc:
+            signal("telegram", "bot", "handler", "error")
             # Unexpected error - log exception, send generic message
             user_id = _get_user_id(event)
 
@@ -347,14 +337,7 @@ class ErrorHandlerMiddleware(BaseMiddleware):
                 },
             )
 
-            if self.metrics_collector and hasattr(
-                self.metrics_collector, "record_error"
-            ):
-                self.metrics_collector.record_error(
-                    error_type=type(exc).__name__,
-                    error_message=str(exc),
-                    user_id=user_id or "unknown",
-                )
+            self._record_error(type(exc).__name__, str(exc), user_id)
 
             await _send_error_message(
                 event,

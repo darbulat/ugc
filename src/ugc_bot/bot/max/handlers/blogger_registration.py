@@ -86,6 +86,7 @@ from ugc_bot.domain.enums import (
     MessengerType,
     WorkFormat,
 )
+from ugc_bot.metrics.traffic import signal
 
 router = MaxRouter()
 logger = logging.getLogger(__name__)
@@ -362,6 +363,7 @@ async def handle_role_creator_callback(
     incoming: IncomingCallback, deps: dict
 ) -> None:
     """Handle creator role selection via inline button."""
+    signal("max", "bot", "creator_role")
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )
@@ -407,6 +409,7 @@ async def handle_creator_create_callback(
     incoming: IncomingCallback, deps: dict
 ) -> None:
     """Handle 'Create profile' inline button to start blogger registration."""
+    signal("max", "bot", "creator_form")
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )

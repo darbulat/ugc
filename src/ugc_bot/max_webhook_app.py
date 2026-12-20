@@ -61,6 +61,7 @@ from ugc_bot.infrastructure.messenger.max.state import MaxRedisStateStore
 from ugc_bot.infrastructure.messenger.telegram.client import (
     TelegramMessengerClient,
 )
+from ugc_bot.metrics.traffic import initialize, observe_http, signal
 from ugc_bot.miniapp.api import router as miniapp_api_router
 from ugc_bot.readiness import readiness_response
 
@@ -200,7 +201,14 @@ async def _lifespan(app: FastAPI):
     await container.dispose()
 
 
+initialize("max")
 app = FastAPI(lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def _http_metrics_middleware(request: Request, call_next):
+    return await observe_http(request, call_next, "max")
+
 
 app.include_router(miniapp_api_router, prefix="/miniapp")
 
@@ -337,6 +345,7 @@ async def handle_max_webhook(request: Request) -> JSONResponse:
             logger.debug("Unhandled Max update type: %s", update_type)
 
     except Exception:
+        signal("max", "bot", "dispatch", "error")
         logger.exception("Error processing Max update: %s", update_type)
         return JSONResponse({"ok": True})
 

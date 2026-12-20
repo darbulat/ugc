@@ -1,0 +1,187 @@
+rule_files:
+  - /rules/recording_rules.yml
+  - /rules/alerts.yml
+evaluation_interval: 1m
+tests:
+  - name: A missing snapshot never looks like a quiet day
+    interval: 1m
+    input_series: []
+    promql_expr_test:
+      - expr: ugc:monitor_ready
+        eval_time: 2m
+        exp_samples:
+          - labels: 'ugc:monitor_ready{}'
+            value: 0
+      - expr: ugc:order_paid_percent
+        eval_time: 2m
+        exp_samples: []
+      - expr: ugc:traffic_decline
+        eval_time: 2m
+        exp_samples: []
+  - name: No traffic, small samples, then failure and recovery
+    interval: 1m
+    input_series:
+      - series: 'up{job="ugc-bot",instance="first"}'
+        values: '1x90'
+      - series: 'up{job="ugc-bot",instance="second"}'
+        values: '1x90'
+      - series: 'up{job="ugc-bot",instance="max"}'
+        values: '1x90'
+      - series: 'up{job="ugc-instagram"}'
+        values: '1x90'
+      - series: 'up{job="ugc-funnel"}'
+        values: '1x90'
+      - series: ugc_funnel_snapshot_ok
+        values: '1x50 0x4 1x34'
+      - series: ugc_funnel_cutoff_timestamp_seconds
+        values: '0+60x90'
+      - series: 'ugc_flow_events_total{channel="max",step="entry",outcome="attempt"}'
+        values: '0x90'
+      - series: 'ugc_flow_events_total{channel="instagram",step="creator_verify",outcome="unavailable"}'
+        values: '0x10 1x79'
+      - series: 'ugc_funnel_unique{period="current",role="creator",step="expired",channel="max"}'
+        values: '0x8 2x10 5x70'
+      - series: 'ugc_funnel_unique{period="current",role="creator",step="verified",channel="max"}'
+        values: '0x40 1x49'
+      - series: 'ugc_funnel_unique{period="current",role="order",step="billable"}'
+        values: '0x10 4x79'
+      - series: 'ugc_funnel_unique{period="current",role="order",step="paid"}'
+        values: '3x90'
+      - series: 'ugc_funnel_cohort{period="current",role="order",step="paid"}'
+        values: '0x10 1x79'
+      - series: 'ugc_funnel_unique{period="current",role="order",step="failed"}'
+        values: '1x90'
+    promql_expr_test:
+      - expr: ugc:technical_signals_30m > 0
+        eval_time: 6m
+        exp_samples: []
+      - expr: ugc:verification_review
+        eval_time: 15m
+        exp_samples: []
+      - expr: ugc:verification_review
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ugc:verification_review{channel="max"}'
+            value: 5
+      - expr: ugc:verification_review
+        eval_time: 47m
+        exp_samples: []
+      - expr: ugc:technical_signals_30m > bool 0
+        eval_time: 20m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: ugc:technical_signals_30m
+        eval_time: 45m
+        exp_samples:
+          - labels: 'ugc:technical_signals_30m{}'
+            value: 0
+      - expr: ugc:order_paid_percent
+        eval_time: 6m
+        exp_samples: []
+      - expr: ugc:order_paid_percent
+        eval_time: 54m
+        exp_samples: []
+      - expr: ugc:order_paid_percent
+        eval_time: 60m
+        exp_samples:
+          - labels: 'ugc:order_paid_percent{}'
+            value: 25
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: HighPaymentFailureRate
+        exp_alerts: []
+  - name: Stale snapshot suppresses old counts even while the exporter responds
+    interval: 1m
+    input_series:
+      - series: 'up{job="ugc-funnel"}'
+        values: '1x20'
+      - series: ugc_funnel_snapshot_ok
+        values: '1x20'
+      - series: ugc_funnel_cutoff_timestamp_seconds
+        values: '0x20'
+      - series: 'ugc_funnel_unique{period="current",role="order",step="billable"}'
+        values: '5x20'
+      - series: 'ugc_funnel_cohort{period="current",role="order",step="paid"}'
+        values: '2x20'
+    promql_expr_test:
+      - expr: ugc:order_paid_percent
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ugc:order_paid_percent{}'
+            value: 40
+      - expr: ugc:order_paid_percent
+        eval_time: 16m
+        exp_samples: []
+  - name: Only the affected channel loses its traffic signal during a fault
+    interval: 1m
+    input_series:
+      - series: 'up{job="ugc-bot",instance="first"}'
+        values: '1x1520'
+      - series: 'up{job="ugc-bot",instance="second"}'
+        values: '1x1434 0 1x84'
+      - series: 'up{job="ugc-bot",instance="max"}'
+        values: '1x1499 0x20'
+      - series: 'up{job="ugc-instagram"}'
+        values: '1x1520'
+      - series: 'up{job="ugc-funnel"}'
+        values: '1x1520'
+      - series: ugc_funnel_snapshot_ok
+        values: '1x1520'
+      - series: ugc_funnel_cutoff_timestamp_seconds
+        values: '0+60x1520'
+      - series: 'ugc_flow_events_total{job="ugc-bot",instance="first",channel="telegram",interface="bot",step="entry",outcome="attempt"}'
+        values: '0+1x100 100x1420'
+      - series: 'ugc_flow_events_total{job="ugc-bot",instance="second",channel="telegram",interface="bot",step="entry",outcome="attempt"}'
+        values: '0x1520'
+      - series: 'ugc_flow_events_total{job="ugc-bot",instance="max",channel="max",interface="bot",step="entry",outcome="attempt"}'
+        values: '0+1x100 100x1420'
+      - series: 'ugc_flow_events_total{channel="max",step="send",outcome="rate_limit"}'
+        values: '0x1474 1x45'
+      - series: 'ugc_flow_events_total{channel="telegram",step="dispatch",outcome="error"}'
+        values: '0x1500 2x19'
+    promql_expr_test:
+      - expr: ugc:traffic_decline
+        eval_time: 24h40m
+        exp_samples: []
+      - expr: ugc:traffic_decline
+        eval_time: 24h58m
+        exp_samples:
+          - labels: 'ugc:traffic_decline{channel="telegram"}'
+            value: 1
+      - expr: ugc:traffic_decline
+        eval_time: 25h
+        exp_samples:
+          - labels: 'ugc:traffic_decline{channel="telegram"}'
+            value: 1
+      - expr: ugc:traffic_decline
+        eval_time: 25h5m
+        exp_samples: []
+  - name: Confirmed payment failures require a minimum volume and recover
+    interval: 1m
+    input_series:
+      - series: ugc_funnel_snapshot_ok
+        values: '1x90'
+      - series: ugc_funnel_cutoff_timestamp_seconds
+        values: '0+60x90'
+      - series: 'ugc_order_outcomes_15m{outcome="paid"}'
+        values: '1x20 8x30 10x38'
+      - series: 'ugc_order_outcomes_15m{outcome="failed"}'
+        values: '1x20 2x30 0x38'
+      - series: 'ugc_order_outcomes_15m{outcome="browser_review"}'
+        values: '100x90'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: HighPaymentFailureRate
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: HighPaymentFailureRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: High payment failure rate
+              description: Failed order outcomes over 15m are 20% for 15 minutes.
+      - eval_time: 57m
+        alertname: HighPaymentFailureRate
+        exp_alerts: []

@@ -445,6 +445,22 @@ services:
     restart: unless-stopped
 
 
+  # Single read-only reporter. Never run it in a webhook or payment worker.
+  funnel_metrics:
+    image: ugc-app:latest
+    command: ["python", "-m", "ugc_bot.metrics.funnel_exporter"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ugc}:${POSTGRES_PASSWORD:-ugc}@pgbouncer:6432/${POSTGRES_DB:-ugc}
+      PYTHONDONTWRITEBYTECODE: "1"
+    expose: ["9196"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      pgbouncer:
+        condition: service_started
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:latest
     volumes:

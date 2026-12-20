@@ -763,8 +763,10 @@ async def test_register_blogger_calls_referral_and_metrics_when_both_set() -> (
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("broken", [True, False])
 async def test_register_blogger_records_metrics_with_transaction_manager(
     fake_tm: object,
+    broken: bool,
 ) -> None:
     """Record metrics when collector and transaction_manager provided."""
 
@@ -774,6 +776,8 @@ async def test_register_blogger_records_metrics_with_transaction_manager(
     blogger_repo = InMemoryBloggerProfileRepository()
     user_id = await _seed_user(user_repo)
     metrics = Mock()
+    if broken:
+        metrics.record_blogger_registration.side_effect = RuntimeError
 
     service = BloggerRegistrationService(
         user_repo=user_repo,
@@ -799,6 +803,7 @@ async def test_register_blogger_records_metrics_with_transaction_manager(
     )
 
     metrics.record_blogger_registration.assert_called_once_with(str(user_id))
+    assert await blogger_repo.get_by_user_id(user_id) is not None
 
 
 @pytest.mark.asyncio

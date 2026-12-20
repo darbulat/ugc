@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import date
 from time import time
@@ -571,12 +571,15 @@ def _get_external_id(
     """Validate init_data and return external user id. Raises HTTPException."""
     tg_token, max_token = _get_bot_tokens(request)
     try:
-        return validate_init_data_for_platform(
+        external_id = validate_init_data_for_platform(
             init_data,
             platform=platform,
             telegram_bot_token=tg_token,
             max_bot_token=max_token,
         )
+        with suppress(Exception):
+            request.scope["ugc_platform"] = platform
+        return external_id
     except ValueError as e:
         logger.warning("init_data validation failed: %s", e)
         raise HTTPException(status_code=401, detail=str(e)) from e

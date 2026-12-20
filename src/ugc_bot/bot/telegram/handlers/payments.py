@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import suppress
 from typing import cast
 from uuid import UUID
 
@@ -761,10 +762,11 @@ async def successful_payment_handler(
         # Record failed payment metric (middleware logs and shows user message)
         metrics_collector = getattr(payment_service, "metrics_collector", None)
         if metrics_collector:
-            metrics_collector.record_payment_failed(
-                order_id=str(order_id),
-                reason=str(exc),
-            )
+            with suppress(Exception):
+                metrics_collector.record_payment_failed(
+                    order_id=str(order_id),
+                    reason=str(exc),
+                )
         # Re-raise so middleware can handle it
         raise
 

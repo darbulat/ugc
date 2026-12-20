@@ -10,6 +10,7 @@ from ugc_bot.infrastructure.messenger.max.client import (
     MaxChatNotFoundError,
     MaxUserBlockedError,
 )
+from ugc_bot.metrics.traffic import signal
 
 logger = logging.getLogger(__name__)
 
@@ -155,6 +156,7 @@ class MaxRouter:
                 exc,
             )
             return
+        signal("max", "bot", "handler", "error")
         logger.exception(
             "Error in Max %s handler %s",
             scope,

@@ -18,8 +18,9 @@ from ugc_bot.infrastructure.memory_repositories import InMemoryCountryRepository
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("broken", [True, False])
 async def test_create_order_success(
-    user_repo, advertiser_repo, order_repo
+    user_repo, advertiser_repo, order_repo, broken
 ) -> None:
     """Create order with valid data."""
 
@@ -28,6 +29,13 @@ async def test_create_order_success(
     )
 
     service = build_order_service(user_repo, advertiser_repo, order_repo)
+    if broken:
+        from unittest.mock import Mock
+
+        service.metrics_collector = Mock()
+        service.metrics_collector.record_order_created.side_effect = (
+            RuntimeError
+        )
     order = await service.create_order(
         advertiser_id=user_id,
         order_type=OrderType.UGC_ONLY,
@@ -39,6 +47,8 @@ async def test_create_order_success(
     )
 
     assert await order_repo.get_by_id(order.order_id) is not None
+    if broken:
+        service.metrics_collector.record_order_created.assert_called_once()
     assert order.location_geometry is None
 
 

@@ -93,6 +93,7 @@ from ugc_bot.domain.enums import (
 )
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
 from ugc_bot.legal import explicit_for
+from ugc_bot.metrics.traffic import signal
 
 router = Router()
 _navigation = NavigationMiddleware("blogger")
@@ -216,6 +217,7 @@ async def _choose_creator_role_impl(
     miniapp_base_url: str = "",
 ) -> None:
     """Shared logic for creator role: show menu or registration prompt."""
+    signal("telegram", "bot", "creator_role")
     texts = await bot_texts_service.get_many(
         [
             "btn_create_profile",
@@ -342,6 +344,7 @@ async def _start_registration_flow_impl(
     manager_applications=None,
 ) -> None:
     """Start blogger registration: first step (phone)."""
+    signal("telegram", "bot", "creator_form")
     locale = user_locale
     user_id = getattr(user, "user_id", None)
     external_id = getattr(user, "telegram_id", None) or getattr(
