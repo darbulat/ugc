@@ -1,6 +1,5 @@
 """Publication link validation and the agreed order terms."""
 
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,21 +7,31 @@ import pytest
 
 from ugc_bot.domain.enums import OrderType
 from ugc_bot.domain.publication_results import (
-    publication_deadline,
+    creator_result_deadline,
     publication_url,
+    stored_result_deadline,
     uses_publication_results,
     validate_result_days,
 )
 
 
 @pytest.mark.parametrize("days", [3, 7, 14])
-def test_valid_deadline_is_end_of_moscow_calendar_day(days):
-    at = datetime(2026, 12, 3, 22, tzinfo=timezone.utc)
+def test_intake_deadline_is_shown_only_for_publication_orders(days):
     validate_result_days(days)
-    result = publication_deadline(at, days)
-    assert result.date().day == 4 + days
-    assert result.hour == 23
-    assert result.utcoffset() == timedelta(hours=3)
+    deadline = stored_result_deadline(days)
+    for kind in (OrderType.STORIES, OrderType.UGC_PLUS_PLACEMENT):
+        assert creator_result_deadline(kind, deadline) == (
+            f"До {days} дней после передачи контакта заказчику"
+        )
+        assert creator_result_deadline(kind, deadline, ru=False) == (
+            f"Within {days} days of sharing your contact with the client"
+        )
+    assert creator_result_deadline(OrderType.UGC_ONLY, deadline) is None
+
+
+def test_creator_deadline_does_not_expose_private_intake_notes():
+    note = stored_result_deadline(7) + " / private client instructions"
+    assert creator_result_deadline(OrderType.STORIES, note) is None
 
 
 @pytest.mark.parametrize("days", [True, 1, 21, "7"])
@@ -63,49 +72,6 @@ def test_deadline_step_uses_order_format(kind, enabled):
         {"result_days": 7, "deadlines": None}
         if enabled
         else {"deadlines": "preview"}
-    )
-
-
-@pytest.mark.parametrize(
-    ("card", "expected"),
-    [
-        (
-            {"title": "  Завтраки в кафе  ", "task": "Снимите меню"},
-            "Завтраки в кафе",
-        ),
-        ({"task": "Снимите меню", "brand": "Мята"}, "Снимите меню"),
-        ({"brand": "Мята"}, "Сторис · Мята"),
-        ({"client_contact": "@private_brand"}, "Сторис"),
-    ],
-)
-def test_title_uses_only_public_offer_fields(card, expected):
-    from ugc_bot.domain.publication_results import publication_title
-
-    assert publication_title(card, OrderType.STORIES) == expected
-
-
-@pytest.mark.parametrize(
-    ("name", "instagram", "expected"),
-    [
-        (
-            "Анна",
-            "https://www.instagram.com/anna.food/",
-            "Анна · Instagram @anna.food",
-        ),
-        ("@ANNA.FOOD", "anna.food", "Instagram @anna.food"),
-        ("", "anna.food", "Instagram @anna.food"),
-        ("Анна", None, "Анна"),
-        ("Анна", "https://example.test/anna.food", "Анна"),
-    ],
-)
-def test_author_uses_shared_identity_once(name, instagram, expected):
-    from ugc_bot.domain.publication_results import publication_author
-
-    assert (
-        publication_author(
-            dict(creator_name=name, creator_instagram=instagram, ordinal=2)
-        )
-        == expected
     )
 
 

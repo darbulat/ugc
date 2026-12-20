@@ -10,34 +10,7 @@ from ugc_bot.application.services.instagram_stats_collector_service import (
     _get_posts_from_raw,
     _get_user_dict,
     _safe_bool,
-    _safe_float,
 )
-
-# ---------------------------------------------------------------------------
-# _safe_float
-# ---------------------------------------------------------------------------
-
-
-def test_safe_float_none_returns_none() -> None:
-    """_safe_float(None) returns None."""
-    assert _safe_float(None) is None
-
-
-def test_safe_float_valid_number() -> None:
-    """_safe_float converts numeric string to float."""
-    assert _safe_float("3.14") == pytest.approx(3.14)
-    assert _safe_float(42) == pytest.approx(42.0)
-
-
-def test_safe_float_invalid_string_returns_none() -> None:
-    """_safe_float returns None for non-numeric string."""
-    assert _safe_float("abc") is None
-
-
-def test_safe_float_invalid_type_returns_none() -> None:
-    """_safe_float returns None for un-convertible type like list."""
-    assert _safe_float([1, 2]) is None
-
 
 # ---------------------------------------------------------------------------
 # _safe_bool

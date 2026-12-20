@@ -2058,18 +2058,3 @@ async def _complete_registration(
         text=text,
         keyboard=blogger_after_registration_inline_keyboard(buttons),
     )
-
-
-def _parse_age_range(value: str) -> tuple[int, int]:
-    """Parse age range input like '18-35'."""
-
-    parts = value.replace(" ", "").split("-")
-    if len(parts) != 2:
-        raise ValueError("Invalid range")
-    min_age = int(parts[0])
-    max_age = int(parts[1])
-    if min_age <= 0 or max_age <= 0:
-        raise ValueError("Invalid ages")
-    if max_age < min_age:
-        raise ValueError("Invalid range")
-    return min_age, max_age

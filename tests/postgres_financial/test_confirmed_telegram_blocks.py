@@ -27,7 +27,7 @@ from ugc_bot.infrastructure.db.repositories.bot_availability import (
     record_bot_availability,
 )
 from ugc_bot.infrastructure.db.repositories.manager_creator_directory import (
-    invited_creator_page,
+    invited_creator_followup_page,
 )
 
 
@@ -182,16 +182,17 @@ async def exercise_refusal_import(engine, tmp_path, monkeypatch, cases):
                     principal = AuthenticatedMessengerPrincipal(
                         manager, platform, str(prefix + slot)
                     )
-                    results = await invited_creator_page(
+                    results, _ = await invited_creator_followup_page(
                         db,
                         principal,
                         bot_unavailable=True,
                         offset=0,
                         limit=100,
                         q="Import verification",
+                        instagram="all",
                     )
-                    assert {user.user_id for user, _, _ in results} == own_ids
-                    assert {status for _, _, status in results} == {
+                    assert {row[0].user_id for row in results} == own_ids
+                    assert {row.status for row in results} == {
                         UserStatus.BOT_BLOCKED
                     }
             assert await db.scalar(

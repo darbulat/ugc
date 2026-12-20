@@ -32,7 +32,7 @@ from ugc_bot.infrastructure.db.repositories.bot_availability import (
     record_bot_availability,
 )
 from ugc_bot.infrastructure.db.repositories.manager_creator_directory import (
-    invited_creator_page,
+    invited_creator_followup_page,
 )
 
 campaign_env = _campaign_env
@@ -157,7 +157,7 @@ async def test_pilot_preview_matches_directory_and_excludes_blocked_creators(
     saved = await save(env, draft_command(env))
     initial = await preview(env, saved)
     async with transactions.transaction() as db:
-        directory = await invited_creator_page(
+        directory, _ = await invited_creator_followup_page(
             db,
             AuthenticatedMessengerPrincipal(
                 owner.user_id, "telegram", owner.telegram_id
@@ -165,6 +165,8 @@ async def test_pilot_preview_matches_directory_and_excludes_blocked_creators(
             bot_unavailable=False,
             offset=0,
             limit=25,
+            q="",
+            instagram="all",
         )
     assert {row[0].user_id for row in directory} == {
         creator.user_id,

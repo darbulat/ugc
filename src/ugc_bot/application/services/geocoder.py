@@ -84,43 +84,6 @@ def _geojson_geometry_to_wkt(geojson: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _extract_one_polygon_from_wkt(s: str, parts: List[str]) -> None:
-    """Append polygon part(s) from one WKT string to parts list."""
-    s = s.strip().upper()
-    if s.startswith("POLYGON(("):
-        # POLYGON((x y, ...)) -> need "((x y, ...))" for MULTIPOLYGON
-        # s[9:-2] is "x y, ..." (drop the "))" at end)
-        coords = s[9:-2].strip()
-        if coords:
-            parts.append("((" + coords + "))")
-    elif s.startswith("MULTIPOLYGON("):
-        inner = s[13:-1].strip()
-        depth = 0
-        start = -1
-        for i, ch in enumerate(inner):
-            if ch == "(":
-                if depth == 0:
-                    start = i
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0 and start >= 0:
-                    parts.append(inner[start : i + 1])
-
-
-def wkt_multipolygon_from_polygon_wkts(wkt_list: List[str]) -> Optional[str]:
-    """Merge POLYGON/MULTIPOLYGON WKT strings into one MULTIPOLYGON WKT."""
-    if not wkt_list:
-        return None
-    parts: List[str] = []
-    for wkt in wkt_list:
-        if wkt and wkt.strip():
-            _extract_one_polygon_from_wkt(wkt, parts)
-    if not parts:
-        return None
-    return "MULTIPOLYGON(" + ",".join(parts) + ")"
-
-
 def wkt_multipoint_from_lat_lon(lat: float, lon: float) -> str:
     """Build WKT MULTIPOINT for one point (SRID 4326: lon, lat order)."""
     return f"MULTIPOINT(({lon} {lat}))"
@@ -132,11 +95,6 @@ def wkt_multipoint_from_coords(coords: List[Tuple[float, float]]) -> str:
         return ""
     points = ",".join(f"({lon} {lat})" for lat, lon in coords)
     return f"MULTIPOINT({points})"
-
-
-def wkt_point_from_lat_lon(lat: float, lon: float) -> str:
-    """Build WKT POINT (SRID 4326: lon, lat order)."""
-    return f"POINT({lon} {lat})"
 
 
 def _extract_region_from_address(address: object) -> Optional[str]:

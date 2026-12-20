@@ -11,8 +11,6 @@ from ugc_bot.application.services.geocoder import (
     _geojson_geometry_to_wkt,
     wkt_multipoint_from_coords,
     wkt_multipoint_from_lat_lon,
-    wkt_multipolygon_from_polygon_wkts,
-    wkt_point_from_lat_lon,
 )
 
 
@@ -35,11 +33,6 @@ def test_wkt_multipoint_from_coords() -> None:
         wkt_multipoint_from_coords([(55.75, 37.6), (55.83, 49.06)])
         == "MULTIPOINT((37.6 55.75),(49.06 55.83))"
     )
-
-
-def test_wkt_point_from_lat_lon() -> None:
-    """WKT POINT uses lon, lat order."""
-    assert wkt_point_from_lat_lon(55.75, 37.6) == "POINT(37.6 55.75)"
 
 
 def test_geojson_geometry_to_wkt_polygon() -> None:
@@ -133,43 +126,6 @@ def test_geojson_geometry_to_wkt_multipolygon_all_empty_returns_none() -> None:
         )
         is None
     )
-
-
-def test_wkt_multipolygon_from_polygon_wkts_empty() -> None:
-    """wkt_multipolygon_from_polygon_wkts returns None for empty list."""
-    assert wkt_multipolygon_from_polygon_wkts([]) is None
-
-
-def test_wkt_multipolygon_from_polygon_wkts_single_polygon() -> None:
-    """wkt_multipolygon_from_polygon_wkts: one POLYGON -> MULTIPOLYGON."""
-    wkt = "POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))"
-    assert wkt_multipolygon_from_polygon_wkts([wkt]) == (
-        "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 1, 0 0)))"
-    )
-
-
-def test_wkt_multipolygon_from_polygon_wkts_multiple() -> None:
-    """wkt_multipolygon_from_polygon_wkts merges several POLYGONs."""
-    a = "POLYGON((0 0, 1 0, 1 1, 0 0))"
-    b = "POLYGON((2 2, 3 2, 3 3, 2 2))"
-    result = wkt_multipolygon_from_polygon_wkts([a, b])
-    assert result is not None
-    assert "((0 0, 1 0, 1 1, 0 0))" in result
-    assert "((2 2, 3 2, 3 3, 2 2))" in result
-
-
-def test_wkt_multipolygon_from_polygon_wkts_multipolygon_input() -> None:
-    """wkt_multipolygon_from_polygon_wkts accepts MULTIPOLYGON WKT input."""
-    wkt = "MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))"
-    result = wkt_multipolygon_from_polygon_wkts([wkt])
-    assert result is not None
-    assert "((0 0, 1 0, 1 1, 0 0))" in result
-
-
-def test_wkt_multipolygon_from_polygon_wkts_all_invalid_returns_none() -> None:
-    """wkt_multipolygon_from_polygon_wkts returns None when no valid WKT."""
-    result = wkt_multipolygon_from_polygon_wkts(["INVALID", "  ", "POINT(0 0)"])
-    assert result is None
 
 
 def test_extract_region_from_address() -> None:

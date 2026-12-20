@@ -27,7 +27,6 @@ from ugc_bot.application.ports import (
     CountryRepository,
     InstagramGraphApiClient,
     InstagramProfileInfo,
-    InstagramRapidApiClient,
     InstagramStatsRepository,
     InstagramVerificationRepository,
     InteractionRepository,
@@ -940,19 +939,6 @@ class InMemoryInstagramStatsRepository(InstagramStatsRepository):
             raw_response={},
             fetched_at=fetched_at,
         )
-
-
-@dataclass
-class InMemoryInstagramRapidApiClient(InstagramRapidApiClient):
-    """In-memory Rapid API client for testing."""
-
-    profile_by_username: Dict[str, dict] = field(default_factory=dict)
-
-    async def get_profile_stats_by_username(
-        self, username: str
-    ) -> Optional[dict]:
-        """Return pre-set response for username."""
-        return self.profile_by_username.get(username)
 
 
 @dataclass

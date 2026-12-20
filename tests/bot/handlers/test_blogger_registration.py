@@ -27,7 +27,6 @@ from ugc_bot.bot.telegram.handlers.blogger_registration import (
     BloggerRegistrationStates,
     _audience_gender_from_callback,
     _blogger_gender_from_callback,
-    _parse_age_range,
     _start_registration_flow,
     _work_format_from_callback,
     choose_creator_role,
@@ -404,10 +403,11 @@ async def test_gender_invalid(config, bot_texts_service) -> None:
 
 
 @pytest.mark.asyncio
-async def test_age_invalid(config, bot_texts_service) -> None:
+@pytest.mark.parametrize("text", ["18", "18-35", "40-30", "35-", "a-b"])
+async def test_age_invalid(config, bot_texts_service, text) -> None:
     """Reject invalid age format."""
 
-    message = FakeMessage(text="18", user=None)
+    message = FakeMessage(text=text, user=None)
     state = FakeFSMContext()
 
     await handle_age(
@@ -1661,24 +1661,6 @@ async def test_handle_barter_net_sends_work_format(
     assert state._data.get("barter") is False
     assert state.state == BloggerRegistrationStates.work_format.state
     assert any("брендами" in s["text"] for s in client.sent_text)
-
-
-def test_parse_age_range_valid() -> None:
-    """_parse_age_range returns (min, max) for valid input."""
-    assert _parse_age_range("18-35") == (18, 35)
-    assert _parse_age_range("25-44") == (25, 44)
-
-
-def test_parse_age_range_invalid_raises() -> None:
-    """_parse_age_range raises ValueError for invalid input."""
-    with pytest.raises(ValueError, match="Invalid range"):
-        _parse_age_range("18")
-    with pytest.raises(ValueError, match="Invalid range"):
-        _parse_age_range("18-35-50")
-    with pytest.raises(ValueError, match="Invalid"):
-        _parse_age_range("0-18")
-    with pytest.raises(ValueError, match="Invalid range"):
-        _parse_age_range("35-18")
 
 
 @pytest.mark.asyncio
