@@ -15,14 +15,21 @@ from ugc_bot.application.services.instagram_stats_collector_service import (
 )
 from ugc_bot.domain.entities import BloggerProfile
 from ugc_bot.domain.enums import AudienceGender, WorkFormat
-from ugc_bot.infrastructure.instagram.stats_provider_wrappers import (
-    SingleProviderWrapper,
-)
 from ugc_bot.infrastructure.memory_repositories import (
     InMemoryBloggerProfileRepository,
-    InMemoryInstagramRapidApiClient,
     InMemoryInstagramStatsRepository,
 )
+
+
+class _StatsProvider(InstagramStatsProviderClient):
+    def __init__(self, profiles: dict | None = None, provider="scrapecreators"):
+        self.profiles = profiles or {}
+        self.provider = provider
+
+    async def get_profile_stats_with_provider(
+        self, username: str
+    ) -> tuple[dict | None, str]:
+        return self.profiles.get(username), self.provider
 
 
 def test_extract_typed_fields_from_data_counts() -> None:
@@ -378,9 +385,7 @@ async def test_run_once_empty_list_returns_zero() -> None:
     """run_once returns (0, 0) when no confirmed profiles."""
     blogger_repo = InMemoryBloggerProfileRepository()
     stats_repo = InMemoryInstagramStatsRepository()
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(), "rapid_api"
-    )
+    client = _StatsProvider(provider="rapid_api")
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
@@ -426,10 +431,7 @@ async def test_run_once_saves_stats_from_rapid_api() -> None:
             "biography": "Bio",
         },
     }
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(profile_by_username={"jane": raw}),
-        "rapid_api",
-    )
+    client = _StatsProvider({"jane": raw}, provider="rapid_api")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -454,15 +456,6 @@ async def test_run_once_saves_stats_from_rapid_api() -> None:
     assert saved.biography == "Bio"
     assert saved.provider == "rapid_api"
     assert saved.fetched_at is not None
-
-
-class _NoDataProviderClient(InstagramStatsProviderClient):
-    """Provider that always returns no data (for aiograpi fallback test)."""
-
-    async def get_profile_stats_with_provider(
-        self, username: str
-    ) -> tuple[dict | None, str]:
-        return (None, "scrapecreators")
 
 
 class _MockAiograpiFetcher:
@@ -511,7 +504,7 @@ async def test_run_once_aiograpi_fallback_exception_recorded_as_failed() -> (
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
 
-    client = _NoDataProviderClient()
+    client = _StatsProvider()
     aiograpi_fetcher = _MockAiograpiFetcherThatRaises(
         Exception("feedback_required: We limit how often...")
     )
@@ -567,7 +560,7 @@ async def test_run_once_uses_aiograpi_fallback_when_provider_empty() -> None:
         },
         "id": "12345678",
     }
-    client = _NoDataProviderClient()
+    client = _StatsProvider()
     aiograpi_fetcher = _MockAiograpiFetcher(aiograpi_raw)
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
@@ -632,10 +625,7 @@ async def test_run_once_saves_instagram_id_when_data_user_has_id() -> None:
         },
         "status": "ok",
     }
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(profile_by_username={"jane": raw}),
-        "scrapecreators",
-    )
+    client = _StatsProvider({"jane": raw}, provider="scrapecreators")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -695,10 +685,7 @@ async def test_run_once_saves_instagram_id_from_data_id() -> None:
         },
         "status": "ok",
     }
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(profile_by_username={"jane": raw}),
-        "scrapecreators",
-    )
+    client = _StatsProvider({"jane": raw}, provider="scrapecreators")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -749,10 +736,7 @@ async def test_run_once_saves_instagram_id_from_top_level_id() -> None:
         "media_count": 0,
         "biography": "",
     }
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(profile_by_username={"jane": raw}),
-        "rapid_api",
-    )
+    client = _StatsProvider({"jane": raw}, provider="rapid_api")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -794,9 +778,7 @@ async def test_run_once_skips_profile_without_username() -> None:
     )
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(), "rapid_api"
-    )
+    client = _StatsProvider(provider="rapid_api")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -837,9 +819,7 @@ async def test_run_once_client_returns_none_increments_errors() -> None:
     )
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
-    client = SingleProviderWrapper(
-        InMemoryInstagramRapidApiClient(profile_by_username={}), "rapid_api"
-    )
+    client = _StatsProvider({}, provider="rapid_api")
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
@@ -876,17 +856,15 @@ async def test_run_once_client_raises_increments_errors() -> None:
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
 
-    class FailingClient(InMemoryInstagramRapidApiClient):
-        async def get_profile_stats_by_username(self, username: str):
+    class FailingClient(InstagramStatsProviderClient):
+        async def get_profile_stats_with_provider(self, username: str):
             raise ValueError("network error")
 
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
-        stats_provider_client=SingleProviderWrapper(
-            FailingClient(), "rapid_api"
-        ),
+        stats_provider_client=FailingClient(),
         delay_seconds=0.0,
     )
     result = await service.run_once()
@@ -918,8 +896,8 @@ async def test_run_once_scrapecreators_api_error_propagates() -> None:
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
 
-    class ScrapeCreatorsFailingClient(InMemoryInstagramRapidApiClient):
-        async def get_profile_stats_by_username(self, username: str):
+    class ScrapeCreatorsFailingClient(InstagramStatsProviderClient):
+        async def get_profile_stats_with_provider(self, username: str):
             raise ScrapeCreatorsAPIError(
                 "ScrapeCreators API error: 402",
                 status_code=402,
@@ -930,9 +908,7 @@ async def test_run_once_scrapecreators_api_error_propagates() -> None:
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
-        stats_provider_client=SingleProviderWrapper(
-            ScrapeCreatorsFailingClient(), "scrapecreators"
-        ),
+        stats_provider_client=ScrapeCreatorsFailingClient(),
         delay_seconds=0.0,
     )
     result = await service.run_once()
@@ -966,8 +942,8 @@ async def test_run_once_scrapecreators_5xx_treated_as_transient() -> None:
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
 
-    class ScrapeCreators500Client(InMemoryInstagramRapidApiClient):
-        async def get_profile_stats_by_username(self, username: str):
+    class ScrapeCreators500Client(InstagramStatsProviderClient):
+        async def get_profile_stats_with_provider(self, username: str):
             raise ScrapeCreatorsAPIError(
                 "ScrapeCreators API error: 500",
                 status_code=500,
@@ -978,9 +954,7 @@ async def test_run_once_scrapecreators_5xx_treated_as_transient() -> None:
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
-        stats_provider_client=SingleProviderWrapper(
-            ScrapeCreators500Client(), "scrapecreators"
-        ),
+        stats_provider_client=ScrapeCreators500Client(),
         delay_seconds=0.0,
     )
     result = await service.run_once()
@@ -1016,17 +990,15 @@ async def test_failed_attempt_marks_fetched_at_to_skip_until_next_cycle() -> (
     blogger_repo = InMemoryBloggerProfileRepository()
     await blogger_repo.save(profile)
 
-    class FailingClient(InMemoryInstagramRapidApiClient):
-        async def get_profile_stats_by_username(self, username: str):
+    class FailingClient(InstagramStatsProviderClient):
+        async def get_profile_stats_with_provider(self, username: str):
             raise ValueError("network error")
 
     stats_repo = InMemoryInstagramStatsRepository()
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
-        stats_provider_client=SingleProviderWrapper(
-            FailingClient(), "rapid_api"
-        ),
+        stats_provider_client=FailingClient(),
         delay_seconds=0.0,
     )
 
@@ -1080,16 +1052,14 @@ async def test_failed_attempt_preserves_existing_stats() -> None:
         )
     )
 
-    class FailingClient(InMemoryInstagramRapidApiClient):
-        async def get_profile_stats_by_username(self, username: str):
+    class FailingClient(InstagramStatsProviderClient):
+        async def get_profile_stats_with_provider(self, username: str):
             raise ValueError("network error")
 
     service = InstagramStatsCollectorService(
         blogger_repo=blogger_repo,
         instagram_stats_repo=stats_repo,
-        stats_provider_client=SingleProviderWrapper(
-            FailingClient(), "rapid_api"
-        ),
+        stats_provider_client=FailingClient(),
         delay_seconds=0.0,
     )
     await service.run_once()

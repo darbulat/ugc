@@ -53,16 +53,6 @@ def _safe_int(value: Any) -> Optional[int]:
         return None
 
 
-def _safe_float(value: Any) -> Optional[float]:
-    """Return float from value or None."""
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _safe_bool(value: Any) -> Optional[bool]:
     """Return bool from value or None."""
     if value is None:

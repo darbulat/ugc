@@ -132,25 +132,6 @@ def _page(
     )
 
 
-async def invited_creator_page(
-    session: AsyncSession,
-    principal: AuthenticatedMessengerPrincipal,
-    *,
-    bot_unavailable: bool,
-    offset: int,
-    limit: int,
-    q: str = "",
-):
-    query = _page(
-        _invited_creators_query(principal),
-        bot_unavailable=bot_unavailable,
-        offset=offset,
-        limit=limit,
-        q=q,
-    )
-    return (await session.execute(query)).all()
-
-
 async def invited_creator_followup_page(
     session: AsyncSession,
     principal: AuthenticatedMessengerPrincipal,
