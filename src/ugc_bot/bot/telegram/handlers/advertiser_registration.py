@@ -56,6 +56,7 @@ from ugc_bot.bot.telegram.validators import (
 from ugc_bot.config import AppConfig
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
 from ugc_bot.legal import explicit_for
+from ugc_bot.metrics.traffic import signal
 
 router = Router()
 _navigation = NavigationMiddleware("advertiser")
@@ -96,6 +97,7 @@ async def _choose_advertiser_role_impl(
     miniapp_base_url: str = "",
 ) -> None:
     """Shared logic for advertiser role: persist role, show menu or reg."""
+    signal("telegram", "bot", "customer_role")
     texts = await bot_texts_service.get_many(
         [
             "btn_create_order",
@@ -236,6 +238,7 @@ async def _advertiser_start_impl(
     manager_applications=None,
 ) -> None:
     """Run advertiser start logic: show menu or start registration."""
+    signal("telegram", "bot", "customer_form")
     user_id = getattr(user, "user_id", None)
     if not isinstance(user_id, UUID):
         return

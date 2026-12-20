@@ -4140,8 +4140,9 @@ def test_http_middleware_records_metrics_on_http_exception(
     assert b"ugc_http_requests_total" in metrics_response.content
 
 
-def test_exception_handler_returns_200_for_webhook_path() -> None:
-    """Exception on webhook path returns 200 (Telegram requirement)."""
+@pytest.mark.parametrize("metrics_only", [True, False])
+def test_exception_handler_returns_200_for_webhook_path(metrics_only) -> None:
+    """A metrics outage must not swallow a valid Telegram update."""
     from unittest.mock import AsyncMock, MagicMock, patch
 
     from aiogram import Dispatcher
@@ -4159,7 +4160,12 @@ def test_exception_handler_returns_200_for_webhook_path() -> None:
         patch("ugc_bot.telegram_webhook_app.build_dispatcher") as mock_build,
         patch("ugc_bot.telegram_webhook_app.Bot") as MockBot,
         patch(
-            "ugc_bot.telegram_webhook_app.record_telegram_webhook_received",
+            "ugc_bot.telegram_webhook_app."
+            + (
+                "record_telegram_webhook_received"
+                if metrics_only
+                else "_persist_checkout_payment"
+            ),
             side_effect=RuntimeError("Simulated error"),
         ),
     ):
@@ -4167,6 +4173,7 @@ def test_exception_handler_returns_200_for_webhook_path() -> None:
         mock_bot_texts = MagicMock()
         mock_bot_texts.load_from_db = AsyncMock(return_value=None)
         dp["bot_texts_service"] = mock_bot_texts
+        dp.feed_update = AsyncMock()
         mock_build.return_value = dp
         fake_bot = MagicMock()
         fake_bot.set_webhook = AsyncMock(return_value=True)
@@ -4197,8 +4204,12 @@ def test_exception_handler_returns_200_for_webhook_path() -> None:
             response = c.post("/webhook/telegram", json=payload)
             assert response.status_code == 200
             data = response.json()
-            assert data.get("status") == "error"
-            assert "message" in data
+            if metrics_only:
+                assert data == {"status": "ok"}
+            else:
+                assert data.get("status") == "error"
+                assert "message" in data
+        assert dp.feed_update.await_count == int(metrics_only)
 
 
 def test_exception_handler_returns_500_for_non_webhook_path() -> None:

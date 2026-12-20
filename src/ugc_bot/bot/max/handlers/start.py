@@ -32,6 +32,7 @@ from ugc_bot.bot.telegram.handlers.start import (
     _change_role_button,
     _start_command,
 )
+from ugc_bot.metrics.traffic import signal
 
 router = MaxRouter()
 
@@ -64,6 +65,7 @@ async def partner_callback(incoming: IncomingCallback, deps: dict) -> None:
 @router.message(lambda m: bool(m.text and m.text.startswith("/start")))
 async def start_handler(incoming: IncomingMessage, deps: dict) -> None:
     """Handle /start — auto-set RU/ru, show role selection."""
+    signal("max", "bot", "entry")
     user_role_service = deps["user_role_service"]
     referral_service = deps["referral_service"]
     messenger_client = deps["messenger_client"]

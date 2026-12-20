@@ -40,3 +40,65 @@ groups:
           sum(rate(ugc_errors_total[3d])) by (job)
           /
           (sum(rate(ugc_http_requests_total[3d])) by (job) + 1)
+
+  # Diagnostics only. No new notifications until thresholds are approved.
+  - name: funnel
+    interval: 1m
+    rules:
+      - record: ugc:snapshot_ready
+        expr: |
+          (
+            (ugc_funnel_snapshot_ok == 1)
+            and on() (up{job="ugc-funnel"} == 1)
+            and on() (time() - ugc_funnel_cutoff_timestamp_seconds < 960)
+          ) or on() vector(0)
+      - record: ugc:monitor_ready
+        expr: |
+          (
+            (count(up{job="ugc-bot"} == 1) == 3)
+            and on() (up{job="ugc-instagram"} == 1)
+            and on() (ugc:snapshot_ready == 1)
+          ) * 0 + 1 or vector(0)
+      - record: ugc:technical_signals_30m
+        expr: |
+          (sum(increase(ugc_flow_events_total{outcome=~"error|unavailable|5xx|rate_limit"}[30m])) or vector(0))
+          + (sum(ugc_order_outcomes_15m{outcome=~"invoice_failed|invoice_unknown|browser_failed|browser_review"}) or vector(0))
+          + (sum(ugc_payment_oldest_seconds{state=~"pending|processing"} > bool 900) or vector(0))
+          and on() (ugc:monitor_ready == 1)
+      - record: ugc:entries_1h
+        expr: |
+          sum by(channel) (increase(ugc_flow_events_total{step="entry",outcome=~"attempt|2xx"}[1h]))
+      # Each bot process initializes its own entry counter before serving requests.
+      - record: ugc:healthy_bot_replicas_1h
+        expr: |
+          count by(channel) (
+            ugc_flow_events_total{job="ugc-bot",interface="bot",step="entry",outcome="attempt"}
+            and ugc_flow_events_total{job="ugc-bot",interface="bot",step="entry",outcome="attempt"} offset 1h
+            and on(job,instance) (min_over_time(up{job="ugc-bot"}[1h]) == 1)
+          )
+      - record: ugc:traffic_decline
+        expr: |
+          (
+            ugc:entries_1h
+            < 0.5 * (sum by(channel) (increase(ugc_flow_events_total{step="entry",outcome=~"attempt|2xx"}[1h] offset 24h)) >= 10)
+          ) * 0 + 1
+          and on(channel) (
+            (ugc:healthy_bot_replicas_1h{channel="telegram"} == 2)
+            or (ugc:healthy_bot_replicas_1h{channel="max"} == 1)
+          )
+          unless on(channel) (
+            sum by(channel) (increase(ugc_flow_events_total{outcome=~"error|unavailable|5xx|rate_limit"}[1h])) > 0
+            or sum by(channel) (increase(ugc_flow_events_total{step=~"delivery|entry",outcome="4xx"}[1h])) > 0
+          )
+      - record: ugc:verification_review
+        expr: |
+          (
+            sum by(channel) (ugc_funnel_unique{period="current",role="creator",step="expired"}) >= 5
+            and on(channel) (sum by(channel) (ugc_funnel_unique{period="current",role="creator",step="verified"}) == 0)
+          ) and on() (ugc:snapshot_ready == 1)
+            and on() (up{job="ugc-instagram"} == 1)
+      - record: ugc:order_paid_percent
+        expr: |
+          100 * sum(ugc_funnel_cohort{period="current",role="order",step="paid"})
+          / (sum(ugc_funnel_unique{period="current",role="order",step="billable"}) > 0)
+          and on() (ugc:snapshot_ready == 1)

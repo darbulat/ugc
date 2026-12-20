@@ -11,6 +11,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from ugc_bot.application.legacy_link_ports import validated_max_chat_id
 from ugc_bot.application.messenger.dto import Button
@@ -34,6 +35,7 @@ from ugc_bot.infrastructure.db.repositories.manager_applications import (
 from ugc_bot.infrastructure.messenger.max.client import MaxAPIError
 from ugc_bot.logging_setup import configure_logging
 from ugc_bot.manager_application_delivery import ManagerApplicationDelivery
+from ugc_bot.metrics.traffic import initialize, observe_http, signal
 from ugc_bot.readiness import readiness_response
 from ugc_bot.startup_logging import log_startup_info
 
@@ -122,7 +124,13 @@ async def lifespan(app: FastAPI):
     await app.state.container.dispose()
 
 
+initialize("instagram")
 app = FastAPI(title="Instagram Webhook", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def _http_metrics_middleware(request: Request, call_next):
+    return await observe_http(request, call_next, "instagram")
 
 
 @app.exception_handler(Exception)
@@ -155,6 +163,11 @@ def _verify_signature(payload: bytes, signature: str, app_secret: str) -> bool:
         app_secret.encode("utf-8"), payload, hashlib.sha256
     ).hexdigest()
     return hmac.compare_digest(computed, expected_signature)
+
+
+@app.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/health")
@@ -286,6 +299,7 @@ async def handle_webhook(
             manager_signature_verified=manager_signature_verified,
         )
     except Exception as exc:
+        signal("instagram", "webhook", "dispatch", "error")
         logger.exception("Error processing webhook events", exc_info=exc)
         # Return 200 with generic message to prevent Meta retries
         return {"status": "error", "message": "Internal error"}
@@ -735,15 +749,39 @@ async def _verify_manager_message(
             )
         else:
             verified = False
+        signal(
+            "instagram",
+            "webhook",
+            "manager_verify",
+            "verified" if verified else "unconfirmed",
+        )
         logger.info(
             "Manager Instagram verification checked",
             extra={"signature_verified": signed, "verified": verified},
         )
     except Exception as exc:
+        signal("instagram", "webhook", "manager_verify", "error")
         logger.warning(
             "Manager Instagram verification unavailable (%s)",
             type(exc).__name__,
         )
+
+
+def _verification_outcome(result: object) -> str:
+    if isinstance(result, VerificationSuccess | VerificationLinkSuccess):
+        return "verified"
+    if isinstance(result, VerificationApiUnavailable):
+        return "unavailable"
+    if isinstance(result, VerificationMismatch):
+        return "mismatch"
+    if isinstance(
+        result,
+        VerificationUnavailable
+        | VerificationLinkUnavailable
+        | VerificationLinkConflict,
+    ):
+        return "review"
+    return "unconfirmed"
 
 
 async def _process_single_messaging_event(
@@ -790,10 +828,17 @@ async def _process_single_messaging_event(
             code=text,
             admin_instagram_username=config.instagram.admin_instagram_username,
         )
+        signal(
+            "instagram",
+            "webhook",
+            "creator_verify",
+            _verification_outcome(result),
+        )
         await _dispatch_verification_result(
             result, verification_service, config
         )
     except Exception as exc:
+        signal("instagram", "webhook", "creator_processing", "error")
         logger.warning(
             "Error verifying code from Instagram webhook",
             extra={"sender_id": sender_id, "error": str(exc)},

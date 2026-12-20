@@ -1575,8 +1575,10 @@ async def test_pay_order_contact_price_not_configured(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("broken", [True, False])
 async def test_successful_payment_handler_confirmation_error_with_metrics(
     fake_tm: object,
+    broken: bool,
     user_repo,
     advertiser_repo,
     order_repo,
@@ -1595,6 +1597,8 @@ async def test_successful_payment_handler_confirmation_error_with_metrics(
 
         def record_payment_failed(self, order_id: str, reason: str) -> None:
             self.recorded.append({"order_id": order_id, "reason": reason})
+            if broken:
+                raise RuntimeError("metrics unavailable")
 
     class FailingPaymentService:
         def __init__(self, metrics_collector: FakeMetricsCollector) -> None:

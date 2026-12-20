@@ -114,7 +114,8 @@ async def test_register_advertiser_empty_brand() -> None:
 
 
 @pytest.mark.asyncio
-async def test_register_advertiser_records_metrics_when_enabled() -> None:
+@pytest.mark.parametrize("broken", [True, False])
+async def test_register_advertiser_records_metrics_when_enabled(broken) -> None:
     """Record metrics when collector is provided."""
 
     from unittest.mock import Mock
@@ -123,6 +124,8 @@ async def test_register_advertiser_records_metrics_when_enabled() -> None:
     advertiser_repo = InMemoryAdvertiserProfileRepository()
     user_id = await _seed_user(user_repo)
     metrics = Mock()
+    if broken:
+        metrics.record_advertiser_registration.side_effect = RuntimeError
 
     service = AdvertiserRegistrationService(
         user_repo=user_repo,
@@ -137,6 +140,7 @@ async def test_register_advertiser_records_metrics_when_enabled() -> None:
     )
 
     metrics.record_advertiser_registration.assert_called_once_with(str(user_id))
+    assert (await service.get_profile(user_id)).agreement_confirmed_at
 
 
 @pytest.mark.asyncio
@@ -513,6 +517,7 @@ async def test_confirm_advertiser_agreement_calls_referral_and_metrics() -> (
 
     mock_referral.create_binding_from_pending.assert_called_once()
     metrics.record_advertiser_registration.assert_called_once_with(str(user_id))
+    assert (await service.get_profile(user_id)).agreement_confirmed_at
 
 
 async def _seed_user_with_country(

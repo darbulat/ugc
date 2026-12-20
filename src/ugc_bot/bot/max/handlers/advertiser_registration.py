@@ -42,6 +42,7 @@ from ugc_bot.bot.telegram.validators import (
     validate_site_link,
 )
 from ugc_bot.config import AppConfig
+from ugc_bot.metrics.traffic import signal
 
 router = MaxRouter()
 logger = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ async def handle_role_advertiser_callback(
     incoming: IncomingCallback, deps: dict
 ) -> None:
     """Handle advertiser role selection via inline button."""
+    signal("max", "bot", "customer_role")
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )
@@ -195,6 +197,7 @@ async def handle_advertiser_start_callback(
     incoming: IncomingCallback, deps: dict
 ) -> None:
     """Handle 'Start' after advertiser role via inline button."""
+    signal("max", "bot", "customer_form")
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )

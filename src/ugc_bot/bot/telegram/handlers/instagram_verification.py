@@ -35,6 +35,7 @@ from ugc_bot.bot.telegram.navigation import NavigationMiddleware
 from ugc_bot.config import AppConfig
 from ugc_bot.domain.enums import MessengerType
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
+from ugc_bot.metrics.traffic import signal
 
 router = Router()
 _navigation = NavigationMiddleware("blogger")
@@ -120,6 +121,7 @@ async def start_verification(
     event_adapter: MessengerEventAdapter | None = None,
 ) -> None:
     """Start Instagram verification: instruction then code."""
+    signal("telegram", "bot", "code")
     messenger_client, event_adapter = resolve_messenger_dependencies(
         message, messenger_client, event_adapter
     )

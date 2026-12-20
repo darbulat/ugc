@@ -1,5 +1,6 @@
 """Service for blogger registration."""
 
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from typing import Any, Optional
@@ -356,9 +357,10 @@ class BloggerRegistrationService:
                 )
 
             if self.metrics_collector:
-                self.metrics_collector.record_blogger_registration(
-                    str(user.user_id)
-                )
+                with suppress(Exception):
+                    self.metrics_collector.record_blogger_registration(
+                        str(user.user_id)
+                    )
 
             return profile
 
@@ -584,9 +586,10 @@ class BloggerRegistrationService:
                 )
 
             if self.metrics_collector:
-                self.metrics_collector.record_blogger_registration(
-                    str(user.user_id)
-                )
+                with suppress(Exception):
+                    self.metrics_collector.record_blogger_registration(
+                        str(user.user_id)
+                    )
 
         await with_optional_tx(self.transaction_manager, _run)
 

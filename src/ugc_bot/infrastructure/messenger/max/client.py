@@ -20,6 +20,7 @@ from ugc_bot.infrastructure.messenger.telegram.offer_cover import (
     neutral_offer_cover,
     private_offer_cover,
 )
+from ugc_bot.metrics.traffic import signal
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,7 @@ class MaxMessengerClient(MessengerClient):
                 )
                 async with resp:
                     if resp.status == 429:
+                        signal("max", "api", "send", "rate_limit")
                         if attempts == 1:
                             raise MaxAPIError(429, "Rate limited")
                         retry_after = float(
@@ -151,6 +153,7 @@ class MaxMessengerClient(MessengerClient):
                         )
                         raise MaxUserBlockedError(text)
                     if resp.status >= 500:
+                        signal("max", "api", "send", "error")
                         last_body = await resp.text()
                         logger.error(
                             "Max API 5xx error %s: %s",
@@ -169,6 +172,7 @@ class MaxMessengerClient(MessengerClient):
                         raise MaxAPIError(resp.status, text)
                     return await resp.json()
             except aiohttp.ClientError as exc:
+                signal("max", "api", "send", "error")
                 last_exc = exc
                 logger.error(
                     "Max API network error (attempt %d): %s", attempt + 1, exc

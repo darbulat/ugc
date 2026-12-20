@@ -6,7 +6,6 @@ can receive updates via webhook (no polling conflict).
 
 import asyncio
 import logging
-import time
 from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
@@ -50,6 +49,12 @@ from ugc_bot.metrics.collector import (
     record_http_request,
     record_telegram_webhook_invalid,
     record_telegram_webhook_received,
+)
+from ugc_bot.metrics.traffic import (
+    initialize,
+    observe_http,
+    signal,
+    worker_slot,
 )
 from ugc_bot.miniapp.api import router as miniapp_api_router
 from ugc_bot.miniapp.website_legal_api import router as website_legal_router
@@ -207,6 +212,7 @@ async def _lifespan(app: FastAPI):
             await storage.close()
 
 
+initialize("telegram")
 app = FastAPI(title="Telegram Webhook", lifespan=_lifespan)
 
 app.include_router(miniapp_api_router, prefix="/miniapp")
@@ -223,27 +229,9 @@ if _miniapp_dir.is_dir():
 @app.middleware("http")
 async def _http_metrics_middleware(request: Request, call_next):
     """Record HTTP request metrics (RED method)."""
-    start = time.perf_counter()
-    status_code = 500
-    try:
-        response = await call_next(request)
-        status_code = response.status_code
-        return response
-    except HTTPException as exc:
-        status_code = exc.status_code
-        raise
-    except Exception:
-        status_code = 500
-        raise
-    finally:
-        duration = time.perf_counter() - start
-        path = request.url.path or "/"
-        record_http_request(
-            method=request.method,
-            path=path,
-            status_code=status_code,
-            duration_seconds=duration,
-        )
+    return await observe_http(
+        request, call_next, "telegram", record_http_request
+    )
 
 
 @app.exception_handler(Exception)
@@ -363,17 +351,20 @@ async def handle_webhook(
         data = await request.json()
     except Exception:
         logger.warning("Invalid JSON in webhook request")
-        record_telegram_webhook_invalid()
+        with suppress(Exception):
+            record_telegram_webhook_invalid()
         raise HTTPException(status_code=400, detail="Invalid JSON") from None
 
     try:
         update = Update.model_validate(data, context={"bot": bot})
     except Exception:
         logger.warning("Invalid Update payload")
-        record_telegram_webhook_invalid()
+        with suppress(Exception):
+            record_telegram_webhook_invalid()
         raise HTTPException(status_code=400, detail="Invalid update") from None
 
-    record_telegram_webhook_received()
+    with suppress(Exception):
+        record_telegram_webhook_received()
 
     semaphore = getattr(request.app.state, "webhook_semaphore", None)
     if semaphore is None:
@@ -393,10 +384,11 @@ async def handle_webhook(
 
     async def _process_update_safely() -> None:
         """Process webhook update with bounded concurrency and error logging."""
-        async with semaphore:
+        async with worker_slot(semaphore):
             try:
                 await dispatcher.feed_update(bot, update)
             except Exception:
+                signal("telegram", "bot", "dispatch", "error")
                 logger.exception(
                     "Error processing webhook update",
                     extra={"update_id": getattr(update, "update_id", None)},

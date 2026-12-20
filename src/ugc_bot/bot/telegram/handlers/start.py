@@ -52,6 +52,7 @@ from ugc_bot.config import AppConfig
 from ugc_bot.domain.entities import User
 from ugc_bot.domain.enums import UserStatus
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
+from ugc_bot.metrics.traffic import signal
 
 router = Router()
 START_DESTINATIONS = frozenset({"business", "blogger", "manager", "partner"})
@@ -181,6 +182,7 @@ async def start_command(
     transaction_manager=None,
 ) -> None:
     """Open a website destination or the standard /start menu."""
+    signal("telegram", "bot", "entry")
     messenger_client, event_adapter = resolve_messenger_dependencies(
         message, messenger_client, event_adapter
     )

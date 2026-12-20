@@ -10,4 +10,4 @@ docker run --rm --network none --read-only --cap-drop ALL \
   --mount "type=bind,src=$PWD/config/monitoring,dst=/rules,readonly" \
   --mount "type=bind,src=$PWD/tests/monitoring,dst=/tests,readonly" \
   --entrypoint /bin/promtool "$image" \
-  test rules /tests/telegram_webhook_alerts.test.yml
+  test rules /tests/telegram_webhook_alerts.test.yml /tests/funnel.test.yml

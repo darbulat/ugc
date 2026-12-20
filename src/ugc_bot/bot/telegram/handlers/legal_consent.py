@@ -19,6 +19,7 @@ from ugc_bot.bot.telegram.handlers.utils import resolve_messenger_dependencies
 from ugc_bot.domain.enums import MessengerType, UserStatus
 from ugc_bot.infrastructure.db.legal_evidence import REGISTRATION_VERSION
 from ugc_bot.legal import explicit_for, registration_allowed, registration_links
+from ugc_bot.metrics.traffic import signal
 
 PREFIX = "legal_reg:"
 CHOICE = "Даю согласие на обработку персональных данных"
@@ -207,6 +208,7 @@ async def grant_registration_consent(
     order_intake_service=None,
     client_followup_service=None,
 ):
+    signal("telegram", "bot", "consent")
     action = await _pending_action(callback, state)
     if action is None or not isinstance(callback.message, Message):
         return

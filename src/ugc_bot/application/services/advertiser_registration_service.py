@@ -1,5 +1,6 @@
 """Service for advertiser registration."""
 
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -94,9 +95,10 @@ class AdvertiserRegistrationService:
                 )
 
             if self.metrics_collector:
-                self.metrics_collector.record_advertiser_registration(
-                    str(user.user_id)
-                )
+                with suppress(Exception):
+                    self.metrics_collector.record_advertiser_registration(
+                        str(user.user_id)
+                    )
 
             return profile
 
@@ -206,9 +208,10 @@ class AdvertiserRegistrationService:
                 )
 
             if self.metrics_collector:
-                self.metrics_collector.record_advertiser_registration(
-                    str(user.user_id)
-                )
+                with suppress(Exception):
+                    self.metrics_collector.record_advertiser_registration(
+                        str(user.user_id)
+                    )
 
         await with_optional_tx(self.transaction_manager, _run)
 

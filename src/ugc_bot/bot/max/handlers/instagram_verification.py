@@ -16,6 +16,7 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     CALLBACK_PROFILE_CONFIRM_INSTAGRAM,
 )
 from ugc_bot.domain.enums import MessengerType, UserStatus
+from ugc_bot.metrics.traffic import signal
 
 router = MaxRouter()
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 )
 async def start_verification(incoming: IncomingMessage, deps: dict) -> None:
     """Start Instagram verification: send instruction then code."""
+    signal("max", "bot", "code")
     messenger_client = deps["messenger_client"]
     user_role_service: UserRoleService = deps["user_role_service"]
     profile_service: ProfileService = deps["profile_service"]

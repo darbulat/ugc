@@ -48,6 +48,7 @@ from ugc_bot.domain.manager_application import (
 from ugc_bot.infrastructure.messenger.telegram.client import (
     build_keyboard_markup,
 )
+from ugc_bot.metrics.traffic import signal
 
 router = Router()
 logger = logging.getLogger(__name__)
@@ -165,6 +166,7 @@ async def open_manager_application(
     manager_applications=None,
     messenger_client=None,
 ):
+    signal("telegram", "bot", "manager_form")
     if message.chat.type != "private":
         return
     user = await _user(user_role_service, message.from_user.id)

@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -13,6 +14,11 @@ from aiogram.client.session.middlewares.base import (
     NextRequestMiddlewareType,
 )
 from aiogram.dispatcher.flags import get_flag
+from aiogram.exceptions import (
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
 from aiogram.filters import CommandStart
 from aiogram.methods import (
     Response,
@@ -23,6 +29,12 @@ from aiogram.methods import (
 )
 from aiogram.methods.base import TelegramType
 from aiogram.types import Message, TelegramObject, Update
+
+from ugc_bot.metrics.collector import (
+    record_telegram_api_error,
+    record_telegram_rate_limit_hit,
+)
+from ugc_bot.metrics.traffic import signal
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +118,18 @@ class StartReplyLogging(BaseRequestMiddleware):
         bot: Bot,
         method: TelegramMethod[TelegramType],
     ) -> Response[TelegramType]:
-        response = await make_request(bot, method)
+        try:
+            response = await make_request(bot, method)
+        except TelegramRetryAfter:
+            signal("telegram", "api", "send", "rate_limit")
+            with suppress(Exception):
+                record_telegram_rate_limit_hit()
+            raise
+        except (TelegramServerError, TelegramNetworkError, TimeoutError):
+            signal("telegram", "api", "send", "error")
+            with suppress(Exception):
+                record_telegram_api_error()
+            raise
         trace = _current_start.get()
         if (
             trace is not None

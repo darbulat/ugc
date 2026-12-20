@@ -37,6 +37,15 @@ scrape_configs:
     metrics_path: /metrics
     scrape_interval: 15s
 
+  - job_name: ugc-instagram
+    static_configs:
+      - targets: ["instagram_webhook:8002"]
+
+  - job_name: ugc-funnel
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["funnel_metrics:9196"]
+
   - job_name: postgres
     static_configs:
       - targets:
