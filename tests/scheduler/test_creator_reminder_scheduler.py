@@ -5,14 +5,12 @@ import json
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
-from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from ugc_bot import creator_reminder_history as history_cli
 from ugc_bot import creator_reminder_scheduler as scheduler
 from ugc_bot.application.notice_delivery_ports import (
     DeliveryFailure,
@@ -20,7 +18,6 @@ from ugc_bot.application.notice_delivery_ports import (
     ReceiptCard,
 )
 from ugc_bot.config import RoleReminderConfig
-from ugc_bot.creator_reminder_history import read_history
 from ugc_bot.creator_reminder_scheduler import deliver, message_for, run_once
 from ugc_bot.infrastructure.db.repositories.creator_reminders import Reservation
 from ugc_bot.infrastructure.messenger.notice_receipts import (
@@ -109,40 +106,6 @@ async def test_never_retry_on_failure_or_ambiguous_receipt(result, outcome):
     send.assert_awaited_once()
 
 
-@pytest.fixture
-def journals():
-    users = [str(uuid4()) for _ in range(61)]
-    lines = []
-    for day, size in (("09", 61), ("15", 59)):
-        at = f"2026-12-{day}T08:00:00+00:00"
-        lines.extend(
-            json.dumps(
-                dict(event="result", at=at, recipient=uid, result="accepted")
-            )
-            for uid in users[:size]
-        )
-        lines.append(json.dumps(dict(event="send_finished", at=at)))
-    return users, lines
-
-
-def test_history_requires_both_complete_journals_and_matching_cohorts(journals):
-    users, lines = journals
-    history = read_history(lines)
-    assert sum(len(v) == 2 for v in history.values()) == 59
-    assert sum(len(v) == 1 for v in history.values()) == 2
-    for invalid in (
-        [],
-        lines[:-1],
-        lines[1:],
-        lines + lines,
-        [lines[0].replace("2026-12-09", "2026-12-10"), *lines[1:]],
-        [lines[0].replace("accepted", "unknown"), *lines[1:]],
-        [*lines[:-2], lines[-2].replace(users[58], str(uuid4())), lines[-1]],
-    ):
-        with pytest.raises(ValueError):
-            read_history(invalid)
-
-
 def fake_container(db):
     return SimpleNamespace(
         transaction_manager=SimpleNamespace(
@@ -153,59 +116,13 @@ def fake_container(db):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("apply", [False, True])
-async def test_history_preview_and_explicit_import(
-    monkeypatch, journals, capsys, apply
-):
-    users, lines = journals
-    db = AsyncMock()
-    db.scalar.return_value = 81
-    container = fake_container(db)
-    enroll = AsyncMock()
-    monkeypatch.setattr(history_cli, "load_config", lambda: None)
-    monkeypatch.setattr(history_cli, "Container", lambda _: container)
-    monkeypatch.setattr(history_cli, "enroll", enroll)
-    monkeypatch.setattr(history_cli.sys, "stdin", StringIO("\n".join(lines)))
-    await history_cli.main(apply)
-    assert json.loads(capsys.readouterr().out) == {
-        "pending_before": 81,
-        "applied": apply,
-    }
-    container.dispose.assert_awaited_once()
-    if apply:
-        enroll.assert_awaited_once()
-        session, imported, at = enroll.await_args.args
-        assert session is db and at.tzinfo is not None
-        assert set(map(str, imported)) == set(users)
-        assert sum(map(len, imported.values())) == 120
-    else:
-        enroll.assert_not_awaited()
-        assert str(db.execute.await_args.args[0]) == "SET TRANSACTION READ ONLY"
-
-
-@pytest.mark.asyncio
-async def test_partial_history_cannot_release_drafts(monkeypatch, journals):
-    _, lines = journals
-    monkeypatch.setattr(history_cli.sys, "stdin", StringIO(lines[0]))
-    monkeypatch.setattr(history_cli, "load_config", lambda: pytest.fail("DB"))
-    with pytest.raises(SystemExit, match="Invalid reminder journals"):
-        await history_cli.main(True)
-
-
-@pytest.mark.asyncio
-async def test_no_database_prevents_delivery_and_import(monkeypatch, journals):
-    _, lines = journals
+async def test_no_database_prevents_preview_and_delivery(monkeypatch):
     container = SimpleNamespace(transaction_manager=None, dispose=AsyncMock())
-    for module in (history_cli, scheduler):
-        monkeypatch.setattr(module, "Container", lambda _: container)
-    monkeypatch.setattr(history_cli, "load_config", lambda: None)
-    monkeypatch.setattr(history_cli.sys, "stdin", StringIO("\n".join(lines)))
-    with pytest.raises(RuntimeError, match="Database unavailable"):
-        await history_cli.main(True)
+    monkeypatch.setattr(scheduler, "Container", lambda _: container)
     with pytest.raises(RuntimeError, match="Database unavailable"):
         await scheduler.preview(None)
+    container.dispose.assert_awaited_once()
     await scheduler.run_enabled(None, container, None)
-    assert container.dispose.await_count == 2
 
 
 def pilot_config(monkeypatch, rows):

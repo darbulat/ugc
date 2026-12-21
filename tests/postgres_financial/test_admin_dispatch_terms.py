@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from tests.helpers.factories import (
@@ -121,10 +121,12 @@ async def test_country_and_barter_correction_keeps_payment_and_original_intake(
     async with transactions.transaction() as session:
         await session.execute(
             ORDER_DISPATCH_CITY_OVERRIDES.insert().values(
-                order_id=order_id, city="Казань", reason="Historical correction"
+                order_id=order_id, city="Москва", reason="Historical correction"
             )
         )
         row = await session.get(OrderModel, order_id)
+        # A retired override must not replace the exact city in the brief.
+        await session.run_sync(check_location, row, creator_ids[0])
         with pytest.raises(ValueError, match="creator_outside_geography"):
             await session.run_sync(check_location, row, creator_ids[1])
     assert await dispatcher.count_eligible_bloggers(order_id) == 1
@@ -159,11 +161,11 @@ async def test_country_and_barter_correction_keeps_payment_and_original_intake(
             await session.run_sync(check_location, row, creator_ids[2])
         assert (
             await session.scalar(
-                ORDER_DISPATCH_CITY_OVERRIDES.select().where(
+                select(ORDER_DISPATCH_CITY_OVERRIDES.c.city).where(
                     ORDER_DISPATCH_CITY_OVERRIDES.c.order_id == order_id
                 )
             )
-            == order_id
+            == "Москва"
         )
     assert await intake.create(requested) == original
     assert await repos["payment_repo"].get_by_order(order_id) == payment_before

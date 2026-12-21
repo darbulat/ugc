@@ -1,7 +1,5 @@
 """Extra cities are opt-in. The home point stays on the profile."""
 
-from datetime import datetime, timezone
-
 import sqlalchemy as sa
 from geoalchemy2.functions import ST_Intersects
 
@@ -15,7 +13,6 @@ from ugc_bot.infrastructure.db.base import Base
 from ugc_bot.infrastructure.db.models import BloggerProfileModel as Profile
 from ugc_bot.infrastructure.db.order_intake_models import (
     INTAKE_RECEIPTS,
-    ORDER_DISPATCH_CITY_OVERRIDES,
     ORDER_DISPATCH_GEOGRAPHY_EDITS,
 )
 
@@ -40,18 +37,15 @@ CITIES = sa.Table(
 def dispatch_filters(order_id, *, for_update=False):
     """Only exact city and platforms live outside the current order."""
     receipt = INTAKE_RECEIPTS
-    legacy = ORDER_DISPATCH_CITY_OVERRIDES
     edits = ORDER_DISPATCH_GEOGRAPHY_EDITS
     targeting = receipt.c.result["targeting"]
     statement = (
         sa.select(
             targeting["city"],
             targeting["platforms"],
-            legacy.c.city,
             edits.c.order_id,
         )
         .select_from(receipt)
-        .outerjoin(legacy, legacy.c.order_id == receipt.c.order_id)
         .outerjoin(edits, edits.c.order_id == receipt.c.order_id)
         .where(receipt.c.order_id == order_id)
     )
@@ -59,14 +53,10 @@ def dispatch_filters(order_id, *, for_update=False):
 
 
 def saved_filters(row, required_city=None):
-    city, platforms, legacy_city, edited = (
-        row if row is not None else (None, (), None, None)
-    )
-    # A saved geography edit supersedes both historical sources permanently.
+    city, platforms, edited = row if row is not None else (None, (), None)
+    # A saved edit replaces the exact city but keeps the original platforms.
     if edited is not None:
         city = None
-    elif legacy_city is not None:
-        city = legacy_city
     criteria = OrderTargeting(city=city, platforms=tuple(platforms or ()))
     if required_city is not None and (
         criteria.city is None
@@ -104,13 +94,6 @@ def matches_area(area):
         sa.exists().where(
             CITIES.c.user_id == Profile.user_id, ST_Intersects(point, area)
         ),
-    )
-
-
-def current_order(order):
-    at = order.created_at
-    return at.replace(tzinfo=at.tzinfo or timezone.utc) >= datetime(
-        2026, 11, 30, 21, tzinfo=timezone.utc
     )
 
 

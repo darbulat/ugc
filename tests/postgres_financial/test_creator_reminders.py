@@ -17,7 +17,6 @@ from tests.helpers.financial_environment import isolated_financial_database
 from ugc_bot import creator_reminder_scheduler as scheduler
 from ugc_bot.admin.creator_base import creator_base_counts, creator_base_filter
 from ugc_bot.application.notice_delivery_ports import DeliveryReceipt
-from ugc_bot.creator_reminder_history import enroll
 from ugc_bot.domain.enums import (
     AudienceGender,
     AuditAction,
@@ -90,7 +89,7 @@ def sessions(engine):
 
 
 @pytest.mark.asyncio
-async def test_migration_protects_old_drafts_and_history_is_idempotent(
+async def test_migration_protects_old_drafts_and_saved_history_limits_sends(
     financial_pg_engine,
 ):
     migration = import_module(
@@ -127,13 +126,32 @@ async def test_migration_protects_old_drafts_and_history_is_idempotent(
                 assert not await repo.candidates(
                     db, now + timedelta(days=2), True
                 )
-                history = {
-                    two: [now - timedelta(days=6), now],
-                    one: [now - timedelta(days=6)],
-                    completed: [now - timedelta(days=6)],
-                }
-                await enroll(db, history, now)
-                await enroll(db, history, now + timedelta(days=2))
+                # Simulate the persisted history of a restored database.
+                h = REMINDERS.c
+                first = now - timedelta(days=6)
+                await db.execute(
+                    REMINDERS.update()
+                    .where(h.user_id.in_([fresh, one, two]))
+                    .values(history_pending=False, started_at=now)
+                )
+                await db.execute(
+                    REMINDERS.update()
+                    .where(h.user_id.in_([one, two]))
+                    .values(first_at=first, first_state="accepted")
+                )
+                await db.execute(
+                    REMINDERS.update()
+                    .where(h.user_id == two)
+                    .values(second_at=now, second_state="accepted")
+                )
+                await db.execute(
+                    REMINDERS.insert().values(
+                        user_id=completed,
+                        started_at=now,
+                        first_at=first,
+                        first_state="accepted",
+                    )
+                )
                 counts = await creator_base_counts(
                     db, "all", ZoneInfo("Europe/Moscow")
                 )
@@ -152,6 +170,17 @@ async def test_migration_protects_old_drafts_and_history_is_idempotent(
                         db, now + timedelta(days=5), True
                     )
                 } == {fresh, one}
+                assert (
+                    await repo.reserve(db, two, now + timedelta(days=6), True)
+                    is None
+                )
+                assert (
+                    await db.execute(
+                        sa.select(h.first_at, h.second_at).where(
+                            h.user_id == two
+                        )
+                    )
+                ).one() == (first, now)
         finally:
             await factory.kw["bind"].dispose()
         with engine.begin() as db:
