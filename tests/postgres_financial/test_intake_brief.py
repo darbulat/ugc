@@ -121,16 +121,68 @@ async def test_paid_city_activation_keeps_creator_without_coordinates(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("use_override", [False, True])
-async def test_paid_brief_replay_and_actual_city_platform_matching(
-    intake_env, use_override
-):
+async def test_archived_city_cannot_authorize_unresolved_geography(intake_env):
+    from ugc_bot.infrastructure.db.models import OrderModel
+    from ugc_bot.infrastructure.db.work_cities import check_location
+
     env = intake_env
-    # The PostgreSQL fixture retains creators between parameter cases.
-    city = "Зеленодольск" if use_override else "Новый Орёл"
-    place = {"geography" if use_override else "city": city}
+    city = "Зеленодольск"
+    requested = command(env, targeting=OrderTargeting(geography=city))
+    intake = service(env)
+    intake.orders.geocoder = SimpleNamespace(
+        get_multipolygon_wkt_for_queries=AsyncMock(
+            return_value="MULTIPOLYGON(((0 0, 3 0, 3 3, 0 3, 0 0)))"
+        )
+    )
+    result = await intake.create(requested)
+    tm = env["container"].transaction_manager
+    dispatcher = env["container"].build_offer_dispatch_service()
+    creator = await create_test_user(
+        env["repos"]["user_repo"],
+        external_id=str(uuid4().int % 10**12 + 1),
+        country="ru",
+    )
+    await create_test_blogger_profile(
+        env["repos"]["blogger_repo"],
+        creator.user_id,
+        city=city,
+        instagram_url="https://instagram.com/" + creator.user_id.hex,
+    )
+    async with tm.transaction() as db:
+        order = await db.get(OrderModel, result.order_id)
+        order.location_geometry = None
+    with pytest.raises(OrderGeographyUnavailableError):
+        await dispatcher.count_eligible_bloggers(result.order_id)
+    async with tm.transaction() as db:
+        await db.execute(
+            ORDER_DISPATCH_CITY_OVERRIDES.insert().values(
+                order_id=result.order_id,
+                city=city,
+                reason="Historical correction",
+            )
+        )
+    assert await intake.create(requested) == result
+    assert result.targeting["city"] is None
+    with pytest.raises(OrderGeographyUnavailableError):
+        await dispatcher.count_eligible_bloggers(result.order_id)
+    async with tm.transaction() as db:
+        order = await db.get(OrderModel, result.order_id)
+        assert (
+            await env["repos"]["order_intake_repo"].exact_city_for_order(
+                result.order_id, session=db, for_update=True
+            )
+            is None
+        )
+        with pytest.raises(ValueError, match="creator_outside_geography"):
+            await db.run_sync(check_location, order, creator.user_id)
+
+
+@pytest.mark.asyncio
+async def test_paid_brief_replay_and_actual_city_platform_matching(intake_env):
+    env = intake_env
+    city = "Новый Орёл"
     target = OrderTargeting(
-        **place,
+        city=city,
         platforms=("youtube",),
         content_usage="Вертикальное видео 30 секунд",
         brief_link="https://example.com/detailed-brief",
@@ -142,12 +194,6 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
         order_type=OrderType.UGC_PLUS_PLACEMENT,
     )
     intake = service(env)
-    if use_override:
-        intake.orders.geocoder = SimpleNamespace(
-            get_multipolygon_wkt_for_queries=AsyncMock(
-                return_value="MULTIPOLYGON(((0 0, 3 0, 3 3, 0 3, 0 0)))"
-            )
-        )
     result = await intake.create(requested)
     assert await intake.create(requested) == result
     assert result.targeting["platforms"] == ["youtube"]
@@ -159,7 +205,7 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
     assert saved.brief_link == target.brief_link and saved.filter_by_placement
     ids = []
     for profile_city, platform in [
-        (city if use_override else "  НОВЫЙ   орел  ", "youtube"),
+        ("  НОВЫЙ   орел  ", "youtube"),
         ("Казань", "youtube"),
         (city, "tiktok"),
     ]:
@@ -192,28 +238,6 @@ async def test_paid_brief_replay_and_actual_city_platform_matching(
         ids.append(user.user_id)
     tm = env["container"].transaction_manager
     dispatcher = env["container"].build_offer_dispatch_service()
-    if use_override:
-        # Recreate a historical order with unresolved geography.
-        async with tm.transaction() as db:
-            await db.execute(
-                text(
-                    "UPDATE orders SET location_geometry = NULL "
-                    "WHERE order_id = :id"
-                ),
-                {"id": result.order_id},
-            )
-        with pytest.raises(OrderGeographyUnavailableError):
-            await dispatcher.count_eligible_bloggers(result.order_id)
-        async with tm.transaction() as db:
-            await db.execute(
-                ORDER_DISPATCH_CITY_OVERRIDES.insert().values(
-                    order_id=result.order_id,
-                    city=city,
-                    reason="Manual correction",
-                )
-            )
-        assert await intake.create(requested) == result
-        assert result.targeting["city"] is None
     async with tm.transaction() as db:
         assert (
             await env["repos"]["order_intake_repo"].filter_candidates(
