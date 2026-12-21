@@ -41,7 +41,10 @@ class Reservation:
 
 def _invitations(at):
     """One current invitation per creator, including personal work links."""
-    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
+    from ugc_bot.infrastructure.db.admin_markers import (
+        is_test_order,
+        order_archived,
+    )
     from ugc_bot.infrastructure.db.creator_invite_models import INVITES
     from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
     from ugc_bot.infrastructure.db.invite_handoff_models import (
@@ -97,7 +100,7 @@ def _invitations(at):
             s.opened_at > cutoff,
             O.advertiser_id != s.user_id,
             O.dispatch_stopped.is_(False),
-            ~_is_test_order(),
+            ~is_test_order(),
             ~order_archived(),
             sa.or_(
                 O.status == "active",

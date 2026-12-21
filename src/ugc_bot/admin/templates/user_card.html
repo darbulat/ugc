@@ -42,6 +42,17 @@
       </div>
       <span class="people-pill{% if user.status_label|default(user.status) == 'active' %} people-pill--active{% elif user.status_label|default(user.status) == 'bot_blocked' %} people-pill--alert{% endif %}">{{ user_status_labels.get(user.status_label|default(user.status), user.status) }}</span>
     </header>
+    {% if user.status != 'deleted' %}
+    <details class="people-panel" id="service-account">
+      <summary>{{ 'Служебный аккаунт' if user.is_service else 'Обычный аккаунт' }} · Изменить отметку</summary>
+      <p>Служебный аккаунт не входит в число менеджеров на дашборде. Его заказы без отметки попадают на проверку. До решения по заказу напоминания об оплате приостановлены.</p>
+      <p>При снятии отметки напоминания возобновятся по общим правилам. Решения по отдельным заказам сохранятся.</p>
+      <form method="post" action="{{ request.url_for('admin_service_account', user_id=user.user_id) }}">
+        <input type="hidden" name="csrf_token" value="{{ admin_action_token(request) }}">
+        <button type="submit" name="operation" value="{{ 'unmark' if user.is_service else 'mark' }}">{{ 'Снять служебную отметку' if user.is_service else 'Отметить аккаунт как служебный' }}</button>
+      </form>
+    </details>
+    {% endif %}
     {% if contact_history %}
     <section class="people-panel" id="contact-history" style="overflow-wrap:anywhere">
       <h2>История связи и отзывов</h2>

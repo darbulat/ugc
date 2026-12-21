@@ -19,7 +19,7 @@ from sqlalchemy import (
     union,
     update,
 )
-from sqlalchemy.orm import InstrumentedAttribute, Session
+from sqlalchemy.orm import Session
 from sqlalchemy.sql import ColumnElement
 
 from ugc_bot.admin.complaints import OPEN_COMPLAINT_STATUSES
@@ -38,6 +38,16 @@ from ugc_bot.domain.enums import (
     OrderStatus,
     PaymentStatus,
     UserStatus,
+)
+from ugc_bot.infrastructure.db.admin_markers import (
+    ARCHIVE_ENTITY,
+    TEST_ORDER_ENTITY,
+    is_service_account,
+    is_test_order,
+    latest_event,
+    order_archived,
+    order_test_decision,
+    record_flag,
 )
 from ugc_bot.infrastructure.db.checkout_models import CHECKOUTS, INBOX
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
@@ -77,23 +87,8 @@ _CLOSURE_REASON_LABELS = {
     ),
 }
 _VISIBILITY_ENTITY = "order_worklist_visibility"
-_TEST_ORDER_ENTITY = "order_test_marker"
 _CLOSURE_REASON_ENTITY = "order_closure_reason"
-_TEST_ACCOUNT_NAMES = (
-    "булат",
-    "эмилий",
-    "камиль",
-    "kamil_kahan",
-    "usemycontent",
-    "oneday_support",
-)
-_TEST_ACCOUNT_ALIASES = frozenset(
-    variant
-    for name in _TEST_ACCOUNT_NAMES
-    for variant in (name, name.title(), name.upper())
-)
 TEST_REVIEW_GROUP = "check-test"
-_ARCHIVE_ENTITY = "order_worklist_archive"
 UNPAID_GROUP = "unpaid"
 MANAGER_ASSIGNMENT_GROUPS = ("work", UNPAID_GROUP, "all", "test")
 _MANAGER_ASSIGNMENT_ENTITY = "order_manager_assignment"
@@ -146,46 +141,21 @@ def active_order_closure_hint(order, can_close):
     return "По заказу есть запись об оплате. Быстрое закрытие недоступно."
 
 
-def _order_test_marker():
-    return (
-        _latest_worklist_event(OrderModel.order_id, _TEST_ORDER_ENTITY)
-        .with_only_columns(AuditLogModel.new_values["test"].as_boolean())
-        .correlate(OrderModel)
-        .scalar_subquery()
-    )
-
-
-def _is_test_order():
-    return _order_test_marker().is_(True)
-
-
 def order_test_candidate():
-    # Match whole account names to avoid flagging similar names and brands.
-    account = UserModel.__table__.alias("test_candidate_account")
-    profile = AdvertiserProfileModel.__table__.alias("test_candidate_profile")
-    aliases = [
-        func.lower(func.ltrim(func.trim(field), "@")).in_(_TEST_ACCOUNT_ALIASES)
-        for field in (account.c.username, account.c.telegram, profile.c.brand)
-    ]
-    return _order_test_marker().is_(None) & (
-        select(account.c.user_id)
-        .select_from(
-            account.outerjoin(profile, profile.c.user_id == account.c.user_id)
-        )
-        .where(account.c.user_id == OrderModel.advertiser_id, or_(*aliases))
-        .correlate(OrderModel)
-        .exists()
+    # An explicit order decision always wins over the account flag.
+    return order_test_decision().is_(None) & is_service_account(
+        OrderModel.advertiser_id
     )
 
 
 def business_order_conditions():
-    return (*worklist_conditions("all", ""), ~_is_test_order())
+    return (*worklist_conditions("all", ""), ~is_test_order())
 
 
 def order_deletion_blocker(*, postgresql: bool):
     """Return the first reason the guarded test deletion would refuse."""
     checks = [
-        (~_is_test_order(), "Заказ не отмечен как служебный"),
+        (~is_test_order(), "Заказ не отмечен как служебный"),
         *((_order_has(table), label) for table, label in _ORDER_ACTIVITY),
         (_order_has(INBOX), "Есть событие оплаты"),
         (
@@ -218,30 +188,6 @@ def order_deletion_blocker(*, postgresql: bool):
     return case(*checks)
 
 
-def _latest_worklist_event(
-    order_id: UUID | InstrumentedAttribute[UUID], entity: str
-):
-    return (
-        select(AuditLogModel)
-        .where(
-            AuditLogModel.entity_type == entity,
-            AuditLogModel.entity_id == order_id,
-        )
-        .order_by(AuditLogModel.changed_at.desc(), AuditLogModel.id.desc())
-        .limit(1)
-    )
-
-
-def order_archived():
-    return (
-        _latest_worklist_event(OrderModel.order_id, _ARCHIVE_ENTITY)
-        .with_only_columns(AuditLogModel.new_values["archived"].as_boolean())
-        .correlate(OrderModel)
-        .scalar_subquery()
-        .is_(True)
-    )
-
-
 def _has_order_payment():
     return (
         select(PaymentModel.payment_id)
@@ -263,14 +209,14 @@ def aging_unpaid_condition(now: datetime, hours: int):
         (OrderModel.status == OrderStatus.NEW)
         & (OrderModel.created_at <= now - timedelta(hours=hours))
         & ~_has_order_payment()
-        & ~_is_test_order()
+        & ~is_test_order()
         & ~order_test_candidate()
     )
 
 
 def order_visibility():
     return (
-        _latest_worklist_event(OrderModel.order_id, _VISIBILITY_ENTITY)
+        latest_event(OrderModel.order_id, _VISIBILITY_ENTITY)
         .with_only_columns(AuditLogModel.new_values["visible"].as_boolean())
         .correlate(OrderModel)
         .scalar_subquery()
@@ -296,13 +242,13 @@ def worklist_conditions(group: str, status: str, *, admin_list: bool = False):
     if group == "test":
         return [
             OrderModel.status != OrderStatus.DELETED,
-            _is_test_order(),
+            is_test_order(),
             *scope,
         ]
 
     conditions = [OrderModel.status != OrderStatus.DELETED, ~hidden, *scope]
     if group != "all":
-        conditions.append(~_is_test_order())
+        conditions.append(~is_test_order())
     if group == "closed":
         conditions.append(OrderModel.status == OrderStatus.CLOSED)
     elif group != "all":
@@ -542,7 +488,7 @@ def worklist_row_details(
             AdvertiserProfileModel.brand,
             can_close_order().label("can_close"),
             _can_hide().label("can_hide"),
-            _is_test_order().label("is_test"),
+            is_test_order().label("is_test"),
             order_test_candidate().label("test_candidate"),
             order_requires_closure_reason(
                 postgresql=session.get_bind().dialect.name == "postgresql"
@@ -598,19 +544,14 @@ def _mark_test_order(
     *,
     confirming_real: bool = False,
 ) -> str:
-    was_marked = session.scalar(
-        select(_order_test_marker()).where(OrderModel.order_id == order_id)
+    record_flag(
+        session,
+        order_id,
+        TEST_ORDER_ENTITY,
+        "test",
+        marked,
+        record_initial_false=confirming_real,
     )
-    if (was_marked if confirming_real else bool(was_marked)) != marked:
-        session.add(
-            AuditLogModel(
-                entity_type=_TEST_ORDER_ENTITY,
-                entity_id=order_id,
-                action=AuditAction.UPDATE,
-                old_values={"test": bool(was_marked)},
-                new_values={"test": marked},
-            )
-        )
     return (
         "Заказ отмечен как служебный." if marked else "Служебная отметка снята."
     )
@@ -642,36 +583,6 @@ def _delete_test_order(session: Session, order: OrderModel) -> str:
     return "Служебный заказ удалён."
 
 
-def _record_worklist_flag(
-    session: Session, order_id: UUID, entity: str, key: str, value: bool
-) -> None:
-    previous = session.scalar(_latest_worklist_event(order_id, entity))
-    before = (
-        previous.new_values.get(key, key == "visible")
-        if previous
-        else key == "visible"
-    )
-    if before == value:
-        return
-    changed_at = datetime.now(timezone.utc)
-    if previous is not None:
-        # Preserve event ordering when application clocks differ.
-        last_change = previous.changed_at
-        if last_change.tzinfo is None:
-            last_change = last_change.replace(tzinfo=timezone.utc)
-        changed_at = max(changed_at, last_change + timedelta(microseconds=1))
-    session.add(
-        AuditLogModel(
-            entity_type=entity,
-            entity_id=order_id,
-            action=AuditAction.UPDATE,
-            old_values={key: before},
-            new_values={key: value},
-            changed_at=changed_at,
-        )
-    )
-
-
 def _set_order_visibility(
     session: Session, order_id: UUID, visible: bool
 ) -> str:
@@ -679,9 +590,7 @@ def _set_order_visibility(
         select(_can_hide()).where(OrderModel.order_id == order_id)
     ):
         return "Заказ уже в работе или связан с оплатой. Скрытие недоступно."
-    _record_worklist_flag(
-        session, order_id, _VISIBILITY_ENTITY, "visible", visible
-    )
+    record_flag(session, order_id, _VISIBILITY_ENTITY, "visible", visible)
     return "Заказ возвращён в список." if visible else "Заказ убран из списка."
 
 
@@ -794,7 +703,7 @@ def assign_worklist_manager(
         return ManagerChange("Для назначения нужен активный аккаунт в боте.")
 
     order = session.get(OrderModel, order_id, with_for_update=True)
-    eligible_order = select(_is_test_order()).where(
+    eligible_order = select(is_test_order()).where(
         OrderModel.order_id == order_id,
         OrderModel.status != OrderStatus.CLOSED,
         *worklist_conditions("all", "", admin_list=True),
@@ -1033,9 +942,7 @@ def change_order_worklist(
         return _set_order_visibility(session, order_id, operation == "restore")
     if operation in {"archive-order", "restore-archived"}:
         archived = operation == "archive-order"
-        _record_worklist_flag(
-            session, order_id, _ARCHIVE_ENTITY, "archived", archived
-        )
+        record_flag(session, order_id, ARCHIVE_ENTITY, "archived", archived)
         return (
             "Заказ удалён из списка. Его можно вернуть из вкладки «Удалённые»."
             if archived

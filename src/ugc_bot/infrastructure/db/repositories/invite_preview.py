@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import and_, func, select
 
 from ugc_bot.domain.creator_invites import instagram_handle
+from ugc_bot.infrastructure.db.admin_markers import order_test_marker
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
 from ugc_bot.infrastructure.db.models import (
     AuditLogModel,
@@ -20,14 +21,8 @@ PREVIEW_CONSENT = "telegram_preview"
 
 def preview_order():
     marker = (
-        select(AuditLogModel.new_values)
-        .where(
-            AuditLogModel.entity_type == "order_test_marker",
-            AuditLogModel.entity_id == OrderModel.order_id,
-        )
-        .order_by(AuditLogModel.changed_at.desc(), AuditLogModel.id.desc())
-        .limit(1)
-        .correlate(OrderModel)
+        order_test_marker()
+        .with_only_columns(AuditLogModel.new_values)
         .scalar_subquery()
     )
     return and_(

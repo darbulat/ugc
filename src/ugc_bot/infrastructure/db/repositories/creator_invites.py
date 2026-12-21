@@ -80,7 +80,10 @@ def _pending_invite(order_id, at):
 
 def inviting_order(at):
     """A stopped private rehearsal is never a paid invitation."""
-    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
+    from ugc_bot.infrastructure.db.admin_markers import (
+        is_test_order,
+        order_archived,
+    )
 
     return and_(
         OrderModel.status == OrderStatus.ACTIVE,
@@ -91,7 +94,7 @@ def inviting_order(at):
                 OrderModel.financial_version.is_not(None),
                 OrderModel.complimentary.is_(False),
                 OrderModel.dispatch_stopped.is_(False),
-                ~_is_test_order(),
+                ~is_test_order(),
                 or_(
                     OrderModel.offer_reserve_until.is_(None),
                     OrderModel.offer_reserve_until > at,

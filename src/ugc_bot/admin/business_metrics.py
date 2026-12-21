@@ -23,6 +23,7 @@ from ugc_bot.domain.enums import (
     PaymentStatus,
     UserStatus,
 )
+from ugc_bot.infrastructure.db.admin_markers import is_service_account
 from ugc_bot.infrastructure.db.collaboration_models import (
     CollaborationEventModel,
     CollaborationModel,
@@ -45,11 +46,6 @@ from ugc_bot.infrastructure.db.order_bank_transfers import (
     BANK_TRANSFERS,
     FIRST_ORDER,
 )
-
-# These are the shop's own requester accounts for orders launched before the
-# admin workflow began recording complimentary activations.
-_ADMIN_ORDER_ACCOUNTS = ("kamil_bakhteev", "usemycontent")
-_TEST_MANAGER_HANDLES = ("oneday_support",)
 
 
 def bank_date():
@@ -177,9 +173,6 @@ async def count_managers(session: AsyncSession) -> int:
         )
         .exists()
     )
-    handle = func.lower(
-        func.ltrim(func.trim(func.coalesce(UserModel.telegram, "")), "@")
-    )
     return int(
         await session.scalar(
             select(func.count())
@@ -187,7 +180,7 @@ async def count_managers(session: AsyncSession) -> int:
             .where(
                 UserModel.status != UserStatus.DELETED,
                 UserModel.admin.is_(False),
-                handle.not_in(_TEST_MANAGER_HANDLES),
+                ~is_service_account(UserModel.user_id),
                 or_(approved, ~applications.exists() & assigned),
             )
         )
@@ -287,25 +280,6 @@ async def creator_metrics(
     return dict(stats._mapping) if stats else {}
 
 
-def _admin_requester_handle():
-    telegram = func.lower(func.ltrim(func.trim(UserModel.telegram), "@"))
-    username = func.lower(func.ltrim(func.trim(UserModel.username), "@"))
-    return (
-        select(
-            case(
-                (telegram.in_(_ADMIN_ORDER_ACCOUNTS), telegram),
-                (username.in_(_ADMIN_ORDER_ACCOUNTS), username),
-            )
-        )
-        .where(
-            UserModel.user_id == OrderModel.advertiser_id,
-            UserModel.admin.is_(True),
-        )
-        .correlate(OrderModel)
-        .scalar_subquery()
-    )
-
-
 def _first_dispatch_at():
     return (
         select(func.min(OfferDispatchModel.created_at))
@@ -315,7 +289,16 @@ def _first_dispatch_at():
     )
 
 
-def _legacy_admin_launch(handle, first_dispatch):
+def _legacy_admin_launch(first_dispatch):
+    admin_requester = (
+        select(UserModel.user_id)
+        .where(
+            UserModel.user_id == OrderModel.advertiser_id,
+            UserModel.admin.is_(True),
+        )
+        .correlate(OrderModel)
+        .exists()
+    )
     has_payment = (
         select(PaymentModel.payment_id)
         .where(PaymentModel.order_id == OrderModel.order_id)
@@ -325,7 +308,7 @@ def _legacy_admin_launch(handle, first_dispatch):
     return and_(
         OrderModel.financial_version.is_(None),
         OrderModel.status.in_((OrderStatus.ACTIVE, OrderStatus.CLOSED)),
-        handle.is_not(None),
+        admin_requester,
         ~has_payment,
         first_dispatch.is_not(None),
     )
@@ -334,7 +317,6 @@ def _legacy_admin_launch(handle, first_dispatch):
 async def admin_launches(
     session: AsyncSession, start: datetime, end: datetime
 ) -> list[tuple[str | None, int]]:
-    handle = _admin_requester_handle()
     first_dispatch = _first_dispatch_at()
     activation_at = (
         select(func.min(AuditLogModel.changed_at))
@@ -349,16 +331,21 @@ async def admin_launches(
     launched_at = func.coalesce(
         activation_at, first_dispatch, OrderModel.created_at
     )
-    account = handle.label("account")
+    # A handle is only a display label. Some admins use MAX without Telegram.
+    telegram = func.lower(func.ltrim(func.trim(UserModel.telegram), "@"))
+    account = case(
+        (UserModel.admin.is_(True), func.nullif(telegram, ""))
+    ).label("account")
     query = (
         select(account, func.count().label("orders"))
         .select_from(OrderModel)
+        .outerjoin(UserModel, UserModel.user_id == OrderModel.advertiser_id)
         .where(
             *business_order_conditions(),
             ~_has_receipt(),
             or_(
                 OrderModel.complimentary.is_(True),
-                _legacy_admin_launch(handle, first_dispatch),
+                _legacy_admin_launch(first_dispatch),
             ),
             launched_at >= start,
             launched_at < end,
@@ -528,9 +515,7 @@ def _customer_application_conditions():
         _has_receipt()
         | (
             OrderModel.complimentary.is_(False)
-            & ~_legacy_admin_launch(
-                _admin_requester_handle(), _first_dispatch_at()
-            )
+            & ~_legacy_admin_launch(_first_dispatch_at())
         ),
     )
 
