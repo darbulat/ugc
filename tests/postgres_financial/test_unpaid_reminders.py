@@ -16,6 +16,7 @@ from ugc_bot.admin.order_worklist import change_order_worklist
 from ugc_bot.application.notice_delivery_ports import DeliveryFailure
 from ugc_bot.config import load_config
 from ugc_bot.domain.enums import AuditAction, OrderStatus, PaymentStatus
+from ugc_bot.infrastructure.db.admin_markers import set_service_account
 from ugc_bot.infrastructure.db.customer_workflow_models import JOBS, SERIES
 from ugc_bot.infrastructure.db.models import (
     AdvertiserProfileModel,
@@ -344,7 +345,7 @@ async def test_order_reminders_wait_for_test_review(financial_pg_engine):
     with Session(financial_pg_engine) as session, session.begin():
         user = UserModel(
             user_id=uuid4(),
-            username="Камиль",
+            username="Synthetic customer",
             telegram_id="12100",
             messenger_type="telegram",
             status="active",
@@ -372,6 +373,13 @@ async def test_order_reminders_wait_for_test_review(financial_pg_engine):
         financial_pg_engine.url.render_as_string(hide_password=False)
     )
     try:
+        async with factory() as session:
+            rows = await repo.list_candidates(
+                session, AT, START, frozenset(), user_id=user_id
+            )
+            assert [row[0].order_id for row in rows] == [order_id]
+        with Session(financial_pg_engine) as session, session.begin():
+            assert set_service_account(session, user_id, True)
         async with factory() as session:
             assert (
                 await repo.list_candidates(

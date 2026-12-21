@@ -72,13 +72,11 @@ from ugc_bot.admin.order_summary import (
     picked_order_count,
 )
 from ugc_bot.admin.order_worklist import (
-    _is_test_order,
     active_order_closure_hint,
     aging_unpaid_condition,
     business_order_conditions,
     can_close_order,
     format_order_closure_reason,
-    order_archived,
     order_closure_reason,
     order_deletion_blocker,
     order_number_condition,
@@ -105,6 +103,11 @@ from ugc_bot.domain.social import (
     SOCIAL_PLATFORM_LABELS,
     SocialPlatform,
     normalize_social_url,
+)
+from ugc_bot.infrastructure.db.admin_markers import (
+    is_service_account,
+    is_test_order,
+    order_archived,
 )
 from ugc_bot.infrastructure.db.creator_invite_models import INVITES
 from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
@@ -1395,6 +1398,7 @@ class AdminDashboardService:
                 BloggerProfileModel,
                 AdvertiserProfileModel,
                 admin_creator_directory_status(),
+                is_service_account(UserModel.user_id),
             )
             .outerjoin(
                 BloggerProfileModel,
@@ -1410,7 +1414,7 @@ class AdminDashboardService:
         row = result.one_or_none()
         if row is None:
             return None
-        user, blogger, advertiser, directory_status = row
+        user, blogger, advertiser, directory_status, service = row
         display_name = user.username
         if not (display_name or "").strip():
             display_name = await session.scalar(
@@ -1420,6 +1424,7 @@ class AdminDashboardService:
             )
         card: dict = {
             "user_id": str(user.user_id),
+            "is_service": service,
             "telegram_id": user.telegram_id or "",
             "max_id": user.max_id or "",
             "messenger_type": user.messenger_type.value
@@ -2275,7 +2280,7 @@ class AdminDashboardService:
                 func.coalesce(accepted_subq.c.accepted_count, 0).label(
                     "accepted_count"
                 ),
-                _is_test_order().label("is_test"),
+                is_test_order().label("is_test"),
                 order_test_candidate().label("test_candidate"),
                 case(
                     (

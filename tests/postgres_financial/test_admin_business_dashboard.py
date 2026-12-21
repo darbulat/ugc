@@ -1,13 +1,21 @@
 """Verify dashboard periods and business metrics against the real schema."""
 
+import re
 from datetime import timedelta, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import insert, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import Session
 
+from ugc_bot.admin.business_metrics import admin_launches, count_managers
 from ugc_bot.admin.dashboard_service import (
     AdminDashboardService,
     DelayThresholds,
@@ -22,6 +30,7 @@ from ugc_bot.domain.enums import (
     PaymentStatus,
     UserStatus,
 )
+from ugc_bot.infrastructure.db.admin_markers import set_service_account
 from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.models import (
     AuditLogModel,
@@ -34,6 +43,47 @@ from ugc_bot.infrastructure.db.models import (
     PayoutRequestModel,
     UserModel,
 )
+
+
+def test_service_account_card_for_max_user(financial_pg_engine, monkeypatch):
+    from tests.integration.test_admin_order_worklist import _login
+    from ugc_bot.admin.app import create_admin_app
+
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        financial_pg_engine.url.render_as_string(hide_password=False),
+    )
+    monkeypatch.setenv("USE_REDIS_STORAGE", "false")
+    user_id = uuid4()
+    with financial_pg_engine.begin() as db:
+        db.execute(
+            insert(UserModel).values(
+                user_id=user_id,
+                username="Synthetic MAX",
+                max_id=str(user_id.int)[-12:],
+                messenger_type=MessengerType.MAX,
+                status=UserStatus.ACTIVE,
+            )
+        )
+    card = f"/admin/users/{user_id}"
+    with TestClient(create_admin_app()) as client:
+        _login(client)
+        profile = client.get(card)
+        assert "Отметить аккаунт как служебный" in profile.text
+        token = re.search(r'name="csrf_token" value="([^"]+)"', profile.text)[1]
+        data = {"csrf_token": token, "operation": "mark"}
+        response = client.post(f"{card}/service-account", data=data)
+        assert "Снять служебную отметку" in response.text
+        data["operation"] = "unmark"
+        response = client.post(f"{card}/service-account", data=data)
+        assert "Отметить аккаунт как служебный" in response.text
+        with Session(financial_pg_engine) as db, db.begin():
+            user = db.get(UserModel, user_id)
+            assert user.status == UserStatus.ACTIVE and not user.admin
+            user.status = UserStatus.DELETED
+        assert (
+            client.post(f"{card}/service-account", data=data).status_code == 404
+        )
 
 
 @pytest.mark.asyncio
@@ -63,10 +113,8 @@ async def test_dashboard_calendar_conversion_creator_activity_and_payouts(
                     "messenger_type": MessengerType.TELEGRAM,
                     "telegram_id": str(user_id.int)[-12:],
                     "username": str(user_id),
-                    "telegram": "@UseMyContent"
+                    "telegram": " @Example_Admin "
                     if user_id == advertiser
-                    else " @OneDay_Support "
-                    if user_id == tester
                     else None,
                     "admin": user_id == advertiser,
                     "status": status,
@@ -240,6 +288,11 @@ async def test_dashboard_calendar_conversion_creator_activity_and_payouts(
             zone.key,
             DelayThresholds(3, 24, 48, 7),
         )
+        async with AsyncSession(engine) as session:
+            assert await count_managers(session) == 3
+        with Session(financial_pg_engine) as db, db.begin():
+            assert set_service_account(db, tester, True)
+        assert (await service.get_user_card(tester))["is_service"] is True
         charts = await service.get_dashboard_charts("30d")
         dashboard = await service.get_dashboard("30d")
         with financial_pg_engine.begin() as db:
@@ -249,6 +302,20 @@ async def test_dashboard_calendar_conversion_creator_activity_and_payouts(
                 .values(status=InteractionStatus.OK)
             )
         all_time = await service.get_dashboard("all")
+        with Session(financial_pg_engine) as db, db.begin():
+            assert set_service_account(db, tester, False)
+            db.get(UserModel, advertiser).telegram = None
+        async with AsyncSession(engine) as session:
+            assert await count_managers(session) == 3
+            assert await admin_launches(
+                session, start, boundary + timedelta(days=30)
+            ) == [(None, 2)]
+        with Session(financial_pg_engine) as db, db.begin():
+            db.get(UserModel, advertiser).admin = False
+        async with AsyncSession(engine) as session:
+            assert await admin_launches(
+                session, start, boundary + timedelta(days=30)
+            ) == [(None, 1)]
     finally:
         await engine.dispose()
 
@@ -278,7 +345,7 @@ async def test_dashboard_calendar_conversion_creator_activity_and_payouts(
         all_time["responded_creators_count"]
         == dashboard["responded_creators_count"]
     )
-    assert dashboard["admin_launches"] == [("usemycontent", 2)]
+    assert dashboard["admin_launches"] == [("example_admin", 2)]
     assert dashboard["creator_metrics"] == {
         "profiles": 3,
         "telegram": 3,

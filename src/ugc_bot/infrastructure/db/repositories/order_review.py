@@ -21,6 +21,10 @@ from ugc_bot.application.services.financial_reconciliation_service import (
     BUCKETS,
 )
 from ugc_bot.domain.enums import AuditAction, OrderStatus
+from ugc_bot.infrastructure.db.admin_markers import (
+    is_test_order,
+    order_archived,
+)
 from ugc_bot.infrastructure.db.collaboration_models import CollaborationModel
 from ugc_bot.infrastructure.db.correction_models import TABLE_MAP as CORRECTIONS
 from ugc_bot.infrastructure.db.customer_workflow_models import REQUESTS
@@ -48,28 +52,13 @@ from ugc_bot.infrastructure.db.selection_maturity_models import (
 )
 
 
-def _latest_flag(entity, key):
-    return (
-        select(AuditLogModel.new_values[key].as_boolean())
-        .where(
-            AuditLogModel.entity_type == entity,
-            AuditLogModel.entity_id == OrderModel.order_id,
-        )
-        .order_by(AuditLogModel.changed_at.desc(), AuditLogModel.id.desc())
-        .limit(1)
-        .correlate(OrderModel)
-        .scalar_subquery()
-        .is_not(True)
-    )
-
-
 def _active_orders():
     return (
         OrderModel.financial_version.is_not(None),
         OrderModel.complimentary.is_(False),
         OrderModel.status == OrderStatus.ACTIVE,
-        _latest_flag("order_test_marker", "test"),
-        _latest_flag("order_worklist_archive", "archived"),
+        ~is_test_order(),
+        ~order_archived(),
     )
 
 

@@ -451,7 +451,9 @@ async def test_get_user_card_returns_user_data(
         referral_code="ref1",
     )
     results = [
-        _FakeResult(one_or_none_value=(user_ns, None, None, user_ns.status))
+        _FakeResult(
+            one_or_none_value=(user_ns, None, None, user_ns.status, False)
+        )
     ]
     if not profile_name.strip():
         results.append(_FakeResult(scalar_value=application_name))
@@ -460,6 +462,7 @@ async def test_get_user_card_returns_user_data(
     assert card is not None
     assert card["user_id"] == str(uid)
     assert card["username"] == expected_name
+    assert card["is_service"] is False
     assert card["telegram"] == "@john"
     assert card["telegram_id"] == "ext123"
     assert card["referral_code"] == "ref1"
@@ -546,6 +549,7 @@ async def test_get_user_card_includes_blogger_and_advertiser_profiles(
                     blogger_ns,
                     advertiser_ns,
                     user_ns.status,
+                    True,
                 )
             )
         ]
@@ -553,6 +557,7 @@ async def test_get_user_card_includes_blogger_and_advertiser_profiles(
     card = await svc.get_user_card(uid)
     assert card is not None
     assert card["username"] == "jane"
+    assert card["is_service"] is True
     assert card["blogger_profile"] is not None
     assert card["blogger_profile"]["instagram_url"] == blogger_ns.instagram_url
     assert card["blogger_profile"]["city"] == "Moscow"

@@ -45,11 +45,14 @@ VISITS = sa.Table(
 
 
 async def available(db, order):
-    from ugc_bot.admin.order_worklist import _is_test_order, order_archived
     from ugc_bot.application.creator_offer_cards import (
         validate_creator_card_activation,
     )
     from ugc_bot.domain.offer_intake import roster_open
+    from ugc_bot.infrastructure.db.admin_markers import (
+        is_test_order,
+        order_archived,
+    )
     from ugc_bot.infrastructure.db.dispatch_control import CONTROLS
     from ugc_bot.infrastructure.db.models import OrderModel
 
@@ -62,7 +65,7 @@ async def available(db, order):
     if await db.scalar(
         sa.select(OrderModel.order_id).where(
             OrderModel.order_id == order.order_id,
-            _is_test_order() | order_archived(),
+            is_test_order() | order_archived(),
         )
     ):
         return False

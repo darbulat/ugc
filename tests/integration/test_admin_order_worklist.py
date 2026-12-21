@@ -993,18 +993,71 @@ def test_advertiser_recency_uses_visible_order_history(worklist):
     )
 
 
+@pytest.mark.parametrize("admin", [False, True])
+def test_service_marker_preserves_admin_rights(worklist, admin):
+    client, engine, ids = worklist
+    with Session(engine) as session, session.begin():
+        uid = session.get(OrderModel, ids["Draft example"]).advertiser_id
+        session.get(UserModel, uid).admin = admin
+
+    _login(client)
+    token = re.search(
+        r'name="csrf_token" value="([^"]+)"', client.get(LIST).text
+    )[1]
+    for operation in ("mark", "unmark"):
+        response = client.post(
+            f"/admin/users/{uid}/service-account",
+            data={"operation": operation, "csrf_token": token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        review = client.get(LIST, params={"group": "check-test"})
+        assert ("Draft example" in review.text) == (operation == "mark")
+        with Session(engine) as session:
+            user = session.get(UserModel, uid)
+            assert user.admin is admin
+            assert user.status == UserStatus.ACTIVE
+
+
 def test_possible_test_orders_are_reviewed_individually(worklist):
     client, engine, ids = worklist
-    _login(client)
     draft_id = ids["Draft example"]
     other_id = ids["Dispatch example"]
     with Session(engine) as session, session.begin():
         draft = session.get(OrderModel, draft_id)
         draft.created_at = datetime.now(timezone.utc) - timedelta(days=2)
-        session.get(UserModel, draft.advertiser_id).username = "Камиль"
+        account_id = draft.advertiser_id
         closed = session.get(OrderModel, ids["Closed example"])
-        session.get(UserModel, closed.advertiser_id).username = "Камиль Петров"
+        for uid in (account_id, closed.advertiser_id):
+            session.get(UserModel, uid).username = "Same name"
+    card = f"/admin/users/{account_id}"
+    url = f"{card}/service-account"
+    assert client.post(url, data={"operation": "mark"}).status_code == 401
+    _login(client)
     candidates = f"{LIST}?group=check-test"
+    assert "Draft example" not in client.get(candidates).text
+    assert "Draft example" in client.get(LIST, params={"group": "unpaid"}).text
+    token = re.search(
+        r'name="csrf_token" value="([^"]+)"', client.get(LIST).text
+    )[1]
+    assert client.post(url, data={"operation": "mark"}).status_code == 403
+    assert client.post(url, data={"csrf_token": token}).status_code == 400
+
+    def mark(operation):
+        response = client.post(
+            url,
+            data={"operation": operation, "csrf_token": token},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert response.headers["location"].endswith(
+            f"/admin/users/{account_id}#service-account"
+        )
+
+    mark("mark")
+    mark("mark")
+    with Session(engine) as session, session.begin():
+        session.get(UserModel, account_id).username = "Renamed"
     pending = client.get(candidates)
     assert pending.status_code == 200
     assert (
@@ -1033,7 +1086,28 @@ def test_possible_test_orders_are_reviewed_individually(worklist):
     )
     assert "Dispatch example" not in marked.text
     assert "Dispatch example" in client.get(LIST, params={"group": "test"}).text
+    mark("unmark")
+    assert "Active example" not in client.get(candidates).text
+    mark("mark")
+    review = client.get(candidates).text
+    assert "Active example" in review
+    assert "Draft example" not in review and "Dispatch example" not in review
+    assert "Draft example" in client.get(LIST, params={"group": "unpaid"}).text
+    assert "Dispatch example" in client.get(LIST, params={"group": "test"}).text
     with Session(engine) as session:
+        flags = session.scalars(
+            select(AuditLogModel)
+            .where(
+                AuditLogModel.entity_type == "user_service_marker",
+                AuditLogModel.entity_id == account_id,
+            )
+            .order_by(AuditLogModel.changed_at)
+        )
+        assert [event.new_values["service"] for event in flags] == [
+            True,
+            False,
+            True,
+        ]
         events = session.scalars(
             select(AuditLogModel).where(
                 AuditLogModel.entity_type == "order_test_marker",

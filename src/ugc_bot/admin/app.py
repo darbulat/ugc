@@ -169,6 +169,7 @@ from ugc_bot.domain.feedback import SURVEY_SCORE
 from ugc_bot.domain.order_display import public_order_number
 from ugc_bot.domain.publication_results import creator_result_deadline
 from ugc_bot.domain.social import SocialPlatform
+from ugc_bot.infrastructure.db.admin_markers import set_service_account
 from ugc_bot.infrastructure.db.browser_checkout_models import (
     browser_payment_active,
 )
@@ -4538,6 +4539,40 @@ def _register_order_closure_action(
         )
 
 
+def _register_service_account_action(
+    app: FastAPI, auth: AdminAuth, engine: Engine, cache: AdminCache
+) -> None:
+    @app.post(
+        "/admin/users/{user_id}/service-account",
+        dependencies=[Depends(_make_require_admin(auth))],
+    )
+    async def admin_service_account(
+        request: Request, user_id: UUID
+    ) -> Response:
+        await _require_action_token(request)
+        action = (await request.form()).get("operation")
+        if action not in ("mark", "unmark"):
+            raise HTTPException(status_code=400, detail="Неизвестное действие")
+
+        def update() -> bool:
+            with Session(engine) as session, session.begin():
+                return set_service_account(session, user_id, action == "mark")
+
+        if not await asyncio.to_thread(update):
+            raise HTTPException(
+                status_code=404, detail="Пользователь не найден"
+            )
+        await cache.invalidate_prefixes(
+            "dashboard:", "dashboard_api:", "orders:", "charts:", "advertisers:"
+        )
+        return RedirectResponse(
+            request.url_for("admin_user_card", user_id=user_id).replace(
+                fragment="service-account"
+            ),
+            status_code=303,
+        )
+
+
 def _register_order_worklist_action(
     app: FastAPI, auth: AdminAuth, engine: Engine, cache: AdminCache
 ) -> None:
@@ -4777,6 +4812,7 @@ def create_admin_app() -> FastAPI:
     )
     _register_order_worklist_manager_action(app, auth, engine, config)
     _register_order_worklist_action(app, auth, engine, admin_cache)
+    _register_service_account_action(app, auth, engine, admin_cache)
     _register_order_closure_action(app, auth, engine)
     _register_browser_checkout_action(app, auth)
     _register_bank_transfer_action(
