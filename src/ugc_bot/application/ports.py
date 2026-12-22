@@ -1296,15 +1296,14 @@ class ReferralIncomeEntryRepository(ABC):
         """Save entry; skip if duplicate key."""
 
     @abstractmethod
-    async def exists(
+    async def has_accrual(
         self,
         order_id: UUID,
-        referrer_user_id: UUID,
         referred_user_id: UUID,
         income_type: str,
         session: object | None = None,
     ) -> bool:
-        """Return True if entry exists for order+referrer+referred+type."""
+        """Check order, referred user and side across all partners."""
         ...  # pragma: no cover
 
     @abstractmethod

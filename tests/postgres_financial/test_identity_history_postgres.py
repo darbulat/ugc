@@ -1050,16 +1050,40 @@ async def test_future_binding_replacement_never_resurrects_old_recipient(
 async def test_direct_attribution_self_referral_is_ineligible_and_not_counted(
     financial_pg_engine,
 ):
-    with financial_pg_engine.begin() as connection:
-        creator = seed_profile(connection, stable_id=str(uuid4()))
-        direct_binding(connection, creator, creator)
-        at = instant(connection)
-    result = await attribution_at(financial_pg_engine, creator, at)
-    assert result.referrer_user_id is None
-    assert result.reason == "self_referral"
-    assert (
-        await count_at(financial_pg_engine, creator, at)
-    ).verified_count == 0
+    from tests.helpers.financial_environment import (
+        isolated_financial_database,
+        upgrade_financial_schema,
+    )
+
+    url = financial_pg_engine.url.set(query={}).render_as_string(
+        hide_password=False
+    )
+    with isolated_financial_database(
+        url, target_revision="0168_work_cycles"
+    ) as engine:
+        with engine.begin() as connection:
+            creator = seed_profile(connection, stable_id=str(uuid4()))
+            direct_binding(connection, creator, creator)
+            at = instant(connection)
+        upgrade_financial_schema(
+            engine, target_revision="0169_referral_integrity"
+        )
+        result = await attribution_at(engine, creator, at)
+        assert result.referrer_user_id is None
+        assert result.reason == "self_referral"
+        assert (await count_at(engine, creator, at)).verified_count == 0
+        with engine.begin() as connection:
+            another = seed_user(connection)
+            with (
+                pytest.raises(DBAPIError, match="ck_binding_not_self"),
+                connection.begin_nested(),
+            ):
+                direct_binding(connection, another, another)
+            with (
+                pytest.raises(DBAPIError, match="uq_first_referral_binding"),
+                connection.begin_nested(),
+            ):
+                direct_binding(connection, another, creator)
 
 
 @pytest.mark.asyncio

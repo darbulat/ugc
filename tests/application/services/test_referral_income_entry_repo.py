@@ -149,3 +149,23 @@ async def test_get_current_month_totals_by_currency() -> None:
 
     monthly = await repo.get_current_month_totals_by_currency(uid)
     assert monthly == {"RUB": Decimal("200.00")}
+
+
+@pytest.mark.asyncio
+async def test_partner_change_cannot_duplicate_income_or_move_old_balance():
+    from dataclasses import replace
+
+    repo = InMemoryReferralIncomeEntryRepository()
+    original = _make_entry()
+    other = uuid4()
+    await repo.save(original)
+    await repo.save(replace(original, entry_id=uuid4(), referrer_user_id=other))
+    assert await repo.get_totals_by_currency(original.referrer_user_id) == {
+        "RUB": Decimal(100)
+    }
+    assert await repo.get_totals_by_currency(other) == {}
+    assert repo.entries == [original]
+    with pytest.raises(ValueError, match="self_referral_forbidden"):
+        await repo.save(
+            _make_entry(referrer_user_id=other, referred_user_id=other)
+        )

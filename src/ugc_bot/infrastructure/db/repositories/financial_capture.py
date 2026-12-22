@@ -547,6 +547,7 @@ class SqlAlchemyFinancialCaptureRepository:
             binding = await db.scalar(
                 select(UserReferralBindingModel).where(
                     UserReferralBindingModel.referred_user_id == client_id,
+                    UserReferralBindingModel.referrer_user_id != client_id,
                     UserReferralBindingModel.created_at <= at,
                 )
             )

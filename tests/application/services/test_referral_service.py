@@ -278,7 +278,7 @@ async def test_create_binding_from_pending_when_no_pending_returns_none() -> (
 
 @pytest.mark.asyncio
 async def test_create_binding_from_pending_existing_returns_it() -> None:
-    """create_binding_from_pending returns existing binding, deletes pending."""
+    """An existing binding preserves the historical pending record."""
     referrer_id = uuid4()
     referred_id = uuid4()
     now = datetime.now(timezone.utc)
@@ -307,7 +307,9 @@ async def test_create_binding_from_pending_existing_returns_it() -> None:
     assert result is not None
     assert result.referrer_user_id == referrer_id
     assert result.referred_user_id == referred_id
-    assert await pending_repo.get_by_user(referred_id) is None
+    assert (
+        await pending_repo.get_by_user(referred_id)
+    ).referrer_user_id == referrer_id
 
 
 @pytest.mark.asyncio
@@ -380,3 +382,107 @@ async def test_create_binding_integrity_error_returns_existing() -> None:
     assert result.referrer_user_id == referrer_id
     assert result.referred_user_id == referred_id
     assert await pending_repo.get_by_user(referred_id) is None
+
+
+@pytest.mark.asyncio
+async def test_first_invite_survives_other_links_registration_and_replays():
+    from dataclasses import replace
+
+    now = datetime.now(timezone.utc)
+    first, second, target = uuid4(), uuid4(), uuid4()
+    users = InMemoryUserRepository()
+    pending = InMemoryUserReferralPendingRepository()
+    bindings = InMemoryUserReferralBindingRepository()
+    service = ReferralService(users, pending, bindings, None)
+    for uid, code, channel in [
+        (first, "first", MessengerType.TELEGRAM),
+        (second, "second", MessengerType.MAX),
+    ]:
+        await users.save(
+            User(
+                user_id=uid,
+                telegram_id=None,
+                messenger_type=channel,
+                username=code,
+                status=UserStatus.ACTIVE,
+                issue_count=0,
+                created_at=now,
+                referral_code=code,
+            )
+        )
+    for code in ("first", "second"):
+        assert await service.save_pending_referral(target, code)
+    assert (await pending.get_by_user(target)).referrer_user_id == first
+    binding = await service.create_binding_from_pending(target)
+    assert binding.referrer_user_id == first
+    await bindings.save(replace(binding, referrer_user_id=second))
+    assert await service.save_pending_referral(target, "second")
+    assert await bindings.get_by_referred_user(target) == binding
+    assert await pending.get_by_user(target) is None
+
+
+@pytest.mark.asyncio
+async def test_advertiser_cannot_acquire_late_partner_on_role_switch():
+    from datetime import timedelta
+
+    from ugc_bot.domain.entities import AdvertiserProfile
+    from ugc_bot.infrastructure.memory_repositories import (
+        InMemoryAdvertiserProfileRepository,
+    )
+
+    now = datetime.now(timezone.utc)
+    target, partner = uuid4(), uuid4()
+    users = InMemoryUserRepository()
+    await users.save(
+        User(
+            user_id=partner,
+            telegram_id="ref",
+            messenger_type=MessengerType.TELEGRAM,
+            username="referrer",
+            status=UserStatus.ACTIVE,
+            issue_count=0,
+            created_at=now,
+            referral_code="code",
+        )
+    )
+    customers = InMemoryAdvertiserProfileRepository()
+    await customers.save(
+        AdvertiserProfile(target, "test", "brand", created_at=now)
+    )
+    pending = InMemoryUserReferralPendingRepository()
+    bindings = InMemoryUserReferralBindingRepository()
+    service = ReferralService(
+        users, pending, bindings, None, advertiser_repo=customers
+    )
+    assert not await service.save_pending_referral(target, "code")
+    assert await pending.get_by_user(target) is None
+    late = UserReferralPending(target, partner, now + timedelta(hours=1))
+    await pending.save(late)
+    assert await service.create_binding_from_pending(target) is None
+    assert await pending.get_by_user(target) == late
+    assert await bindings.get_by_referred_user(target) is None
+    early = InMemoryUserReferralPendingRepository()
+    await early.save(
+        UserReferralPending(target, partner, now - timedelta(hours=1))
+    )
+    service.user_referral_pending_repo = early
+    assert (
+        await service.create_binding_from_pending(target)
+    ).referrer_user_id == partner
+
+
+@pytest.mark.asyncio
+async def test_historical_self_invite_does_not_block_registration():
+    uid = uuid4()
+    now = datetime.now(timezone.utc)
+    invite = UserReferralPending(uid, uid, now)
+    pending = InMemoryUserReferralPendingRepository({uid: invite})
+    bindings = InMemoryUserReferralBindingRepository()
+    service = ReferralService(InMemoryUserRepository(), pending, bindings, None)
+    assert await service.create_binding_from_pending(uid) is None
+    assert await pending.get_by_user(uid) == invite
+    with pytest.raises(ValueError, match="self_referral_forbidden"):
+        await bindings.save(UserReferralBinding(uid, uid, now))
+    with pytest.raises(ValueError, match="self_referral_forbidden"):
+        await pending.save(invite)
+    assert await bindings.get_by_referred_user(uid) is None

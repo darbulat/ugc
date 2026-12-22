@@ -120,3 +120,250 @@ async def test_second_creator_income_is_still_missing(legacy_pg):
     assert [(row.order_id, row.referred_user_id) for row in missing] == [
         (order, creator2)
     ]
+
+
+@pytest.mark.asyncio
+async def test_reassignment_cannot_reopen_creator_or_client_income(legacy_pg):
+    from sqlalchemy import update
+
+    _, factory = legacy_pg
+    first, creator, other, client, order = await seed(factory)
+    repo = SqlAlchemyReferralIncomeEntryRepository(factory)
+    async with factory.begin() as db:
+        client_income = income(order, first, client)
+        client_income.income_type = "advertiser"
+        db.add(client_income)
+        db.add(
+            UserReferralBindingModel(
+                referrer_user_id=first, referred_user_id=client
+            )
+        )
+        await db.flush()
+        await db.execute(
+            update(UserReferralBindingModel)
+            .where(
+                UserReferralBindingModel.referred_user_id.in_([creator, client])
+            )
+            .values(referrer_user_id=other)
+        )
+
+    missing = await repo.find_missing_creator_income()
+    assert [row.referred_user_id for row in missing] == [other]
+    assert not await repo.find_missing_advertiser_income()
+    assert await repo.has_accrual(order, creator, "creator")
+    assert await repo.has_accrual(order, client, "advertiser")
+
+    # A worker may have selected the same job before the correction.
+    async with factory.begin() as db:
+        for referred, side in [(creator, "creator"), (client, "advertiser")]:
+            replay = income(order, other, referred)
+            replay.income_type = side
+            replay.created_at = datetime.now(timezone.utc)
+            await repo.save(replay, session=db)
+    assert await repo.get_totals_by_currency(first) == {"RUB": Decimal(200)}
+    assert await repo.get_totals_by_currency(other) == {}
+
+
+@pytest.mark.asyncio
+async def test_concurrent_replays_keep_one_credit_per_user_and_side(legacy_pg):
+    import asyncio
+
+    _, factory = legacy_pg
+    first, creator, other, client, order = await seed(factory)
+    repo = SqlAlchemyReferralIncomeEntryRepository(factory)
+
+    async def record(partner):
+        row = income(order, partner, other)
+        row.created_at = datetime.now(timezone.utc)
+        async with factory.begin() as db:
+            await repo.save(row, session=db)
+
+    await asyncio.gather(record(first), record(creator))
+    totals = [
+        await repo.get_totals_by_currency(uid) for uid in (first, creator)
+    ]
+    assert sum(t.get("RUB", 0) for t in totals) == 200
+    assert not await repo.find_missing_creator_income()
+
+
+@pytest.mark.asyncio
+async def test_pending_overlap_hidden_without_deleting_history(
+    financial_pg_engine,
+):
+    from sqlalchemy import func, select
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from tests.postgres_financial.test_creator_social import seed_user
+    from ugc_bot.infrastructure.db.models import UserReferralPendingModel
+    from ugc_bot.infrastructure.db.repositories.referrals import (
+        SqlAlchemyUserReferralPendingRepository,
+    )
+
+    table = UserReferralPendingModel.__table__
+    with financial_pg_engine.begin() as conn:
+        first, creator, client = [seed_user(conn) for _ in range(3)]
+        for uid in [creator, client]:
+            conn.execute(
+                table.insert().values(user_id=uid, referrer_user_id=first)
+            )
+        conn.execute(
+            UserReferralBindingModel.__table__.insert().values(
+                referred_user_id=creator, referrer_user_id=first
+            )
+        )
+    engine = create_async_engine(financial_pg_engine.url)
+    try:
+        pending = SqlAlchemyUserReferralPendingRepository(
+            async_sessionmaker(engine)
+        )
+        assert await pending.get_by_user(creator) is None
+        assert await pending.count_by_referrer(first) == 1
+        assert [
+            r.user_id for r in await pending.list_by_referrer(first, limit=1)
+        ] == [client]
+    finally:
+        await engine.dispose()
+    with financial_pg_engine.connect() as conn:
+        assert (
+            conn.scalar(
+                select(func.count())
+                .select_from(table)
+                .where(table.c.referrer_user_id == first)
+            )
+            == 2
+        )
+
+
+@pytest.mark.asyncio
+async def test_new_postgres_writes_reject_self_referrals_and_second_pending(
+    legacy_pg,
+):
+    from sqlalchemy.exc import IntegrityError
+
+    from ugc_bot.infrastructure.db.models import UserReferralPendingModel
+
+    _, factory = legacy_pg
+    first, creator, _, client, order = await seed(factory)
+    async with factory.begin() as db:
+        db.add(UserReferralPendingModel(user_id=client, referrer_user_id=first))
+        await db.flush()
+        for row, constraint in [
+            (
+                UserReferralPendingModel(user_id=first, referrer_user_id=first),
+                "ck_pending_not_self",
+            ),
+            (
+                UserReferralPendingModel(
+                    user_id=client, referrer_user_id=creator
+                ),
+                "uq_pending_first_invite",
+            ),
+            (income(order, client, client), "ck_income_not_self"),
+        ]:
+            with pytest.raises(IntegrityError, match=constraint):
+                async with db.begin_nested():
+                    db.add(row)
+
+
+@pytest.mark.asyncio
+async def test_rollout_keeps_old_money_and_excludes_self_from_both_sides(
+    legacy_pg,
+):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect, select, update
+
+    migration = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0169_referral_integrity"
+    )
+    engine, factory = legacy_pg
+    first, _, creator, client, _ = await seed(factory)
+    repo = SqlAlchemyReferralIncomeEntryRepository(factory)
+
+    def simulate_rollout(conn):
+        table = ReferralIncomeEntryModel.__table__
+        original = conn.execute(select(table)).all()
+        assert len(original) == 1
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.downgrade()
+            conn.execute(
+                update(UserReferralBindingModel)
+                .where(UserReferralBindingModel.referred_user_id == creator)
+                .values(referrer_user_id=creator)
+            )
+            conn.execute(
+                UserReferralBindingModel.__table__.insert().values(
+                    referrer_user_id=client, referred_user_id=client
+                )
+            )
+            migration.upgrade()
+            migration.downgrade()
+            # The ORM fixture already had this key before 0169 ran.
+            assert any(
+                item["name"] == "uq_first_referral_binding"
+                for item in inspect(conn).get_unique_constraints(
+                    "user_referral_bindings"
+                )
+            )
+            migration.upgrade()
+        assert conn.execute(select(table)).all() == original
+
+    async with engine.begin() as conn:
+        await conn.run_sync(simulate_rollout)
+    assert not await repo.find_missing_creator_income()
+    assert not await repo.find_missing_advertiser_income()
+    assert await repo.get_totals_by_currency(first) == {"RUB": Decimal(100)}
+
+
+@pytest.mark.asyncio
+async def test_conflicting_legacy_partners_abort_migration_without_picking_one(
+    legacy_pg,
+):
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import inspect, select
+    from sqlalchemy.exc import IntegrityError
+
+    migration = import_module(
+        "ugc_bot.infrastructure.db.migrations.versions.0169_referral_integrity"
+    )
+    engine, factory = legacy_pg
+    first, creator, second, _, _ = await seed(factory)
+
+    def simulate_conflict(conn):
+        table = UserReferralBindingModel.__table__
+        with Operations.context(MigrationContext.configure(conn)) as ops:
+            migration.downgrade()
+            # Reproduce 0032's non-unique lookup on a migrated database.
+            ops.drop_constraint(
+                "uq_first_referral_binding", table.name, type_="unique"
+            )
+            migration.upgrade()
+            migration.downgrade()
+            assert not inspect(conn).get_unique_constraints(table.name)
+            conn.execute(
+                table.insert().values(
+                    referrer_user_id=second, referred_user_id=creator
+                )
+            )
+            with (
+                pytest.raises(
+                    IntegrityError, match="uq_first_referral_binding"
+                ),
+                conn.begin_nested(),
+            ):
+                migration.upgrade()
+        assert set(
+            conn.scalars(
+                select(table.c.referrer_user_id).where(
+                    table.c.referred_user_id == creator
+                )
+            )
+        ) == {first, second}
+
+    async with engine.begin() as conn:
+        await conn.run_sync(simulate_conflict)

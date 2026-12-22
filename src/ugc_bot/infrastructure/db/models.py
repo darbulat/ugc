@@ -988,9 +988,10 @@ class UserReferralBindingModel(Base):
 
     __tablename__ = "user_referral_bindings"
     __table_args__ = (
-        UniqueConstraint(
-            "referred_user_id", name="uq_user_referral_bindings_referred_user"
+        sa.CheckConstraint(
+            "referrer_user_id <> referred_user_id", name="ck_binding_not_self"
         ),
+        UniqueConstraint("referred_user_id", name="uq_first_referral_binding"),
     )
 
     referrer_user_id: Mapped[UUID] = mapped_column(
@@ -1032,6 +1033,12 @@ class UserReferralPendingModel(Base):
     """Pending referral binding until creator registration."""
 
     __tablename__ = "user_referral_pending"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "referrer_user_id <> user_id", name="ck_pending_not_self"
+        ),
+        UniqueConstraint("user_id", name="uq_pending_first_invite"),
+    )
 
     user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -1224,6 +1231,15 @@ class ReferralIncomeEntryModel(Base):
     )
 
     __table_args__ = (
+        sa.CheckConstraint(
+            "referrer_user_id <> referred_user_id", name="ck_income_not_self"
+        ),
+        UniqueConstraint(
+            "order_id",
+            "referred_user_id",
+            "income_type",
+            name="uq_income_order_referred_type",
+        ),
         UniqueConstraint(
             "order_id",
             "referrer_user_id",

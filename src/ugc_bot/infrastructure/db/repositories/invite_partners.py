@@ -8,11 +8,15 @@ from ugc_bot.infrastructure.db.creator_invite_models import INVITES
 from ugc_bot.infrastructure.db.invite_partner_models import PARTNERS
 from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.models import (
+    AdvertiserProfileModel,
     BloggerProfileModel,
     ManagerOrderModel,
     UserModel,
     UserReferralBindingModel,
     UserReferralPendingModel,
+)
+from ugc_bot.infrastructure.db.repositories.referrals import (
+    open_referral_invite,
 )
 
 
@@ -88,17 +92,24 @@ def existing_referrer(db, user_id):
             UserReferralBindingModel.referred_user_id == user_id,
         )
     )
-    return binding or db.scalar(
-        select(UserReferralPendingModel.referrer_user_id)
-        .where(
-            UserReferralPendingModel.user_id == user_id,
+    if binding:
+        return binding if binding != user_id else None
+    invite = _first_invite(db, user_id)
+    return invite[0] if invite and invite[1] else None
+
+
+def _first_invite(db, user_id):
+    return db.execute(
+        select(
+            UserReferralPendingModel.referrer_user_id, open_referral_invite()
         )
+        .where(UserReferralPendingModel.user_id == user_id)
         .order_by(
             UserReferralPendingModel.created_at,
             UserReferralPendingModel.referrer_user_id,
         )
         .limit(1)
-    )
+    ).first()
 
 
 def referrer_choices():
@@ -124,20 +135,16 @@ def _attach(db, user_id, referrer_id, at, *, registered):
         )
     )
     if current:
-        return current
-    pending = db.scalar(
-        select(UserReferralPendingModel.referrer_user_id)
-        .where(
-            UserReferralPendingModel.user_id == user_id,
-        )
-        .order_by(
-            UserReferralPendingModel.created_at,
-            UserReferralPendingModel.referrer_user_id,
-        )
-        .limit(1)
-    )
-    referrer_id = pending or referrer_id
+        return current if current != user_id else None
+    invite = _first_invite(db, user_id)
+    if invite is not None:
+        referrer_id, eligible = invite
+        if not eligible:
+            # Do not revive a stale link or transfer it to another partner.
+            return None
     profile = db.get(BloggerProfileModel, user_id)
+    if not profile and not invite and db.get(AdvertiserProfileModel, user_id):
+        return None
     table = (
         UserReferralBindingModel
         if profile and registered
@@ -188,6 +195,8 @@ def save_partner(db, identity, referrer_id, at, operator):
         raise ValueError("creator_invite_referrer_invalid")
     if target:
         chosen = _attach(db, target, chosen, at, registered=True)
+        if chosen is None:
+            return
     db.execute(
         insert(PARTNERS)
         .values(

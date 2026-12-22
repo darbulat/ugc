@@ -495,6 +495,12 @@ class SqlAlchemyAdvertiserProfileRepository(AdvertiserProfileRepository):
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
+            # Serialize first-touch capture with registration as for creators.
+            await db_session.execute(
+                select(UserModel.user_id)
+                .where(UserModel.user_id == profile.user_id)
+                .with_for_update(key_share=True)
+            )
             model = _to_advertiser_profile_model(profile)
             await db_session.merge(model)
 

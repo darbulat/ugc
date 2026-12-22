@@ -1060,9 +1060,13 @@ class AdminDashboardService:
     ) -> list[dict]:
         """Return referral analytics per referrer (managers) for dashboard."""
         bindings = UserReferralBindingModel
+        direct = and_(
+            bindings.referrer_user_id == UserModel.user_id,
+            bindings.referred_user_id != bindings.referrer_user_id,
+        )
         total_subq = (
             select(func.count(bindings.referred_user_id))
-            .where(bindings.referrer_user_id == UserModel.user_id)
+            .where(direct)
             .scalar_subquery()
         )
         creators_subq = (
@@ -1072,7 +1076,7 @@ class AdminDashboardService:
                 BloggerProfileModel,
                 BloggerProfileModel.user_id == bindings.referred_user_id,
             )
-            .where(bindings.referrer_user_id == UserModel.user_id)
+            .where(direct)
             .scalar_subquery()
         )
         advertisers_subq = (
@@ -1082,12 +1086,12 @@ class AdminDashboardService:
                 AdvertiserProfileModel,
                 AdvertiserProfileModel.user_id == bindings.referred_user_id,
             )
-            .where(bindings.referrer_user_id == UserModel.user_id)
+            .where(direct)
             .scalar_subquery()
         )
         new_in_period_subq = (
             select(func.count(bindings.referred_user_id))
-            .where(bindings.referrer_user_id == UserModel.user_id)
+            .where(direct)
             .where(bindings.created_at >= window.current_start)
             .where(bindings.created_at < window.current_end)
             .scalar_subquery()

@@ -63,6 +63,9 @@ class AdvertiserRegistrationService:
                     "User not found for advertiser registration."
                 )
 
+            previous = await self.advertiser_repo.get_by_user_id(
+                user_id, session=session
+            )
             now = datetime.now(timezone.utc)
             profile = AdvertiserProfile(
                 user_id=user.user_id,
@@ -71,6 +74,9 @@ class AdvertiserRegistrationService:
                 site_link=site_link,
                 city=city,
                 company_activity=company_activity,
+                created_at=(previous.created_at or previous.updated_at)
+                if previous
+                else now,
                 agreement_confirmed_at=now,
             )
             await self.advertiser_repo.save(profile, session=session)

@@ -40,9 +40,7 @@ COPY --exclude=clean_e2e_users.py \
      --exclude=rehearse_test_residual_purge.py \
      --exclude=residual_purge*.py \
      --exclude=backfill_*.py \
-     --exclude=cleanup_pending_referrals_already_in_bindings.py \
      --exclude=convert_blogger_currencies.py \
-     --exclude=migrate_pending_referrals_to_bindings.py \
      --exclude=nullify_role_chosen_at_without_profile.py \
      scripts/ /app/scripts/
 
