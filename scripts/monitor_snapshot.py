@@ -8,17 +8,23 @@ leave the host.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
+import math
 import os
+import re
 import subprocess
 import syslog
 import time
 from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SERVICES = ("app", "app_2", "admin", "db")
+SERVICES = ("app", "app_2", "admin", "db", "db_backup")
+RECOVERY_DIR = Path("/opt/myapp/ugc-ops/recovery-archives")
+BACKUP_KINDS = ("logical", "physical", "recovery")
 S3_ERROR_STAGES = (
     "configure",
     "list_objects",
@@ -144,9 +150,46 @@ def failure_reason(error, stage):
     return "configuration_error" if stage == "configure" else "unexpected_error"
 
 
+def matches(head, size, digest):
+    return (
+        head["ContentLength"] == size == digest["identity"][0]
+        and head.get("Metadata", {}).get("sha256") == digest["sha256"]
+        and head.get("ETag", "").strip('"')
+        in (digest["single"], digest["multipart"])
+    )
+
+
+def stamp_of(name, pattern):
+    match = re.fullmatch(pattern, name)
+    if match:
+        try:
+            return datetime.datetime.strptime(
+                match[1], "%Y%m%d_%H%M%S"
+            ).replace(tzinfo=datetime.timezone.utc).timestamp()
+        except ValueError:
+            pass
+    return None
+
+
 def query_backups():
     stage = "configure"
+    local_times = {}
     try:
+        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
+        databases = [
+            ("logical", root, "backups/", r"ugc_backup_(\d{8}_\d{6})\.sql\.gz"),
+            ("physical", root / "base", "base_backups/",
+             r"ugc_basebackup_(\d{8}_\d{6})\.tar\.gz"),
+        ]
+        for kind, directory, prefix, pattern in databases:
+            local_times[kind] = max((
+                stamp for path in directory.glob("ugc_*")
+                if (stamp := stamp_of(path.name, pattern)) is not None
+                and stamp <= now and not path.is_symlink()
+                and path.is_file() and path.stat().st_size > 0
+            ), default=None)
+        recovery = globals().get("recovery")
+        local_times["recovery"] = recovery["stamp"] if recovery else None
         bucket = os.environ["S3_BUCKET"]
         s = boto3.client(
             "s3",
@@ -161,63 +204,43 @@ def query_backups():
                 s3={"addressing_style": "path"},
             ),
         )
-        result = {"ok": True, "logical": None, "physical": None}
-        now = datetime.datetime.now(datetime.timezone.utc).timestamp()
-        for kind, prefix, pattern in [
-            (
-                "logical",
-                "backups/",
-                r"backups/ugc_backup_(\d{8}_\d{6})\.sql\.gz",
-            ),
-            (
-                "physical",
-                "base_backups/",
-                r"base_backups/ugc_basebackup_(\d{8}_\d{6})\.tar\.gz",
-            ),
-        ]:
-            stage = "list_objects"
-            items = []
-            for page in s.get_paginator("list_objects_v2").paginate(
-                Bucket=bucket,
-                Prefix=prefix,
-                PaginationConfig={"MaxItems": 1000},
-            ):
-                items.extend(page.get("Contents", []))
-            for item in sorted(
-                items, key=lambda item: item["Key"], reverse=True
-            ):
-                match = re.fullmatch(pattern, item["Key"])
-                if not match or item["Size"] <= 0:
-                    continue
-                stamp = (
-                    datetime.datetime.strptime(match[1], "%Y%m%d_%H%M%S")
-                    .replace(tzinfo=datetime.timezone.utc)
-                    .timestamp()
-                )
-                if stamp > now or (
-                    result[kind] is not None and stamp <= result[kind]
+        result = {"ok": True, "logical": None, "physical": None,
+                  "recovery": None, "local": local_times, "used_bytes": 0}
+        # Same bucket-wide accounting as backup_recovery.py, including WAL.
+        stage = "list_objects"
+        objects = {}
+        for page in s.get_paginator("list_objects_v2").paginate(Bucket=bucket):
+            for item in page.get("Contents", []):
+                result["used_bytes"] += item["Size"]
+                if item["Key"].startswith(
+                    ("backups/", "base_backups/", "recovery/")
                 ):
+                    objects[item["Key"]] = item["Size"]
+        for kind, directory, prefix, pattern in databases:
+            for key in sorted(objects, reverse=True):
+                if not key.startswith(prefix) or objects[key] <= 0:
+                    continue
+                name = key[len(prefix):]
+                stamp = stamp_of(name, pattern)
+                if stamp is None or stamp > now:
+                    continue
+                stage = "verify_archive"
+                local = directory / name
+                if local.is_symlink() or not local.is_file():
                     continue
                 stage = "head_object"
-                head = s.head_object(Bucket=bucket, Key=item["Key"])
+                head = s.head_object(Bucket=bucket, Key=key)
                 stage = "verify_archive"
-                local = (root if kind == "logical" else root / "base") / Path(
-                    item["Key"]
-                ).name
-                if not local.is_file():
-                    continue
-                digest = fingerprint(local)
-                if (
-                    head["ContentLength"]
-                    == item["Size"]
-                    == digest["identity"][0]
-                    and head.get("Metadata", {}).get("sha256")
-                    == digest["sha256"]
-                    and head.get("ETag", "").strip('"')
-                    in (digest["single"], digest["multipart"])
-                ):
+                if matches(head, objects[key], fingerprint(local)):
                     result[kind] = stamp
                     break
+        if recovery:
+            key = "recovery/" + recovery["name"]
+            if key in objects:
+                stage = "head_object"
+                head = s.head_object(Bucket=bucket, Key=key)
+                if matches(head, objects[key], recovery):
+                    result["recovery"] = recovery["stamp"]
         stage = "fingerprint_cache"
         temporary = cache_file.with_suffix("." + str(os.getpid()) + ".tmp")
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -225,7 +248,8 @@ def query_backups():
             json.dump(dict(list(fingerprints.items())[-10:]), stream)
         os.replace(temporary, cache_file)
     except Exception as error:
-        return {"error": failure_reason(error, stage), "stage": stage}
+        return {"error": failure_reason(error, stage), "stage": stage,
+                "local": local_times}
     return result
 
 
@@ -254,9 +278,11 @@ except Exception:
 """
 
 
-def command(arguments: list[str], timeout: int = 4) -> str:
+def command(
+    arguments: list[str], timeout: int = 4, *, stdin: bytes | None = None
+) -> str:
     result = subprocess.run(
-        arguments, capture_output=True, timeout=timeout, check=True
+        arguments, input=stdin, capture_output=True, timeout=timeout, check=True
     )
     if len(result.stdout) > 32768:
         raise ValueError("oversized_response")
@@ -281,27 +307,88 @@ def docker_services() -> dict[str, str]:
             continue
         name = fields[0].removeprefix("/ugc-").removesuffix("-1")
         if name in services:
+            # db_backup runs a shell loop without a Compose healthcheck.
             services[name] = (
                 "healthy"
                 if fields[1:] == ["running", "healthy"]
+                or (name == "db_backup" and fields[1:] == ["running"])
                 else "unhealthy"
             )
     return services
 
 
+def recovery_fingerprint(directory: Path, now: float) -> dict[str, Any] | None:
+    """The encrypted archives live on the host, outside the DB container."""
+    for path in sorted(
+        directory.glob("ugc-recovery-*.tar.gz.age"), reverse=True
+    ):
+        match = re.fullmatch(
+            r"ugc-recovery-(\d{8}T\d{12}Z)\.tar\.gz\.age", path.name
+        )
+        if not match or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            stamp = (
+                datetime.strptime(match[1], "%Y%m%dT%H%M%S%fZ")
+                .replace(tzinfo=timezone.utc)
+                .timestamp()
+            )
+        except ValueError:
+            continue
+        if stamp > now:
+            continue
+        before = path.stat()
+        sha, single = hashlib.sha256(), hashlib.md5()
+        parts: list[bytes] = []
+        with path.open("rb") as stream:
+            while block := stream.read(8 * 1024 * 1024):
+                if not parts and not block.startswith(b"age-encryption.org/v1"):
+                    break
+                sha.update(block)
+                single.update(block)
+                parts.append(hashlib.md5(block).digest())
+        if not parts:
+            continue
+        after = path.stat()
+        if (before.st_size, before.st_mtime_ns, before.st_ino) != (
+            after.st_size,
+            after.st_mtime_ns,
+            after.st_ino,
+        ):
+            raise OSError("archive changed during verification")
+        return {
+            "name": path.name,
+            "stamp": stamp,
+            "identity": [before.st_size],
+            "sha256": sha.hexdigest(),
+            "single": single.hexdigest(),
+            "multipart": hashlib.md5(b"".join(parts)).hexdigest()
+            + "-"
+            + str(len(parts)),
+        }
+    return None
+
+
 def run_backup_probe() -> dict[str, Any]:
+    try:
+        recovery = recovery_fingerprint(RECOVERY_DIR, time.time())
+    except OSError:
+        return {"error": "local_io_error", "stage": "verify_archive"}
     try:
         probe = json.loads(
             command(
                 [
                     "docker",
                     "exec",
+                    "-i",
                     "ugc-db_backup-1",
                     "python3",
                     "-c",
-                    S3_QUERY,
+                    "import sys, json\nrecovery=json.load(sys.stdin)\n"
+                    + S3_QUERY,
                 ],
                 timeout=12,
+                stdin=json.dumps(recovery).encode(),
             )
         )
         if isinstance(probe, dict):
@@ -318,6 +405,61 @@ def run_backup_probe() -> dict[str, Any]:
     return {"error": reason, "stage": "docker_exec"}
 
 
+def timestamp(value: Any) -> float | None:
+    if type(value) in (float, int) and math.isfinite(value):
+        return value
+    return None
+
+
+def failed_creations(
+    local: dict[str, Any], previous: dict[str, Any]
+) -> dict[str, float]:
+    """Detect explicit dump failures even if yesterday's file is still fresh.
+
+    The backup loop can continue after a failed pg_basebackup. Logs are
+    optional evidence. Only fixed archive kinds may leave this process.
+    """
+    # Log rotation or temporary log unavailability cannot prove recovery.
+    prior = previous.get("failed_creations")
+    failed = {}
+    if isinstance(prior, dict):
+        for kind in ("logical", "physical"):
+            at = timestamp(prior.get(kind))
+            if at is not None and at > (local.get(kind) or 0):
+                failed[kind] = at
+    if not local:
+        return failed
+    try:
+        process = subprocess.run(
+            [
+                "docker",
+                "logs",
+                "--timestamps",
+                "--since",
+                "26h",
+                "--tail",
+                "200",
+                "ugc-db_backup-1",
+            ],
+            capture_output=True,
+            timeout=1,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return failed
+    for line in (process.stdout + b"\n" + process.stderr).splitlines():
+        match = re.match(rb"(\S+) Error creating (base )?backup:", line)
+        if match:
+            kind = "physical" if match[2] else "logical"
+            with suppress(ValueError):
+                at = datetime.fromisoformat(
+                    match[1].decode("ascii")
+                ).timestamp()
+                if at > (local.get(kind) or 0):
+                    failed[kind] = max(at, failed.get(kind, 0))
+    return failed
+
+
 def backup_status(cache_path: Path, now: float) -> dict[str, Any]:
     cached: dict[str, Any] = {}
     if cache_path.exists():
@@ -329,16 +471,18 @@ def backup_status(cache_path: Path, now: float) -> dict[str, Any]:
         cached = {}
     age = now - cached.get("checked_at", 0)
     ttl = 600 if cached.get("ok") else 60
-    if 0 <= age < ttl:
+    if "checked_at" in cached and 0 <= age < ttl:
         return cached
     probe = run_backup_probe()
+    result: dict[str, Any]
     if probe.get("ok") is True:
         result = {
             "ok": True,
-            "logical": probe.get("logical"),
-            "physical": probe.get("physical"),
             "failures": 0,
         }
+        used = probe.get("used_bytes")
+        if type(used) is int and used >= 0:
+            result["used_bytes"] = used
     else:
         stage = probe.get("stage")
         reason = probe.get("error")
@@ -355,10 +499,22 @@ def backup_status(cache_path: Path, now: float) -> dict[str, Any]:
         previous = previous if isinstance(previous, int) else 0
         result = {
             "ok": False,
-            "logical": cached.get("logical"),
-            "physical": cached.get("physical"),
             "failures": min(previous + 1, 3),
         }
+
+    # Keep the SSH response limited to counters and timestamps. Never forward
+    # archive names, fingerprints, S3 responses or exception strings.
+    source = probe if result["ok"] else cached
+    for kind in BACKUP_KINDS:
+        result[kind] = timestamp(source.get(kind))
+    local = probe.get("local")
+    if isinstance(local, dict):
+        result["local"] = {
+            k: timestamp(local[k]) for k in BACKUP_KINDS if k in local
+        }
+    result["failed_creations"] = failed_creations(
+        result.get("local", {}), cached
+    )
     result["checked_at"] = now
     cache_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     temporary = cache_path.with_suffix(f".{os.getpid()}.tmp")
@@ -398,7 +554,8 @@ def snapshot(cache_path: Path) -> dict[str, Any]:
         result["database_ready"] = data.get("ready") is True
     except Exception:
         result["database_ready"] = False
-    result["backup"] = backup_status(cache_path, time.time())
+    if result["services"]["db_backup"] not in ("missing", "unhealthy"):
+        result["backup"] = backup_status(cache_path, time.time())
     result["generated_at"] = time.time()
     return result
 

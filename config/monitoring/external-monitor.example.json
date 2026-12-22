@@ -13,5 +13,6 @@
       "contains": "type=\"password\""
     }
   ],
+  "backup_private_chat_id": null,
   "snapshot": null
 }

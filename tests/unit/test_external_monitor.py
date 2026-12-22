@@ -243,7 +243,8 @@ def test_one_cached_s3_failure_is_not_counted_as_multiple_attempts():
     data["backup"].update(ok=False, failures=1)
     results = {o.name: o for o in monitor.snapshot_observations(data, 1000)}
     assert "Проверка S3" not in results
-    assert results["Логическая копия"].ok
+    # A cached success cannot close a previously delivered upload failure.
+    assert "Логическая копия" not in results
 
 
 def test_s3_alert_waits_for_sustained_failure_and_survives_restart(tmp_path):
@@ -677,10 +678,12 @@ def test_s3_query_classifies_failed_operation(
 ):
     client = Mock()
     paginate = client.get_paginator.return_value.paginate
+    logical = None
     if stage == "head_object":
-        stamp = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime(
-            "%Y%m%d_%H%M%S"
-        )
+        created = datetime.now(timezone.utc) - timedelta(minutes=5)
+        logical = int(created.timestamp())
+        stamp = created.strftime("%Y%m%d_%H%M%S")
+        (tmp_path / f"ugc_backup_{stamp}.sql.gz").write_bytes(b"x")
         paginate.return_value = [
             {
                 "Contents": [
@@ -702,7 +705,11 @@ def test_s3_query_classifies_failed_operation(
         monkeypatch.setenv(key, "fake")
     exec(reporter.S3_QUERY, {})
     captured = capsys.readouterr()
-    assert json.loads(captured.out) == {"error": reason, "stage": stage}
+    assert json.loads(captured.out) == {
+        "error": reason,
+        "stage": stage,
+        "local": {"logical": logical, "physical": None, "recovery": None},
+    }
     assert not captured.err
 
 
@@ -715,7 +722,7 @@ def test_s3_query_does_not_confuse_recent_upload_with_new_backup(
     client = Mock()
 
     def pages(**kwargs):
-        if kwargs["Prefix"] == "backups/":
+        if not kwargs.get("Prefix"):
             return [
                 {
                     "Contents": [
