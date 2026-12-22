@@ -27,8 +27,9 @@ healthy app replicas, and the existing internal admin `/health` response,
 including the result of `SELECT 1`. That endpoint is accessed inside the
 existing admin container; no public readiness endpoint is introduced.
 
-The reporter checks logical and physical S3 backups every ten minutes. Failed
-queries are retried after one minute; only three distinct failed attempts
+The reporter checks logical, physical and encrypted configuration backups
+every ten minutes. Failed queries are retried after one minute.
+Only three distinct failed attempts
 make the S3 check unhealthy. Telegram sends an S3 check alert after 15 more
 minutes of failure. A successful check before that deadline clears the timer.
 Recovery is sent only after a delivered alert. The backup freshness alerts
@@ -36,11 +37,51 @@ keep their existing timing. Repeated reads of the same cached failure do not
 increase the attempt count. The reporter parses the creation timestamp from
 the filename, rather than trusting the upload date: migrating an old archive
 does not make it fresh. It compares
-the remote size, SHA metadata and payload ETag with the local archive. Hashes
-are cached against inode/size/mtime, so each new archive is hashed once, not
-every poll. No dumps are downloaded and no S3/database credentials leave the
-production backup container. A failed S3 request is reported as unknown,
-separately from a confirmed missing/stale backup. Freshness limit: 26 hours.
+the remote size, SHA-256 metadata and payload ETag with the local archive.
+DB fingerprints are cached against inode, size and mtime. The host hashes
+the newest encrypted recovery archive in the operational recovery directory
+and passes only its metadata on stdin to the backup container. No dumps are
+downloaded or decrypted. The external host receives timestamps, fixed status
+fields and bucket usage. A failed S3 request leaves upload status unknown.
+
+### Backup alert delivery
+
+| Condition | Server Alerts | Private chat with the monitoring bot |
+|---|---|---|
+| Backup worker stopped, failed dump, or missing DB archive within 26 h | Yes | Yes |
+| Scheduled configuration archive missing after 15 min, or older than 7 h | Yes | Yes |
+| New archive unconfirmed in S3 after 15 min, including integrity mismatch | Yes | Yes |
+| Sustained inability to query S3 | Yes | No |
+| Bucket usage, all prefixes, decimal 10 GB limit | ≥80% | ≥95% |
+
+The UTC configuration schedule follows `config/recovery.cron`, at minute 20
+every six hours. Allow one probe interval plus confirmation time after a
+deadline. A bounded check for explicit pg_dump and pg_basebackup errors in
+the backup worker logs supplements the age check. The reporter keeps only
+the dump type and failure time until it sees a newer local archive. A probe
+timeout or log rotation cannot clear the failure. The freshness check still
+runs when logs are unavailable.
+These checks do not prove that a restore will succeed.
+
+Keep the existing `chat_id` for Server Alerts. On the external monitor with
+the SSH snapshot enabled, set `backup_private_chat_id` in its private JSON
+to the approved positive numeric Telegram chat ID used for the owner's
+existing direct dialogue with the same monitoring bot. The bot username
+identifies the sender. A null or omitted private ID preserves channel-only
+delivery. Do not copy this setting to the peer monitor or commit a real ID.
+The bot must already have permission to message the recipient.
+
+Install the reporter first. Check for local timestamps for all three kinds
+and `used_bytes` after the old cache expires, then run the updated external
+monitor with `--check` before activation. That command only reads probes.
+The running service checks the bot and each destination separately. Each
+destination has its own persisted acknowledgements, retry timer and four-hour
+reminders. Only recipients of a confirmed alert receive a recovery. A dropped
+Telegram response after delivery can still result in a retry. To disable DMs,
+remove only the private ID and restart the external monitor. Keep its state.
+
+For isolated failure simulations run
+`uv run pytest -q tests/unit/test_external_monitor.py tests/unit/test_backup_monitor.py`.
 
 On the UMC production host, use `journalctl -t umc-monitor-snapshot` to see
 failed S3 attempts. Each attempt logs its stage and a fixed error category,

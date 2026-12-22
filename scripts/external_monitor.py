@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import hashlib
 import ipaddress
 import json
 import os
@@ -25,6 +26,14 @@ from typing import Any
 
 MAX_BODY = 131072
 MAX_BACKUP_AGE = 26 * 3600
+MAX_RECOVERY_AGE = 7 * 3600
+UPLOAD_GRACE = 15 * 60
+S3_CAPACITY = 10_000_000_000  # Same limit as backup_recovery.py.
+BACKUPS = {
+    "logical": ("Логическая копия", MAX_BACKUP_AGE),
+    "physical": ("Физическая копия", MAX_BACKUP_AGE),
+    "recovery": ("Копия конфигурации", MAX_RECOVERY_AGE),
+}
 S3_ALERT_DELAY = 15 * 60
 MAX_PEER_AGE = 90
 
@@ -35,6 +44,8 @@ class Observation:
     ok: bool
     detail: str
     notify_after: int = 0
+    # None = channel only. Capacity has a separate threshold in the DM.
+    private_ok: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,100 @@ def check_peer_heartbeat(probe: dict[str, str]) -> Observation:
     )
 
 
+def backup_observation(
+    kind: str, backup: dict[str, Any], now: float
+) -> Observation | None:
+    name, limit = BACKUPS[kind]
+    checked = backup.get("checked_at", now)
+    local = backup.get("local", {})
+    confirmed = backup.get(kind)
+    if kind in backup.get("failed_creations", ()):
+        return Observation(
+            name,
+            False,
+            "Задание создания копии базы завершилось ошибкой",
+            private_ok=False,
+        )
+    # A cached pre-upload sample must never become proof of upload failure
+    # just because the external poller's clock has moved past the grace period.
+    if kind in local:
+        created = local[kind]
+        if created is None or not -30 <= checked - created <= limit:
+            return Observation(
+                name,
+                False,
+                f"Нет свежего архива на сервере за {limit // 3600} ч",
+                private_ok=False,
+            )
+        if kind == "recovery":
+            # config/recovery.cron runs at minute 20 every six hours UTC.
+            slot = int(checked - UPLOAD_GRACE - 1200) // 21600 * 21600 + 1200
+            if created < slot:
+                return Observation(
+                    name,
+                    False,
+                    "Плановая копия на сервере не создана",
+                    private_ok=False,
+                )
+        if not backup.get("ok"):
+            return None
+        if confirmed != created:
+            if checked - created < UPLOAD_GRACE:
+                return None
+            return Observation(
+                name,
+                False,
+                "Архив создан, загрузка или целостность в S3 не подтверждена",
+                private_ok=False,
+            )
+    elif kind == "recovery" or not backup.get("ok"):
+        # Older reporters do not expose the recovery directory.
+        return None
+    valid = (
+        isinstance(confirmed, (int, float))
+        and -30 <= checked - confirmed <= limit
+    )
+    return Observation(
+        name,
+        valid,
+        "Свежая копия подтверждена в S3"
+        if valid
+        else f"Нет подтверждённой копии в S3 за {limit // 3600} ч",
+        private_ok=valid,
+    )
+
+
+def backup_observations(
+    backup: dict[str, Any], now: float
+) -> list[Observation]:
+    observations = []
+    if backup.get("ok") is True or backup.get("failures", 0) >= 3:
+        observations.append(
+            Observation(
+                "Проверка S3",
+                backup.get("ok") is True,
+                "Не удалось проверить копии в S3",
+                notify_after=S3_ALERT_DELAY,
+            )
+        )
+    for kind in BACKUPS:
+        item = backup_observation(kind, backup, now)
+        if item is not None:
+            observations.append(item)
+    used = backup.get("used_bytes")
+    if backup.get("ok") and type(used) is int and used >= 0:
+        percent = used * 100 / S3_CAPACITY
+        observations.append(
+            Observation(
+                "Место в S3",
+                percent < 80,
+                f"Занято {percent:.1f}% от лимита 10 ГБ",
+                private_ok=percent < 95,
+            )
+        )
+    return observations
+
+
 def snapshot_observations(
     data: dict[str, Any], now: float
 ) -> list[Observation]:
@@ -136,35 +241,20 @@ def snapshot_observations(
             ),
         ]
     )
-    backup = data.get("backup", {})
-    # Unknown/transient reads neither open nor resolve an S3 incident. Count
-    # distinct source attempts, not repeatedly polling one cached failure.
-    if backup.get("ok") is True or backup.get("failures", 0) >= 3:
+    worker = services.get("db_backup")
+    if worker in ("healthy", "unhealthy", "missing"):
+        running = worker == "healthy"
         observations.append(
             Observation(
-                "Проверка S3",
-                backup.get("ok") is True,
-                "Не удалось проверить копии в S3",
-                notify_after=S3_ALERT_DELAY,
+                "Сервис резервного копирования",
+                running,
+                "Копирование базы остановлено. Проверка S3 приостановлена",
+                private_ok=running,
             )
         )
-    for kind, label in (
-        ("logical", "Логическая копия"),
-        ("physical", "Физическая копия"),
-    ):
-        created = backup.get(kind)
-        # Failed S3 queries are reported as unknown, never as a fabricated age.
-        if created is None and not backup.get("ok"):
-            continue
-        valid = (
-            isinstance(created, (int, float))
-            and -30 <= now - created <= MAX_BACKUP_AGE
-        )
-        observations.append(
-            Observation(
-                label, valid, "Нет подтверждённой копии моложе 26 часов"
-            )
-        )
+        if not running:
+            return observations
+    observations.extend(backup_observations(data.get("backup", {}), now))
     return observations
 
 
@@ -286,6 +376,13 @@ def load_state(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"checks": {}}
     state = json.loads(path.read_text())
+    validate_state(state)
+    if "private" in state:
+        validate_state(state["private"])
+    return state
+
+
+def validate_state(state: dict[str, Any]) -> None:
     if not isinstance(state.get("checks"), dict):
         raise ValueError("invalid_state")
     for entry in state["checks"].values():
@@ -295,7 +392,6 @@ def load_state(path: Path) -> dict[str, Any]:
             entry.get("sent_at"), (int, float)
         ):
             raise ValueError("invalid_check_state")
-    return state
 
 
 def validate_probe(probe: dict[str, str]) -> None:
@@ -338,6 +434,11 @@ def load_config(path: Path) -> dict[str, Any]:
     if not re.fullmatch(r"-100[0-9]{5,}", str(config.get("chat_id", ""))):
         raise ValueError("channel_or_supergroup_id_required")
     snapshot = config.get("snapshot")
+    private = config.get("backup_private_chat_id")
+    if private is not None and (
+        not snapshot or not re.fullmatch(r"[1-9][0-9]{0,18}", str(private))
+    ):
+        raise ValueError("private_backup_recipient_requires_snapshot")
     if snapshot:
         ipaddress.ip_address(snapshot["host"])
         if not re.fullmatch(r"[a-z_][a-z0-9_-]*", snapshot["user"]):
@@ -362,9 +463,7 @@ def telegram(
     return data["result"]
 
 
-def validate_recipient(
-    token: str, chat_id: str, expected_bot: str | None = None
-) -> None:
+def bot_identity(token: str, expected_bot: str | None) -> dict[str, Any]:
     identity = telegram(token, "getMe", {})
     if identity.get("is_bot") is not True:
         raise ValueError("bot_identity_required")
@@ -373,6 +472,20 @@ def validate_recipient(
         and identity.get("username", "").lower() != expected_bot.lower()
     ):
         raise ValueError("unexpected_bot_identity")
+    return identity
+
+
+def validate_private(token: str, chat_id: str, expected_bot: str) -> None:
+    bot_identity(token, expected_bot)
+    chat = telegram(token, "getChat", {"chat_id": chat_id})
+    if chat.get("type") != "private" or str(chat.get("id")) != chat_id:
+        raise ValueError("unexpected_backup_recipient")
+
+
+def validate_recipient(
+    token: str, chat_id: str, expected_bot: str | None = None
+) -> None:
+    identity = bot_identity(token, expected_bot)
     chat = telegram(token, "getChat", {"chat_id": chat_id})
     if chat.get("type") not in ("channel", "supergroup"):
         raise ValueError("private_alert_channel_required")
@@ -410,45 +523,122 @@ def collect(config: dict[str, Any], credentials: Path) -> list[Observation]:
     return observations
 
 
+def deliver(
+    state: dict[str, Any],
+    observations: list[Observation],
+    now: float,
+    token: str,
+    chat_id: str,
+    username: str,
+    *,
+    private: bool = False,
+) -> None:
+    events = evaluate(state, observations, now)
+    if not events:
+        # A missing observation during a transient outage is not recovery.
+        if set(state.get("retry_checks", ())) <= {o.name for o in observations}:
+            state["retry_at"] = 0
+            state.pop("retry_checks", None)
+        return
+    pending = set(state.get("retry_checks", ()))
+    if now < state.get("retry_at", 0) and pending:
+        events = [event for event in events if event.name not in pending]
+    if not events:
+        return
+    try:
+        if private:
+            validate_private(token, chat_id, username)
+        else:
+            validate_recipient(token, chat_id, username)
+        telegram(
+            token,
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "text": format_message(events),
+                "disable_web_page_preview": True,
+            },
+        )
+    except Exception as error:
+        state["retry_at"] = now + 300
+        state["retry_checks"] = sorted(pending | {e.name for e in events})
+        target = "private" if private else "channel"
+        print(
+            f"notification_failed:{target}:{type(error).__name__}", flush=True
+        )
+        return
+    acknowledge(state, events, now)
+    remaining = pending - {e.name for e in events}
+    if remaining:
+        state["retry_checks"] = sorted(remaining)
+    else:
+        state.pop("retry_checks", None)
+        state["retry_at"] = 0
+
+
+def dispatch(
+    config: dict[str, Any],
+    token: str,
+    state: dict[str, Any],
+    state_path: Path,
+    observations: list[Observation],
+    now: float,
+) -> None:
+    username = config["bot_username"]
+    deliver(state, observations, now, token, str(config["chat_id"]), username)
+    state["last_cycle"] = now
+    # Persist the channel acknowledgement before attempting the optional DM.
+    atomic_json(state_path, state)
+    recipient = config.get("backup_private_chat_id")
+    if recipient is None:
+        return
+    target = hashlib.sha256(str(recipient).encode()).hexdigest()
+    if state.get("private", {}).get("target") != target:
+        state["private"] = {"target": target, "checks": {}}
+    private_items = [
+        Observation(item.name, item.private_ok, item.detail)
+        for item in observations
+        if item.private_ok is not None
+    ]
+    deliver(
+        state["private"],
+        private_items,
+        now,
+        token,
+        str(recipient),
+        username,
+        private=True,
+    )
+    atomic_json(state_path, state)
+
+
 def run(config: dict[str, Any], credentials: Path, state_path: Path) -> None:
     token = (credentials / "telegram_token").read_text().strip()
-    validate_recipient(token, str(config["chat_id"]), config["bot_username"])
     state = load_state(state_path)
-    checked_at = 0.0
+    checked_at = float("-inf")
     while True:
         start = time.monotonic()
         observations = collect(config, credentials)
         now = time.time()
         if now - checked_at >= 300:
+            # One inaccessible destination must not stop the other one.
             try:
                 validate_recipient(
                     token, str(config["chat_id"]), config["bot_username"]
                 )
             except Exception:
-                print("recipient_validation_failed", flush=True)
+                print("recipient_validation_failed:channel", flush=True)
+            if config.get("backup_private_chat_id") is not None:
+                try:
+                    validate_private(
+                        token,
+                        str(config["backup_private_chat_id"]),
+                        config["bot_username"],
+                    )
+                except Exception:
+                    print("recipient_validation_failed:private", flush=True)
             checked_at = now
-        events = evaluate(state, observations, now)
-        # A recovered incident no longer needs its failed initial delivery.
-        if not events:
-            state["retry_at"] = 0
-        if events and now >= state.get("retry_at", 0):
-            try:
-                telegram(
-                    token,
-                    "sendMessage",
-                    {
-                        "chat_id": config["chat_id"],
-                        "text": format_message(events),
-                        "disable_web_page_preview": True,
-                    },
-                )
-                acknowledge(state, events, now)
-                state["retry_at"] = 0
-            except Exception as error:
-                state["retry_at"] = now + 300
-                print("notification_failed:" + type(error).__name__, flush=True)
-        state["last_cycle"] = now
-        atomic_json(state_path, state)
+        dispatch(config, token, state, state_path, observations, now)
         print(
             json.dumps(
                 {
@@ -485,6 +675,12 @@ def main() -> None:
         validate_recipient(
             token, str(config["chat_id"]), config["bot_username"]
         )
+        if config.get("backup_private_chat_id") is not None:
+            validate_private(
+                token,
+                str(config["backup_private_chat_id"]),
+                config["bot_username"],
+            )
         destination = args.config.parent / "telegram-token"
         fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as stream:
