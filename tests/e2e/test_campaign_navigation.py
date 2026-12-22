@@ -48,9 +48,11 @@ def test_creator_gets_consent_settings_without_publishing_controls(
     page, platform
 ):
     errors = open_app(page, network_for(creator=True), platform)
-    page.evaluate(
-        "window.__umcAppBridge.showScreen('screen-blogger-dashboard')"
-    )
+    # Finish initial routing before switching roles as a user would.
+    expect(page.locator("#screen-advertiser-dashboard")).to_be_visible()
+    page.locator("#btn-change-role-from-adv").click()
+    page.locator('[data-role="blogger"]').click()
+    expect(page.locator("#screen-blogger-dashboard")).to_be_visible()
     expect(
         page.locator("#screen-blogger-dashboard [data-campaign-workbench-open]")
     ).to_be_hidden()

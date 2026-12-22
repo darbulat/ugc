@@ -173,10 +173,11 @@ async def test_new_direct_binding_cannot_be_backdated_by_source_created_at():
     partner, old_partner = uuid4(), uuid4()
     profile = await creator(profiles, bindings, old_partner)
     clock.now += timedelta(hours=1)
-    await bindings.save(
+    bindings.identity_history.observe_binding(
+        await bindings.get_by_referred_user(profile.user_id),
         UserReferralBinding(
             partner, profile.user_id, START - timedelta(days=30)
-        )
+        ),
     )
     assert (
         await service.count_verified_direct_creators(partner, START)
@@ -198,7 +199,10 @@ async def test_future_dated_direct_binding_activates_at_its_source_boundary():
     partner = uuid4()
     profile = await creator(profiles, bindings, uuid4())
     future = START + timedelta(hours=1)
-    await bindings.save(UserReferralBinding(partner, profile.user_id, future))
+    bindings.identity_history.observe_binding(
+        await bindings.get_by_referred_user(profile.user_id),
+        UserReferralBinding(partner, profile.user_id, future),
+    )
     assert (
         await service.count_verified_direct_creators(partner, START)
     ).verified_count == 0

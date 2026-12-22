@@ -235,7 +235,10 @@ async def creator_inviters(
             UserModel.telegram,
         )
         .join(UserModel, UserModel.user_id == binding.referrer_user_id)
-        .where(binding.referred_user_id.in_(creator_ids))
+        .where(
+            binding.referred_user_id.in_(creator_ids),
+            binding.referred_user_id != binding.referrer_user_id,
+        )
     )
     return {
         creator_id: {

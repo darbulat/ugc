@@ -8,6 +8,7 @@ from typing import Optional
 from uuid import UUID
 
 from ugc_bot.application.ports import (
+    AdvertiserProfileRepository,
     BloggerProfileRepository,
     TransactionManager,
     UserReferralBindingRepository,
@@ -35,21 +36,25 @@ class ReferralService:
     user_referral_binding_repo: UserReferralBindingRepository
     transaction_manager: TransactionManager | None = None
     blogger_repo: BloggerProfileRepository | None = None
+    advertiser_repo: AdvertiserProfileRepository | None = None
 
-    async def _creator_registered_at(
+    async def _registered_at(
         self, user_id: UUID, session: object | None
     ) -> datetime | None:
-        if self.blogger_repo is None:
-            return None
-        profile = await self.blogger_repo.get_by_user_id(
-            user_id, session=session
-        )
-        if profile is None:
-            return None
-        registered_at = profile.created_at or profile.updated_at
-        return registered_at.replace(
-            tzinfo=registered_at.tzinfo or timezone.utc
-        )
+        """Switching roles must not start a second invitation window."""
+        dates = []
+        for repo in (self.blogger_repo, self.advertiser_repo):
+            if repo is None:
+                continue
+            profile = await repo.get_by_user_id(user_id, session=session)
+            if profile is None:
+                continue
+            registered = profile.created_at or profile.updated_at
+            if registered is not None:
+                dates.append(
+                    registered.replace(tzinfo=registered.tzinfo or timezone.utc)
+                )
+        return min(dates, default=None)
 
     def parse_referral_code(self, text: str | None) -> str | None:
         """Extract referral code from /start ref_XXX payload.
@@ -75,7 +80,7 @@ class ReferralService:
 
         Returns True if saved, user already had a pending referral,
         or user already has a binding (no pending needed).
-        Does not capture a new invite for a registered creator.
+        Does not capture a new invite for a registered creator or advertiser.
         """
 
         async def _run(session: object | None) -> bool:
@@ -101,7 +106,7 @@ class ReferralService:
             if existing_binding is not None:
                 return True
 
-            if await self._creator_registered_at(user_id, session) is not None:
+            if await self._registered_at(user_id, session) is not None:
                 return False
 
             pending = UserReferralPending(
@@ -121,7 +126,7 @@ class ReferralService:
     ) -> Optional[UserReferralBinding]:
         """Create user referral binding from pending if exists.
 
-        Deletes pending after binding. Returns binding or None.
+        Consume an invitation only on successful conversion.
         When session is provided, uses it; otherwise opens own transaction.
         """
 
@@ -129,7 +134,7 @@ class ReferralService:
             pending = await self.user_referral_pending_repo.get_by_user(
                 creator_user_id, session=sess
             )
-            if pending is None:
+            if pending is None or pending.referrer_user_id == creator_user_id:
                 return None
 
             existing = (
@@ -138,21 +143,14 @@ class ReferralService:
                 )
             )
             if existing is not None:
-                await self.user_referral_pending_repo.delete_by_user(
-                    creator_user_id, session=sess
-                )
+                # A pre-existing overlap is history, not a second invitation.
                 return existing
 
-            registered_at = await self._creator_registered_at(
-                creator_user_id, sess
-            )
+            registered_at = await self._registered_at(creator_user_id, sess)
             invited_at = pending.created_at.replace(
                 tzinfo=pending.created_at.tzinfo or timezone.utc
             )
             if registered_at is not None and invited_at > registered_at:
-                await self.user_referral_pending_repo.delete_by_user(
-                    creator_user_id, session=sess
-                )
                 return None
 
             binding = UserReferralBinding(

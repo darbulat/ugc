@@ -32,6 +32,7 @@ from ugc_bot.domain.enums import (
     PayoutRequestStatus,
 )
 from ugc_bot.infrastructure.db.models import (
+    AdvertiserProfileModel,
     BloggerProfileModel,
     InteractionModel,
     OfferDispatchModel,
@@ -48,6 +49,11 @@ from ugc_bot.infrastructure.db.repositories.legacy_financial_guards import (
     SqlAlchemyLegacyFinancialGuardRepository,
 )
 
+_DIRECT_REFERRAL = (
+    UserReferralBindingModel.referrer_user_id
+    != UserReferralBindingModel.referred_user_id
+)
+
 
 @dataclass(slots=True)
 class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
@@ -60,16 +66,21 @@ class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
         binding: UserReferralBinding,
         session: object | None = None,
     ) -> None:
-        """Persist referral binding."""
+        """Do not replace an earlier partner or change the binding date."""
+        if binding.referrer_user_id == binding.referred_user_id:
+            raise ValueError("self_referral_forbidden")
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
-            model = UserReferralBindingModel(
-                referrer_user_id=binding.referrer_user_id,
-                referred_user_id=binding.referred_user_id,
-                created_at=binding.created_at,
+            await db_session.execute(
+                pg_insert(UserReferralBindingModel)
+                .values(
+                    referrer_user_id=binding.referrer_user_id,
+                    referred_user_id=binding.referred_user_id,
+                    created_at=binding.created_at,
+                )
+                .on_conflict_do_nothing(index_elements=["referred_user_id"])
             )
-            await db_session.merge(model)
 
     async def get_by_referred_user(
         self, referred_user_id: UUID, session: object | None = None
@@ -102,7 +113,8 @@ class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
                 select(UserReferralBindingModel)
                 .where(
                     UserReferralBindingModel.referrer_user_id
-                    == referrer_user_id
+                    == referrer_user_id,
+                    _DIRECT_REFERRAL,
                 )
                 .order_by(UserReferralBindingModel.created_at)
                 .offset(offset)
@@ -125,7 +137,8 @@ class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
                 .select_from(UserReferralBindingModel)
                 .where(
                     UserReferralBindingModel.referrer_user_id
-                    == referrer_user_id
+                    == referrer_user_id,
+                    _DIRECT_REFERRAL,
                 )
             )
             return int(exec_result.scalar_one() or 0)
@@ -136,6 +149,8 @@ class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
         session: object | None = None,
     ) -> tuple[UserReferralBinding, bool]:
         """Save binding using SAVEPOINT; return existing on conflict."""
+        if binding.referrer_user_id == binding.referred_user_id:
+            raise ValueError("self_referral_forbidden")
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
@@ -161,6 +176,30 @@ class SqlAlchemyUserReferralBindingRepository(UserReferralBindingRepository):
                 return _to_user_referral_binding_entity(result), False
 
 
+def open_referral_invite():
+    """Keep historical overlaps and late invitations out of the active queue."""
+    pending = UserReferralPendingModel
+    binding = UserReferralBindingModel
+    return and_(
+        pending.user_id != pending.referrer_user_id,
+        ~select(binding.referred_user_id)
+        .where(binding.referred_user_id == pending.user_id)
+        .exists(),
+        ~select(BloggerProfileModel.user_id)
+        .where(
+            BloggerProfileModel.user_id == pending.user_id,
+            BloggerProfileModel.created_at < pending.created_at,
+        )
+        .exists(),
+        ~select(AdvertiserProfileModel.user_id)
+        .where(
+            AdvertiserProfileModel.user_id == pending.user_id,
+            AdvertiserProfileModel.created_at < pending.created_at,
+        )
+        .exists(),
+    )
+
+
 @dataclass(slots=True)
 class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
     """SQLAlchemy-backed user referral pending repository."""
@@ -173,6 +212,8 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
         session: object | None = None,
     ) -> None:
         """Keep the first invite even when links arrive concurrently."""
+        if pending.referrer_user_id == pending.user_id:
+            raise ValueError("self_referral_forbidden")
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
@@ -193,6 +234,9 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
                         == pending.user_id
                     )
                     .exists(),
+                    select(AdvertiserProfileModel.user_id)
+                    .where(AdvertiserProfileModel.user_id == pending.user_id)
+                    .exists(),
                     select(BloggerProfileModel.user_id)
                     .where(BloggerProfileModel.user_id == pending.user_id)
                     .exists(),
@@ -200,12 +244,15 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
             )
             if (await db_session.execute(unavailable)).scalar_one_or_none():
                 return
-            model = UserReferralPendingModel(
-                user_id=pending.user_id,
-                referrer_user_id=pending.referrer_user_id,
-                created_at=pending.created_at,
+            await db_session.execute(
+                pg_insert(UserReferralPendingModel)
+                .values(
+                    user_id=pending.user_id,
+                    referrer_user_id=pending.referrer_user_id,
+                    created_at=pending.created_at,
+                )
+                .on_conflict_do_nothing()
             )
-            await db_session.merge(model)
 
     async def get_by_user(
         self, user_id: UUID, session: object | None = None
@@ -216,7 +263,10 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
         ) as db_session:
             exec_result = await db_session.execute(
                 select(UserReferralPendingModel)
-                .where(UserReferralPendingModel.user_id == user_id)
+                .where(
+                    UserReferralPendingModel.user_id == user_id,
+                    open_referral_invite(),
+                )
                 .order_by(
                     UserReferralPendingModel.created_at,
                     UserReferralPendingModel.referrer_user_id,
@@ -254,7 +304,8 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
                 select(UserReferralPendingModel)
                 .where(
                     UserReferralPendingModel.referrer_user_id
-                    == referrer_user_id
+                    == referrer_user_id,
+                    open_referral_invite(),
                 )
                 .order_by(UserReferralPendingModel.created_at)
                 .offset(offset)
@@ -277,7 +328,8 @@ class SqlAlchemyUserReferralPendingRepository(UserReferralPendingRepository):
                 .select_from(UserReferralPendingModel)
                 .where(
                     UserReferralPendingModel.referrer_user_id
-                    == referrer_user_id
+                    == referrer_user_id,
+                    open_referral_invite(),
                 )
             )
             return int(exec_result.scalar_one() or 0)
@@ -488,6 +540,8 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
         self, entry: ReferralIncomeEntry, session: object | None = None
     ) -> None:
         """Save entry; skip if duplicate key."""
+        if entry.referrer_user_id == entry.referred_user_id:
+            raise ValueError("self_referral_forbidden")
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
@@ -506,20 +560,23 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     created_at=entry.created_at,
                 )
                 .on_conflict_do_nothing(
-                    constraint="uq_referral_income_order_referrer_referred_type"
+                    index_elements=[
+                        "order_id",
+                        "referred_user_id",
+                        "income_type",
+                    ]
                 )
             )
             await db_session.execute(stmt)
 
-    async def exists(
+    async def has_accrual(
         self,
         order_id: UUID,
-        referrer_user_id: UUID,
         referred_user_id: UUID,
         income_type: str,
         session: object | None = None,
     ) -> bool:
-        """Return True if entry exists for order+referrer+referred+type."""
+        """Check order, referred user and side across all partners."""
         async with _resolve_session(
             self.session_factory, session
         ) as db_session:
@@ -528,8 +585,6 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                 .select_from(ReferralIncomeEntryModel)
                 .where(
                     ReferralIncomeEntryModel.order_id == order_id,
-                    ReferralIncomeEntryModel.referrer_user_id
-                    == referrer_user_id,
                     ReferralIncomeEntryModel.referred_user_id
                     == referred_user_id,
                     ReferralIncomeEntryModel.income_type == income_type,
@@ -672,8 +727,6 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     and_(
                         ReferralIncomeEntryModel.order_id
                         == OrderModel.order_id,
-                        ReferralIncomeEntryModel.referrer_user_id
-                        == UserReferralBindingModel.referrer_user_id,
                         ReferralIncomeEntryModel.referred_user_id
                         == UserReferralBindingModel.referred_user_id,
                         ReferralIncomeEntryModel.income_type == "creator",
@@ -685,6 +738,7 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     OrderModel.financial_version.is_(None),
                     InteractionModel.status == InteractionStatus.OK,
                     OrderModel.bloggers_needed > 0,
+                    _DIRECT_REFERRAL,
                     ReferralIncomeEntryModel.entry_id.is_(None),
                 )
                 .limit(limit)
@@ -732,8 +786,6 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     and_(
                         ReferralIncomeEntryModel.order_id
                         == OrderModel.order_id,
-                        ReferralIncomeEntryModel.referrer_user_id
-                        == UserReferralBindingModel.referrer_user_id,
                         ReferralIncomeEntryModel.referred_user_id
                         == UserReferralBindingModel.referred_user_id,
                         ReferralIncomeEntryModel.income_type == "advertiser",
@@ -743,6 +795,7 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     OrderModel.status == OrderStatus.CLOSED,
                     OrderModel.financial_version.is_(None),
                     PaymentModel.status == PaymentStatus.PAID,
+                    _DIRECT_REFERRAL,
                     ReferralIncomeEntryModel.entry_id.is_(None),
                 )
                 .limit(limit)
@@ -819,6 +872,7 @@ class SqlReferralOrderIncomeLoader:
                 .where(
                     UserReferralBindingModel.referrer_user_id
                     == referrer_user_id,
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                     InteractionModel.status == InteractionStatus.OK,
@@ -876,6 +930,7 @@ class SqlReferralOrderIncomeLoader:
                 .where(
                     UserReferralBindingModel.referrer_user_id
                     == referrer_user_id,
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                 )
@@ -948,6 +1003,7 @@ class SqlReferralOrderIncomeLoader:
                 .where(
                     UserReferralBindingModel.referrer_user_id
                     == referrer_user_id,
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                     InteractionModel.status == InteractionStatus.OK,
@@ -981,6 +1037,7 @@ class SqlReferralOrderIncomeLoader:
                 .where(
                     UserReferralBindingModel.referrer_user_id
                     == referrer_user_id,
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                 )
@@ -1065,6 +1122,7 @@ class SqlReferralOrderIncomeLoader:
                     UserReferralBindingModel.referrer_user_id.in_(
                         referrer_user_ids
                     ),
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                     InteractionModel.status == InteractionStatus.OK,
@@ -1102,6 +1160,7 @@ class SqlReferralOrderIncomeLoader:
                     UserReferralBindingModel.referrer_user_id.in_(
                         referrer_user_ids
                     ),
+                    _DIRECT_REFERRAL,
                     OrderModel.status == OrderStatus.CLOSED,
                     PaymentModel.status == PaymentStatus.PAID,
                 )

@@ -148,6 +148,10 @@ async def test_correction_keeps_history_and_requires_current_proof(
     await env["repos"]["user_referral_binding_repo"].save(
         UserReferralBinding(old, referred, env["clock"].at)
     )
+    # A normal invite replay cannot perform the administrator's correction.
+    await env["repos"]["user_referral_binding_repo"].save(
+        UserReferralBinding(new, referred, env["clock"].at)
+    )
     with env["pg"].connect() as connection:
         original = connection.execute(
             text(
@@ -158,6 +162,7 @@ async def test_correction_keeps_history_and_requires_current_proof(
             ),
             {"id": referred},
         ).all()
+    assert [row.referrer_user_id for row in original] == [old]
     repair = BindingCorrectionCommand(
         "repair:" + str(referred),
         env["admin"].user_id,

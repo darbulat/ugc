@@ -95,7 +95,9 @@ def _deps(*, user=None, start_text="", support_response="", support_chat_id=""):
     return {
         "messenger_client": AsyncMock(),
         "user_role_service": user_role_service,
-        "referral_service": AsyncMock(),
+        "referral_service": AsyncMock(
+            parse_referral_code=MagicMock(return_value=None)
+        ),
         "bot_texts_service": AsyncMock(
             get=AsyncMock(side_effect=_get),
             get_many=AsyncMock(side_effect=_get_many),
@@ -141,9 +143,17 @@ async def test_start_handler_uses_fallback_text_when_empty():
 
 @pytest.mark.asyncio
 async def test_start_handler_with_referral_code():
-    """/start ref_CODE is handled the same as /start."""
-    deps = _deps()
+    """Forward a MAX deep link to the same first-invite service as Telegram."""
+    user = _user()
+    deps = _deps(user=user)
+    deps["user_role_service"].set_user.return_value = user
+    referral = deps["referral_service"]
+    referral.parse_referral_code.return_value = "abc123"
     await router.route_message(_incoming_msg("/start ref_ABC123"), deps)
+    referral.parse_referral_code.assert_called_once_with("/start ref_ABC123")
+    referral.save_pending_referral.assert_awaited_once_with(
+        user.user_id, "abc123"
+    )
     deps["messenger_client"].send_text.assert_called()
     deps["user_role_service"].set_country.assert_called_once()
 

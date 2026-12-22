@@ -230,7 +230,7 @@ async def test_overview_counts_managers_across_pages_and_reads_legacy_income(
     factory, _, _, clock, data = collaboration_pg
     app = application(container, config)
     app.state.dispatcher["partner_view_service"].clock = clock
-    approved, pending, unrelated = (uuid4() for _ in range(3))
+    approved, pending, unrelated, other_creator = (uuid4() for _ in range(4))
     registered_at = clock.at - timedelta(days=2)
     async with factory.begin() as db:
         await db.execute(
@@ -247,7 +247,7 @@ async def test_overview_counts_managers_across_pages_and_reads_legacy_income(
                 username="synthetic",
                 status=UserStatus.ACTIVE,
             )
-            for user_id in (approved, pending, unrelated)
+            for user_id in (approved, pending, unrelated, other_creator)
         )
         await db.flush()
         await db.execute(
@@ -278,18 +278,18 @@ async def test_overview_counts_managers_across_pages_and_reads_legacy_income(
             ReferralIncomeEntryModel(
                 entry_id=uuid4(),
                 referrer_user_id=referrer_id,
-                referred_user_id=data["creator"],
+                referred_user_id=referred,
                 order_id=data["order"],
-                income_type="blogger",
+                income_type="creator",
                 currency=currency,
                 platform_revenue=Decimal("1000.00"),
                 commission_rate=amount / 1000,
                 commission_amount=amount,
                 created_at=registered_at,
             )
-            for referrer_id, currency, amount in (
-                (data["client"], "KZT", Decimal("75.25")),
-                (unrelated, "RUB", Decimal("96.00")),
+            for referrer_id, referred, currency, amount in (
+                (data["client"], data["creator"], "KZT", Decimal("75.25")),
+                (unrelated, other_creator, "RUB", Decimal("96.00")),
             )
         )
     try:

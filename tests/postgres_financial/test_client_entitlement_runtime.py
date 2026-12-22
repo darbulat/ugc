@@ -31,9 +31,18 @@ capture_env = _capture_env
 
 
 def seed_attribution(env, *, years=0, referred=True):
-    partner, stranger = uuid4(), uuid4()
+    stranger = uuid4()
     with Session(env["pg"]) as db, db.begin():
-        for user_id in (partner, stranger):
+        # A returning client keeps the original partner across orders.
+        original = None
+        if referred:
+            original = db.execute(
+                select(UserReferralBindingModel.referrer_user_id).where(
+                    UserReferralBindingModel.referred_user_id == env["client"]
+                )
+            ).scalar_one_or_none()
+        partner = original or uuid4()
+        for user_id in (stranger,) if original else (partner, stranger):
             db.add(
                 UserModel(
                     user_id=user_id,
@@ -52,7 +61,7 @@ def seed_attribution(env, *, years=0, referred=True):
                 )
             )
         db.flush()
-        if referred:
+        if referred and original is None:
             db.add(
                 UserReferralBindingModel(
                     referrer_user_id=partner, referred_user_id=env["client"]

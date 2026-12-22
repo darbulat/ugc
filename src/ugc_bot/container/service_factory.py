@@ -604,6 +604,7 @@ def build_bot_services(
         user_referral_binding_repo=repos["user_referral_binding_repo"],
         transaction_manager=transaction_manager,
         blogger_repo=repos["blogger_repo"],
+        advertiser_repo=repos["advertiser_repo"],
     )
     geocoder = build_geocoder(config)
     exchange_rate_service = build_exchange_rate_service(config)

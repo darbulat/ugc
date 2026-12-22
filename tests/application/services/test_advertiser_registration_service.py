@@ -596,3 +596,16 @@ async def test_save_advertiser_before_agreement_preserves_user_country() -> (
     assert saved_user.country == "kz", (
         "user.country must be preserved after save_advertiser_before_agreement"
     )
+
+
+@pytest.mark.asyncio
+async def test_repeat_registration_keeps_original_referral_cutoff():
+    users = InMemoryUserRepository()
+    customers = InMemoryAdvertiserProfileRepository()
+    uid = await _seed_user(users)
+    service = AdvertiserRegistrationService(users, customers)
+    first = await service.register_advertiser(uid, "@test", "Original")
+    updated = await service.register_advertiser(uid, "@test", "Updated")
+    assert updated.brand == "Updated"
+    assert first.created_at is not None
+    assert updated.created_at == first.created_at

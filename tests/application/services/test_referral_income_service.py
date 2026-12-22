@@ -3237,7 +3237,7 @@ async def test_compute_income_from_loader_uses_decimal_precision() -> None:
 
 @pytest.mark.asyncio
 async def test_income_entry_exists_returns_true_when_present() -> None:
-    """exists() should return True when entry already recorded."""
+    """has_accrual() checks the original order, user and side."""
     from datetime import datetime, timezone
     from decimal import Decimal
     from uuid import uuid4
@@ -3267,16 +3267,9 @@ async def test_income_entry_exists_returns_true_when_present() -> None:
     )
     await repo.save(entry)
 
-    assert (
-        await repo.exists(order_id, referrer_id, referred_id, "creator") is True
-    )
-    assert (
-        await repo.exists(order_id, referrer_id, referred_id, "advertiser")
-        is False
-    )
-    assert (
-        await repo.exists(uuid4(), referrer_id, referred_id, "creator") is False
-    )
+    assert await repo.has_accrual(order_id, referred_id, "creator") is True
+    assert await repo.has_accrual(order_id, referred_id, "advertiser") is False
+    assert await repo.has_accrual(uuid4(), referred_id, "creator") is False
 
 
 @pytest.mark.asyncio

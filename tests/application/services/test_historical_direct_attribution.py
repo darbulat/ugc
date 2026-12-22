@@ -59,7 +59,9 @@ async def test_correction_keeps_old_payment_attribution_and_original_date():
     old = UserReferralBinding(first, user.user_id, START - timedelta(days=100))
     await bindings.save(old)
     clock.now += timedelta(hours=1)
-    await bindings.save(replace(old, referrer_user_id=second))
+    bindings.identity_history.observe_binding(
+        old, replace(old, referrer_user_id=second)
+    )
     assert (
         await service.resolve_direct_binding(user.user_id, START)
     ).referrer_user_id == first
@@ -105,7 +107,9 @@ async def test_future_replacement_never_resurrects_previous_referrer():
     await bindings.save(old)
     clock.now += timedelta(hours=1)
     future = START + timedelta(hours=3)
-    await bindings.save(UserReferralBinding(second, user.user_id, future))
+    history.observe_binding(
+        old, UserReferralBinding(second, user.user_id, future)
+    )
     assert [o.active for o in history.binding_observations[-2:]] == [
         False,
         True,
@@ -124,7 +128,9 @@ async def test_future_replacement_never_resurrects_previous_referrer():
 @pytest.mark.asyncio
 async def test_self_referral_is_known_ineligible():
     service, _, _, bindings, _, user = await setup_attribution()
-    await bindings.save(UserReferralBinding(user.user_id, user.user_id, START))
+    bindings.identity_history.observe_binding(
+        None, UserReferralBinding(user.user_id, user.user_id, START)
+    )
     result = await service.resolve_direct_binding(user.user_id, START)
     assert result.referrer_user_id is None
     assert result.reason == "self_referral"
@@ -140,7 +146,9 @@ async def test_self_referral_cannot_increase_verified_direct_count():
         profiles, user_id, confirmed=True
     )
     await profiles.save(replace(profile, instagram_user_id="self-stable-id"))
-    await bindings.save(UserReferralBinding(user_id, user_id, START))
+    bindings.identity_history.observe_binding(
+        None, UserReferralBinding(user_id, user_id, START)
+    )
     result = await service.count_verified_direct_creators(user_id, START)
     assert result.verified_count == 0
 
@@ -171,7 +179,7 @@ async def test_repeated_user_save_cannot_rewrite_first_registration_fact():
     clock.now += timedelta(hours=1)
     await users.save(replace(user, created_at=clock.now))
     current = await bindings.get_by_referred_user(user.user_id)
-    await bindings.save(replace(current, referrer_user_id=uuid4()))
+    history.observe_binding(current, replace(current, referrer_user_id=uuid4()))
     result = await service.resolve_direct_binding(user.user_id, clock.now)
     assert result.registered_at == START - timedelta(days=400)
     assert all(

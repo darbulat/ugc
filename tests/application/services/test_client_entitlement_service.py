@@ -143,18 +143,13 @@ async def test_changed_funding_under_lock_requires_retry_before_issuance():
 
 @pytest.mark.asyncio
 async def test_new_historical_recipient_under_barrier_requires_whole_retry():
-    service, source, ledger, _, bindings, event = await scenario()
+    service, source, ledger, history, bindings, event = await scenario()
 
     async def committed_writer():
         # Same observed timestamp models an earlier in-flight write becoming
         # visible after discovery. PostgreSQL concurrency is tested separately.
-        await bindings.save(
-            UserReferralBinding(
-                uuid4(),
-                source.capture.client_id,
-                START,
-            )
-        )
+        old = await bindings.get_by_referred_user(source.capture.client_id)
+        history.observe_binding(old, replace(old, referrer_user_id=uuid4()))
 
     source.change_under_lock = committed_writer
     with pytest.raises(ValueError, match="scope_changed_retry"):

@@ -290,12 +290,11 @@ class InMemoryUserReferralBindingRepository(UserReferralBindingRepository):
     ) -> None:
         """Persist referral binding."""
         old = await self.get_by_referred_user(binding.referred_user_id)
+        if binding.referrer_user_id == binding.referred_user_id:
+            raise ValueError("self_referral_forbidden")
+        if old is not None:
+            return
         self.identity_history.observe_binding(old, binding)
-        self._bindings = [
-            b
-            for b in self._bindings
-            if b.referred_user_id != binding.referred_user_id
-        ]
         self._bindings.append(binding)
 
     async def get_by_referred_user(
@@ -316,7 +315,10 @@ class InMemoryUserReferralBindingRepository(UserReferralBindingRepository):
     ) -> Iterable[UserReferralBinding]:
         """List bindings by referrer user ID with pagination."""
         by_referrer = [
-            b for b in self._bindings if b.referrer_user_id == referrer_user_id
+            b
+            for b in self._bindings
+            if b.referrer_user_id == referrer_user_id
+            and b.referred_user_id != referrer_user_id
         ]
         by_referrer.sort(key=lambda x: x.created_at)
         return by_referrer[offset : offset + limit]
@@ -326,7 +328,10 @@ class InMemoryUserReferralBindingRepository(UserReferralBindingRepository):
     ) -> int:
         """Count bindings by referrer user ID."""
         return sum(
-            1 for b in self._bindings if b.referrer_user_id == referrer_user_id
+            1
+            for b in self._bindings
+            if b.referrer_user_id == referrer_user_id
+            and b.referred_user_id != referrer_user_id
         )
 
     async def save_or_get_existing(
@@ -354,6 +359,8 @@ class InMemoryUserReferralPendingRepository(UserReferralPendingRepository):
         session: object | None = None,
     ) -> None:
         """Persist pending referral."""
+        if pending.referrer_user_id == pending.user_id:
+            raise ValueError("self_referral_forbidden")
         self._pending.setdefault(pending.user_id, pending)
 
     async def get_by_user(
@@ -519,36 +526,32 @@ class InMemoryReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
     """In-memory implementation of referral income entry repository."""
 
     entries: list[ReferralIncomeEntry] = field(default_factory=list)
-    _seen: set[tuple] = field(default_factory=set)
 
     async def save(
         self, entry: ReferralIncomeEntry, session: object | None = None
     ) -> None:
-        """Save entry; skip if duplicate key."""
-        key = (
+        """Save one commission per order, referred user and side."""
+        if entry.referrer_user_id == entry.referred_user_id:
+            raise ValueError("self_referral_forbidden")
+        if not await self.has_accrual(
             entry.order_id,
-            entry.referrer_user_id,
             entry.referred_user_id,
             entry.income_type,
-        )
-        if key in self._seen:
-            return
-        self._seen.add(key)
-        self.entries.append(entry)
+            session=session,
+        ):
+            self.entries.append(entry)
 
-    async def exists(
+    async def has_accrual(
         self,
         order_id: UUID,
-        referrer_user_id: UUID,
         referred_user_id: UUID,
         income_type: str,
         session: object | None = None,
     ) -> bool:
-        """Return True if entry exists for order+referrer+referred+type."""
+        """Check order, referred user and side across all partners."""
         for entry in self.entries:
             if (
                 entry.order_id == order_id
-                and entry.referrer_user_id == referrer_user_id
                 and entry.referred_user_id == referred_user_id
                 and entry.income_type == income_type
             ):

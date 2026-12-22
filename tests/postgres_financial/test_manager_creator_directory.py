@@ -161,6 +161,10 @@ async def test_first_invite_is_fixed_and_existing_creator_cannot_be_claimed(
                 )
             )
         await signup.confirm_blogger_agreement(existing)
+        # Old links are invisible to registration, but remain in history.
+        async with factory.begin() as db:
+            assert await db.get(UserReferralPendingModel, (existing, first))
+        assert await pending.count_by_referrer(first) == 0
         assert await pending.get_by_user(existing) is None
         assert await bindings.get_by_referred_user(existing) is None
 

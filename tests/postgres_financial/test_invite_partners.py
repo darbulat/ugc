@@ -168,9 +168,13 @@ async def test_existing_referrer_is_preserved_even_when_staff_selects_another(
         ).instagram_url = f"https://instagram.com/{handle}"
         original, proposed = partner(db), partner(db)
         if pending:
+            # paid_order advances the order clock beyond the profile timestamp.
+            registered = db.get(BloggerProfileModel, creator).created_at
             db.add(
                 UserReferralPendingModel(
-                    user_id=creator, referrer_user_id=original, created_at=at
+                    user_id=creator,
+                    referrer_user_id=original,
+                    created_at=registered - timedelta(seconds=1),
                 )
             )
         else:
@@ -436,3 +440,41 @@ async def test_cross_account_referrals_allow_foreign_key_checks(
                 )
                 == owner
             )
+
+
+@pytest.mark.asyncio
+async def test_manual_invite_cannot_revive_a_late_registration_link(intake_env):
+    env = intake_env
+    _, oid, _, _, _ = await paid_order(env, interested_creators=0)
+    with Session(env["pg"]) as db, db.begin():
+        creator = seed_profile(db, stable_id=uuid4().hex)
+        handle = f"u{creator.hex[:20]}"
+        profile = db.get(BloggerProfileModel, creator)
+        profile.instagram_url = f"https://instagram.com/{handle}"
+        original, proposed = partner(db), partner(db)
+        late = profile.created_at + timedelta(seconds=1)
+        db.add(
+            UserReferralPendingModel(
+                user_id=creator, referrer_user_id=original, created_at=late
+            )
+        )
+        db.flush()
+        identity = create_invite(db, oid, None, None, handle, late)
+        save_partner(db, identity, proposed, late, "admin:test")
+        assert db.get(UserReferralPendingModel, (creator, original)) is not None
+        assert (
+            db.scalar(
+                select(UserReferralBindingModel.referrer_user_id).where(
+                    UserReferralBindingModel.referred_user_id == creator
+                )
+            )
+            is None
+        )
+        assert (
+            db.scalar(
+                select(PARTNERS.c.referrer_id).where(
+                    PARTNERS.c.invite_id == identity
+                )
+            )
+            is None
+        )

@@ -376,7 +376,8 @@ async def test_correction_order_navigation_returns_all_200_captured_positions(
     rt.env["clock"].at = datetime.now(timezone.utc)
     request = command(rt.env, position_count=200)
     result = await service(rt.env).create(request)
-    await captured_order(rt.env, existing=(request, result))
+    second = await captured_order(rt.env, existing=(request, result))
+    assert second["partner"] == rt.facts["partner"]
     app, own, _ = application(rt, "telegram")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
