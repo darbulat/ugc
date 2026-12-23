@@ -5,7 +5,7 @@ from dataclasses import asdict
 from typing import cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import Table, and_, insert, or_, select, text
+from sqlalchemy import Table, and_, bindparam, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
@@ -111,11 +111,23 @@ class SqlAlchemyPayoutRepository:
         )
         for item in sorted({r["paid_item_id"] for r in rows}, key=str):
             await self.ledger.lock_item(item, session=db)
-        for row in rows:
-            locked = await db.scalar(
-                text("SELECT lock_payout_obligation(:obligation_id)"),
-                {"obligation_id": row["id"]},
+        # Older schemas used the caller's own FOR UPDATE privilege. Select
+        # the lock operation once, never retry a failed or forbidden lock.
+        if rows and await db.scalar(
+            text(
+                "SELECT to_regprocedure('lock_payout_obligation(uuid)') "
+                "IS NOT NULL"
             )
+        ):
+            lock = text("SELECT lock_payout_obligation(:obligation_id)")
+        else:
+            lock = (
+                select(obligations.c.id)
+                .where(obligations.c.id == bindparam("obligation_id"))
+                .with_for_update()
+            )
+        for row in rows:
+            locked = await db.scalar(lock, {"obligation_id": row["id"]})
             if locked != row["id"]:
                 raise ValueError("payout_obligation_unavailable")
         if request_id is not None:
