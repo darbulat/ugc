@@ -1,0 +1,47 @@
+# Opt-in after installing the role. Supply a separate random hex password
+# through Compose interpolation, outside the shared application env_file.
+x-runtime-db: &runtime-db
+  environment:
+    DATABASE_URL: postgresql+psycopg://ugc_runtime:${UMC_RUNTIME_PASSWORD:?Missing runtime password}@runtime_pool:6432/${POSTGRES_DB:-ugc}
+    UMC_REQUIRE_RUNTIME_ROLE: "1"
+    # Override inherited maintenance credentials from env_file and snapshots.
+    POSTGRES_USER: ""
+    POSTGRES_PASSWORD: ""
+    PGUSER: ""
+    PGPASSWORD: ""
+    DB_PASSWORD: ""
+    INSTAGRAM_DISCOVERY_DATABASE_URL: ""
+  depends_on:
+    runtime_pool:
+      condition: service_started
+
+services:
+  # Private session pool. Keep the existing pool available for migrations,
+  # rollback and peers which have not switched yet.
+  runtime_pool:
+    image: edoburu/pgbouncer@sha256:60da975e9d47dd4785df5f855ee803dd54a185cc9509a6c81497b18756cabc08
+    environment:
+      DB_HOST: db
+      DB_NAME: ${POSTGRES_DB:-ugc}
+      DB_USER: ugc_runtime
+      DB_PASSWORD: ${UMC_RUNTIME_PASSWORD:?Missing runtime password}
+      AUTH_TYPE: scram-sha-256
+      LISTEN_PORT: "6432"
+      POOL_MODE: session
+      IGNORE_STARTUP_PARAMETERS: extra_float_digits,options
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  app: *runtime-db
+  app_2: *runtime-db
+  admin: *runtime-db
+  max_bot: *runtime-db
+  instagram_webhook: *runtime-db
+  kafka_consumer: *runtime-db
+  scheduler: *runtime-db
+  outbox_processor: *runtime-db
+  instagram_stats_scheduler: *runtime-db
+  instagram_stats_collector_scheduler: *runtime-db
+  funnel_metrics: *runtime-db

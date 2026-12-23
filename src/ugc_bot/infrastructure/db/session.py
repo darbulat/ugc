@@ -1,10 +1,11 @@
 """Database session factory and transaction helpers."""
 
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Protocol, TypeVar
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.url import URL, make_url
 from sqlalchemy.ext.asyncio import (
@@ -13,6 +14,61 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+
+# Checked once per physical connection, including connections through a pool.
+_RUNTIME_ROLE_CHECK = """
+SELECT current_user = 'ugc_runtime' AND session_user = current_user
+    AND NOT (rolsuper OR rolcreaterole OR rolcreatedb
+             OR rolreplication OR rolbypassrls)
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_auth_members WHERE member = r.oid
+    )
+    AND NOT has_schema_privilege('public', 'CREATE')
+    AND NOT has_parameter_privilege(
+        'session_replication_role', 'SET')
+    AND NOT has_database_privilege(current_database(), 'CREATE')
+    AND NOT EXISTS (
+        SELECT FROM pg_catalog.pg_class c
+        WHERE c.relnamespace = 'public'::regnamespace
+          AND c.relkind IN ('r', 'p')
+          AND (c.relname IN (
+              'financial_obligations', 'financial_movements', 'rate_snapshots',
+              'financial_audit_events', 'financial_physical_proof_claims',
+              'referral_income_entries', 'user_referral_bindings',
+              'financial_wallets'
+          ) OR starts_with(c.relname, 'financial_payout_'))
+          AND (
+              has_table_privilege(c.oid, 'DELETE,TRUNCATE,TRIGGER')
+              OR (c.relname NOT IN (
+                      'financial_wallets', 'financial_payout_states'
+                  )
+                  AND has_any_column_privilege(c.oid, 'UPDATE'))
+          )
+    )
+    AND has_function_privilege(
+        'public.lock_payout_obligation(uuid)', 'EXECUTE')
+FROM pg_catalog.pg_roles r WHERE rolname = current_user
+"""
+
+
+def _check_runtime_role(connection: Any, record: Any) -> None:
+    """Reject a pool routed to an owner before lending out the connection."""
+    cursor = connection.cursor()
+    try:
+        cursor.execute(_RUNTIME_ROLE_CHECK)
+        if cursor.fetchone() != (True,):
+            raise RuntimeError("Unexpected application database privileges")
+    finally:
+        cursor.close()
+        connection.rollback()
+
+
+def _guard_runtime_engine(engine: Engine) -> None:
+    if (
+        engine.url.username == "ugc_runtime"
+        or os.environ.get("UMC_REQUIRE_RUNTIME_ROLE") == "1"
+    ):
+        event.listen(engine, "connect", _check_runtime_role)
 
 
 def create_db_engine(
@@ -28,7 +84,7 @@ def create_db_engine(
     url = make_url(database_url)
     if url.drivername.startswith("sqlite"):
         return create_engine(database_url, pool_pre_ping=True)
-    return create_engine(
+    engine = create_engine(
         database_url,
         pool_pre_ping=True,
         pool_size=pool_size,
@@ -36,6 +92,8 @@ def create_db_engine(
         pool_timeout=pool_timeout,
         pool_recycle=pool_recycle,
     )
+    _guard_runtime_engine(engine)
+    return engine
 
 
 def _ensure_async_url(url: URL) -> URL:
@@ -63,7 +121,7 @@ def create_async_db_engine(
     url = _ensure_async_url(make_url(database_url))
     if url.drivername.startswith("sqlite"):
         return create_async_engine(url, pool_pre_ping=True)
-    return create_async_engine(
+    engine = create_async_engine(
         url,
         pool_pre_ping=True,
         pool_size=pool_size,
@@ -71,6 +129,8 @@ def create_async_db_engine(
         pool_timeout=pool_timeout,
         pool_recycle=pool_recycle,
     )
+    _guard_runtime_engine(engine.sync_engine)
+    return engine
 
 
 def create_session_factory(

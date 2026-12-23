@@ -112,11 +112,12 @@ class SqlAlchemyPayoutRepository:
         for item in sorted({r["paid_item_id"] for r in rows}, key=str):
             await self.ledger.lock_item(item, session=db)
         for row in rows:
-            await db.execute(
-                select(obligations.c.id)
-                .where(obligations.c.id == row["id"])
-                .with_for_update()
+            locked = await db.scalar(
+                text("SELECT lock_payout_obligation(:obligation_id)"),
+                {"obligation_id": row["id"]},
             )
+            if locked != row["id"]:
+                raise ValueError("payout_obligation_unavailable")
         if request_id is not None:
             await db.execute(
                 select(TABLE_MAP["states"])
