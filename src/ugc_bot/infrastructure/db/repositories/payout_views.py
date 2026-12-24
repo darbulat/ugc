@@ -38,6 +38,7 @@ AMOUNTS = {
         "currency",
         "amount_minor",
         "paid_item_id",
+        "kind",
     ),
     "financial_movements": tuple(
         m.Base.metadata.tables["financial_movements"].c.keys()
@@ -701,6 +702,7 @@ class PayoutSnapshot:
                 obligation.c.currency,
                 obligation.c.amount_minor,
                 obligation.c.paid_item_id,
+                obligation.c.kind,
             ).where(obligation.c.recipient_id == recipient_id)
         )
         entries = await self._rows(
@@ -716,6 +718,11 @@ class PayoutSnapshot:
             )
         )
         source = []
+        if any(
+            (r["paid_item_id"] is None) != (r["kind"] == "legacy_opening")
+            for r in raw
+        ):
+            source.append("payout_source_integrity_required")
         # An unscoped orphan is a global integrity stop, never attributed to
         # the movement's actor or exposed as a different owner's history.
         orphan = await self.session.scalar(
@@ -898,6 +905,7 @@ class PayoutSnapshot:
                     table,
                     obligation.c.paid_item_id,
                     obligation.c.recipient_id.label("actual_owner"),
+                    obligation.c.kind.label("actual_kind"),
                 )
                 .outerjoin(obligation, obligation.c.id == table.c.obligation_id)
                 .where(table.c.request_id == request_id)
@@ -905,7 +913,8 @@ class PayoutSnapshot:
             )
             for allocation in rows:
                 if (
-                    allocation["paid_item_id"] is None
+                    (allocation["paid_item_id"] is None)
+                    != (allocation["actual_kind"] == "legacy_opening")
                     or allocation["actual_owner"] != row["recipient_id"]
                     or allocation["recipient_id"] != row["recipient_id"]
                     or allocation["currency"] != row["currency"]

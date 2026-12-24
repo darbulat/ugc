@@ -13,6 +13,7 @@ New code should import from the specific modules directly.
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Dict, List, Optional
 from uuid import UUID
 
@@ -120,6 +121,11 @@ class ReferralIncomeService:
         return await self._stats().get_referral_balances_batch(
             user_ids, now=now, session=session
         )
+
+    async def transferred_rub(self, users: list[UUID]) -> dict[UUID, Decimal]:
+        if self.referral_income_entry_repo is None:
+            return {}
+        return await self.referral_income_entry_repo.transferred_rub(users)
 
     async def get_multicurrency_stats(
         self, referrer_user_id: UUID

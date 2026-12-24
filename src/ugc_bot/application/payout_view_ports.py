@@ -49,7 +49,7 @@ class ReadActor:
 @dataclass(frozen=True, slots=True)
 class ReadObligation:
     basis: ObligationBasis
-    paid_item_id: UUID
+    paid_item_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +80,7 @@ class RequisiteRead:
 @dataclass(frozen=True, slots=True)
 class ReadAllocation:
     obligation_id: UUID
-    paid_item_id: UUID
+    paid_item_id: UUID | None
     amount_minor: int
 
 

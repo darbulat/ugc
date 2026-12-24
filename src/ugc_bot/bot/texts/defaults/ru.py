@@ -317,6 +317,7 @@ RU: dict[str, str] = {
     "lbl_referral_income_line": "• {amount} {symbol} ({count} заказов)",
     "lbl_referral_approx_total": "≈ {amount} {symbol} (примерный итог)",
     "lbl_referral_paid_currency": "Выплачено: {amount} {symbol}",
+    "lbl_referral_transferred": "Перенесено в кошелёк: {amount} ₽",
     "lbl_referral_pending_currency": "В ожидании: {amount} {symbol}",
     "btn_referral_payout_currency": "Выплатить {amount} {symbol}",
     "msg_referral_payout_today_currency": "Вы уже подавали заявку на вывод {currency} сегодня.",

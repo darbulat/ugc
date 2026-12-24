@@ -1289,6 +1289,10 @@ class PayoutRequestRepository(ABC):
 class ReferralIncomeEntryRepository(ABC):
     """Repository for referral income entries."""
 
+    async def transferred_rub(self, users: list[UUID]) -> dict[UUID, Decimal]:
+        """Only SQL deployments have a financial ledger."""
+        return {}
+
     @abstractmethod
     async def save(
         self, entry: ReferralIncomeEntry, session: object | None = None

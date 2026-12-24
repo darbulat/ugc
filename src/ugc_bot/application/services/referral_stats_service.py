@@ -149,11 +149,17 @@ class ReferralStatsService:
             )
         )
 
+        transferred = (
+            await self.referral_income_entry_repo.transferred_rub(
+                [referrer_user_id]
+            )
+        ).get(referrer_user_id, Decimal("0"))
         available_by_currency: dict[str, Decimal] = {}
         for currency, income in income_by_currency.items():
             paid = paid_by_currency.get(currency, Decimal("0"))
             pending = pending_by_currency.get(currency, Decimal("0"))
-            available = max(income - paid - pending, Decimal("0"))
+            moved = transferred if currency == "RUB" else Decimal("0")
+            available = max(income - paid - pending - moved, Decimal("0"))
             available_by_currency[currency] = available
 
         return MultiCurrencyReferralStats(
@@ -163,6 +169,7 @@ class ReferralStatsService:
             paid_by_currency=paid_by_currency,
             pending_by_currency=pending_by_currency,
             available_by_currency=available_by_currency,
+            transferred_rub=transferred,
             has_request_today_by_currency=has_request_today_by_currency,
         )
 

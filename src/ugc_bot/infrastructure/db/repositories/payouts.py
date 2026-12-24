@@ -109,7 +109,10 @@ class SqlAlchemyPayoutRepository:
             .mappings()
             .all()
         )
-        for item in sorted({r["paid_item_id"] for r in rows}, key=str):
+        items = {
+            r["paid_item_id"] for r in rows if r["kind"] != "legacy_opening"
+        }
+        for item in sorted(items, key=str):
             await self.ledger.lock_item(item, session=db)
         # Older schemas used the caller's own FOR UPDATE privilege. Select
         # the lock operation once, never retry a failed or forbidden lock.

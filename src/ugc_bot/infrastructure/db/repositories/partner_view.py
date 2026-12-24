@@ -289,7 +289,7 @@ async def _financial(db, actor_id, at):
                 snapshot.c.registered_at,
                 snapshot.c.verified_count,
             )
-            .join(snapshot, snapshot.c.id == obligation.c.snapshot_id)
+            .outerjoin(snapshot, snapshot.c.id == obligation.c.snapshot_id)
             .where(
                 obligation.c.recipient_id == actor_id,
                 obligation.c.currency == "RUB",
@@ -306,9 +306,11 @@ async def _financial(db, actor_id, at):
             r["amount_minor"],
             r["base_minor"],
             r["rate_bps"],
-            r["rate_source"],
+            r["rate_source"]
+            if r["kind"] != "legacy_opening"
+            else "legacy_opening",
             r["policy_version"],
-            r["snapshot_at"],
+            r["snapshot_at"] or r["recorded_at"],
             r["registered_at"],
             r["verified_count"],
         )

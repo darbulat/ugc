@@ -30,10 +30,10 @@ def _minor(balances):
 def _group_balances(obligations, replay):
     groups = []
     earnings = {"referral_minor": 0, "management_minor": 0}
-    kinds = KINDS + (
-        ("manual_adjustment",)
-        if any(o.kind == "manual_adjustment" for o in obligations)
-        else ()
+    kinds = KINDS + tuple(
+        kind
+        for kind in ("manual_adjustment", "legacy_opening")
+        if any(o.kind == kind for o in obligations)
     )
     for kind in kinds:
         own = [o for o in obligations if o.kind == kind]
@@ -159,8 +159,12 @@ def _financial(facts: PartnerFinancialFacts | None, actor_id, page):
             {
                 "movement_id": str(row.movement_id),
                 "obligation_id": str(obligation.obligation_id),
-                "order_id": str(obligation.order_id),
-                "paid_item_id": str(obligation.paid_item_id),
+                "order_id": str(obligation.order_id)
+                if obligation.order_id
+                else None,
+                "paid_item_id": str(obligation.paid_item_id)
+                if obligation.paid_item_id
+                else None,
                 "assignment_id": str(obligation.assignment_id)
                 if obligation.assignment_id
                 else None,

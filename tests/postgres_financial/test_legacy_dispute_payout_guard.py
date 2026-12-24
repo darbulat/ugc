@@ -86,9 +86,13 @@ async def guard_session_factory():
 
 
 async def seed_available_income(factory, *, recipient=None, currency="RUB"):
-    recipient, creator, advertiser, order_id = (uuid4() for _ in range(4))
+    creator, advertiser, order_id = (uuid4() for _ in range(3))
+    users = [creator, advertiser]
+    if recipient is None:
+        recipient = uuid4()
+        users.append(recipient)
     async with factory.begin() as session:
-        for user_id in [recipient, creator, advertiser]:
+        for user_id in users:
             session.add(
                 UserModel(
                     user_id=user_id,

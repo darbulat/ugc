@@ -149,6 +149,7 @@ def money_snapshot(facts, missing):
                 currency="RUB",
                 amount_minor=o.basis.amount_minor,
                 paid_item_id=o.paid_item_id,
+                kind="creator_referral",
             )
             for o in financial.obligations
         ],

@@ -405,7 +405,8 @@ class PayoutViewService:
                     obligation.basis.obligation_id, {}
                 ).get("available", 0)
                 if available > 0 and remaining:
-                    selected.append(obligation.paid_item_id)
+                    if obligation.paid_item_id is not None:
+                        selected.append(obligation.paid_item_id)
                     remaining -= min(remaining, available)
             if remaining:
                 errors.append("payout_available_insufficient")
@@ -540,7 +541,11 @@ class PayoutViewService:
             errors += list(
                 await reader.item_blockers(
                     tuple(
-                        dict.fromkeys(a.paid_item_id for a in fact.allocations)
+                        dict.fromkeys(
+                            a.paid_item_id
+                            for a in fact.allocations
+                            if a.paid_item_id is not None
+                        )
                     )
                 )
             )

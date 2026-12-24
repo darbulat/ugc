@@ -291,6 +291,7 @@ EN: dict[str, str] = {
     "lbl_referral_income_line": "• {amount} {symbol} ({count} orders)",
     "lbl_referral_approx_total": "≈ {amount} {symbol} (approximate total)",
     "lbl_referral_paid_currency": "Paid: {amount} {symbol}",
+    "lbl_referral_transferred": "Transferred to wallet: {amount} RUB",
     "lbl_referral_pending_currency": "Pending: {amount} {symbol}",
     "btn_referral_payout_currency": "Withdraw {amount} {symbol}",
     "msg_referral_payout_today_currency": "You already requested {currency} payout today.",

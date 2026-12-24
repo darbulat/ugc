@@ -373,6 +373,10 @@ class PayoutService:
             else None
         )
         for row in rows:
+            # Opening balances are not tied to an order. Recipient, dispute,
+            # journal, debt and bank guards above still apply.
+            if row.get("kind") == "legacy_opening":
+                continue
             if release_check is not None:
                 await release_check(row["paid_item_id"], session=session)
             else:

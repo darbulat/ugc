@@ -130,6 +130,7 @@ MULTICURRENCY_TEXT_KEYS = (
     "lbl_referral_approx_total",
     "lbl_referral_paid_currency",
     "lbl_referral_pending_currency",
+    "lbl_referral_transferred",
     "btn_referral_payout_currency",
 )
 
@@ -195,6 +196,13 @@ def _build_mc_stats_text(
         text_parts.extend(income_lines)
     if approx_line:
         text_parts.append(approx_line)
+    if mc_stats.transferred_rub:
+        label = texts.get(
+            "lbl_referral_transferred", "Transferred to wallet: {amount} RUB"
+        )
+        paid_lines.append(
+            label.format(amount=f"{mc_stats.transferred_rub:.2f}")
+        )
     if paid_lines:
         text_parts.append("")
         text_parts.extend(paid_lines)

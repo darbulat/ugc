@@ -1122,6 +1122,21 @@ class AdminDashboardService:
             for row in rows
         ]
 
+    @staticmethod
+    async def _set_legacy_balances(
+        referrers: list[dict], service: "ReferralIncomeService"
+    ) -> dict[UUID, float]:
+        """Keep historical earnings and exclude funds now held in the wallet."""
+        ids = [UUID(r["user_id"]) for r in referrers]
+        balances = await service.get_referral_balances_batch(ids)
+        moved = await service.transferred_rub(ids)
+        earned = {}
+        for uid, row in zip(ids, referrers, strict=True):
+            income, paid = balances.get(uid, (0.0, 0.0))
+            earned[uid] = income
+            row["balance"] = round(income - paid - float(moved.get(uid, 0)), 2)
+        return earned
+
     async def _referrers_balance_filter_sort_paginate(
         self,
         referrers: list[dict],
@@ -1160,11 +1175,7 @@ class AdminDashboardService:
                 "total_balance": total_balance,
                 "referrers_total": total_referrers,
             }
-        user_ids = [UUID(r["user_id"]) for r in referrers]
-        balances = await service.get_referral_balances_batch(user_ids)
-        for r in referrers:
-            inc, paid = balances.get(UUID(r["user_id"]), (0.0, 0.0))
-            r["balance"] = round(inc - paid, 2)
+        earned = await self._set_legacy_balances(referrers, service)
         refs = self._apply_referrers_filter(referrers, referrers_filter)
         refs = self._sort_referrers(
             refs,
@@ -1174,7 +1185,7 @@ class AdminDashboardService:
         )
         total_referrers = len(refs)
         total_earned = round(
-            sum(balances.get(UUID(r["user_id"]), (0.0, 0.0))[0] for r in refs),
+            sum(earned[UUID(r["user_id"])] for r in refs),
             2,
         )
         total_balance = round(sum(r.get("balance") or 0.0 for r in refs), 2)
@@ -1214,21 +1225,10 @@ class AdminDashboardService:
                 "total_earned": total_earned,
                 "total_balance": total_balance,
             }
-        user_ids = [UUID(r["user_id"]) for r in referrers]
-        balances = await service.get_referral_balances_batch(user_ids)
-        sum_earned = 0.0
-        sum_balance = 0.0
-        for r in referrers:
-            uid = UUID(r["user_id"])
-            inc, paid = balances.get(uid, (0.0, 0.0))
-            balance = round(inc - paid, 2)
-            r["balance"] = balance
-            if sort_by_balance:
-                sum_earned += inc
-                sum_balance += balance
+        earned = await self._set_legacy_balances(referrers, service)
         if sort_by_balance:
-            total_earned = round(sum_earned, 2)
-            total_balance = round(sum_balance, 2)
+            total_earned = round(sum(earned.values()), 2)
+            total_balance = round(sum(r["balance"] for r in referrers), 2)
             referrers.sort(
                 key=lambda x: (x["balance"] or 0.0, x["user_id"]),
                 reverse=True,

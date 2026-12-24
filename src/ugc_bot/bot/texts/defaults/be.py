@@ -305,6 +305,7 @@ BE: dict[str, str] = {
     "lbl_referral_income_line": "• {amount} {symbol} ({count} заказаў)",
     "lbl_referral_approx_total": "≈ {amount} {symbol} (прыблізны вынік)",
     "lbl_referral_paid_currency": "Выплачана: {amount} {symbol}",
+    "lbl_referral_transferred": "Перанесена ў кашалёк: {amount} ₽",
     "lbl_referral_pending_currency": "Чакае: {amount} {symbol}",
     "btn_referral_payout_currency": "Выплаціць {amount} {symbol}",
     "msg_referral_payout_today_currency": "Вы ўжо падавалі заяўку на вывад {currency} сёння.",
