@@ -34,6 +34,7 @@ from ugc_bot.domain.enums import (
 from ugc_bot.infrastructure.db.models import (
     AdvertiserProfileModel,
     BloggerProfileModel,
+    FinancialObligationModel,
     InteractionModel,
     OfferDispatchModel,
     OrderModel,
@@ -593,6 +594,28 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
             )
             result = await db_session.execute(stmt)
             return (result.scalar_one() or 0) > 0
+
+    async def transferred_rub(self, users: list[UUID]) -> dict[UUID, Decimal]:
+        obligation = FinancialObligationModel.__table__.c
+        async with _resolve_session(self.session_factory, None) as db:
+            if db.get_bind().dialect.name != "postgresql":
+                return {}
+            if not await db.scalar(
+                select(func.to_regclass("financial_obligations"))
+            ):
+                return {}
+            rows = await db.execute(
+                select(
+                    obligation.recipient_id, func.sum(obligation.amount_minor)
+                )
+                .where(
+                    obligation.kind == "legacy_opening",
+                    obligation.currency == "RUB",
+                    obligation.recipient_id.in_(users),
+                )
+                .group_by(obligation.recipient_id)
+            )
+            return {uid: Decimal(amount) / 100 for uid, amount in rows}
 
     async def get_totals_by_currency(
         self, referrer_user_id: UUID, session: object | None = None

@@ -35,10 +35,12 @@ SELECT current_user = 'ugc_runtime' AND session_user = current_user
               'financial_obligations', 'financial_movements', 'rate_snapshots',
               'financial_audit_events', 'financial_physical_proof_claims',
               'referral_income_entries', 'user_referral_bindings',
-              'financial_wallets'
+              'financial_wallets', 'legacy_balance_transfers'
           ) OR starts_with(c.relname, 'financial_payout_'))
           AND (
               has_table_privilege(c.oid, 'DELETE,TRUNCATE,TRIGGER')
+              OR (c.relname = 'legacy_balance_transfers'
+                  AND has_any_column_privilege(c.oid, 'INSERT'))
               OR (c.relname NOT IN (
                       'financial_wallets', 'financial_payout_states'
                   )

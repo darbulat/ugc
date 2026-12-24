@@ -299,6 +299,7 @@ UZ: dict[str, str] = {
     "lbl_referral_income_line": "• {amount} {symbol} ({count} buyurtma)",
     "lbl_referral_approx_total": "≈ {amount} {symbol} (taxminiy jami)",
     "lbl_referral_paid_currency": "To'landi: {amount} {symbol}",
+    "lbl_referral_transferred": "Hamyonga o‘tkazildi: {amount} ₽",
     "lbl_referral_pending_currency": "Kutilmoqda: {amount} {symbol}",
     "btn_referral_payout_currency": "To'lash {amount} {symbol}",
     "msg_referral_payout_today_currency": "Siz bugun {currency} to'lov so'radingiz.",

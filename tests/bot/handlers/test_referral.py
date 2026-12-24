@@ -2051,6 +2051,26 @@ async def test_referral_list_command_page1_shows_forward_button(
     assert len(forward_texts) == 1
 
 
+def test_transferred_credit_is_visible_without_another_withdrawal():
+    from ugc_bot.bot.telegram.handlers.referral import (
+        _build_mc_payout_keyboard,
+        _build_mc_stats_text,
+    )
+
+    stats = _mc_stats(
+        income_by_currency={"RUB": Decimal("100")},
+        paid_by_currency={"RUB": Decimal("20")},
+        available_by_currency={"RUB": Decimal("0")},
+    )
+    stats.transferred_rub = Decimal("80")
+    text = _build_mc_stats_text(
+        stats, {}, {"lbl_referral_transferred": "Wallet {amount}"}
+    )
+    assert "Wallet 80.00" in text
+    assert "Paid: 20.00" in text
+    assert _build_mc_payout_keyboard(stats, {}, "Withdraw {amount}") is None
+
+
 def _mc_stats(
     *,
     creators_count: int = 0,

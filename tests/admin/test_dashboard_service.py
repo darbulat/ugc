@@ -608,6 +608,7 @@ async def test_get_dashboard_referrers_balance_and_sort_when_income_service_set(
         _FakeResult(scalar_value=0),
     ]
     mock_income = AsyncMock()
+    mock_income.transferred_rub = AsyncMock(return_value={})
     mock_income.get_referral_balances_batch = AsyncMock(
         return_value={ref_user_id: (100.0, 30.0)}
     )
@@ -658,6 +659,7 @@ async def test_get_dashboard_filter_top_by_balance_enriches_all(
         _FakeResult(scalar_value=0),
     ]
     mock_income = AsyncMock()
+    mock_income.transferred_rub = AsyncMock(return_value={ref_user_id: 15})
     mock_income.get_referral_balances_batch = AsyncMock(
         return_value={ref_user_id: (50.0, 10.0)}
     )
@@ -670,10 +672,11 @@ async def test_get_dashboard_filter_top_by_balance_enriches_all(
     data = await svc.get_dashboard("today", referrers_filter="top_by_balance")
     referrers = data["referrals"]["referrers"]
     assert len(referrers) == 1
-    assert referrers[0]["balance"] == 40.0
+    assert referrers[0]["balance"] == 25.0
     assert data["referrals"]["total_earned"] == 50.0
-    assert data["referrals"]["total_balance"] == 40.0
+    assert data["referrals"]["total_balance"] == 25.0
     mock_income.get_referral_balances_batch.assert_called_once()
+    mock_income.transferred_rub.assert_awaited_once_with([ref_user_id])
 
 
 @pytest.mark.asyncio

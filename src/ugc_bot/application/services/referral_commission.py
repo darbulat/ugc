@@ -42,6 +42,7 @@ class MultiCurrencyReferralStats:
     pending_by_currency: dict[str, Decimal]
     available_by_currency: dict[str, Decimal]
     has_request_today_by_currency: dict[str, bool]
+    transferred_rub: Decimal = Decimal("0")
 
 
 def years_since(date: datetime, reference: datetime) -> float:

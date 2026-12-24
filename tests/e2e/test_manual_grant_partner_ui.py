@@ -45,3 +45,33 @@ def test_manual_grant_group_translated_and_rate_not_applicable(
         "manual_adjustment"
     )
     assert not errors
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_opening_has_no_artificial_order_or_commission(page, platform):
+    network = PartnerNetwork(locale="ru")
+    financial = network.partner["financial"]
+    financial["groups"].append(
+        financial["groups"][0] | {"kind": "legacy_opening"}
+    )
+    financial["history"]["entries"] = [
+        financial["history"]["entries"][0]
+        | {
+            "kind": "legacy_opening",
+            "order_id": None,
+            "paid_item_id": None,
+            "rate_bps": None,
+            "rate_source": "legacy_opening",
+            "policy_version": None,
+        }
+    ]
+    errors = open_app(
+        page, network, platform, init_data=SIGNED, query="?view=partner"
+    )
+    history = page.locator("#partner-history")
+    expect(history).to_contain_text("Перенос остатка")
+    expect(history).to_contain_text("Ставка не применяется")
+    expect(history.locator(".umc-partner-reference")).to_have_count(0)
+    expect(history).not_to_contain_text("null")
+    expect(history).not_to_contain_text("legacy_opening")
+    assert not errors

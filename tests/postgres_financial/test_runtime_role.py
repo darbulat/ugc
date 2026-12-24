@@ -98,6 +98,7 @@ async def test_runtime_payout_and_history(payout_env):
         "TRUNCATE financial_payout_events CASCADE",
         "DELETE FROM users",
         "UPDATE referral_income_entries SET commission_amount=0",
+        "INSERT INTO legacy_balance_transfers DEFAULT VALUES",
         "DELETE FROM user_referral_bindings",
         "ALTER TABLE financial_obligations DISABLE TRIGGER ALL",
         "SET session_replication_role=replica",
@@ -116,6 +117,7 @@ async def test_runtime_payout_and_history(payout_env):
         "DELETE ON financial_wallets",
         "TRUNCATE ON financial_payout_events",
         "UPDATE ON referral_income_entries",
+        "INSERT (amount_minor) ON legacy_balance_transfers",
     ],
 )
 def test_role_check_rejects_later_grants(financial_pg_engine, extra):

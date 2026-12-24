@@ -59,6 +59,9 @@ from ugc_bot.infrastructure.db import (
 from ugc_bot.infrastructure.db.base import Base
 from ugc_bot.infrastructure.db.financial_schema import TRIGGER_SQL
 from ugc_bot.infrastructure.db.journal_order_schema import add_journal_order
+from ugc_bot.infrastructure.db.legacy_opening_schema import (
+    extend_opening_metadata,
+)
 from ugc_bot.infrastructure.db.legal_evidence import (
     LEGAL_EVIDENCE,  # noqa: F401
 )
@@ -1486,6 +1489,7 @@ from ugc_bot.infrastructure.db.financial_lifecycle_schema import (  # noqa: E402
 
 extend_ledger_metadata(Base.metadata)
 extend_manual_grant_metadata(Base.metadata)
+extend_opening_metadata(Base.metadata)
 
 
 class FinancialWalletModel(Base):

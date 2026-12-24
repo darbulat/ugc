@@ -292,6 +292,8 @@ BEGIN
           AND c.relkind IN ('r', 'p')
           AND (
             has_table_privilege('ugc_runtime', c.oid, 'TRUNCATE,TRIGGER')
+            OR (c.relname = 'legacy_balance_transfers'
+                AND has_any_column_privilege('ugc_runtime', c.oid, 'INSERT'))
             OR (
                 (c.relname IN ('referral_income_entries', 'user_referral_bindings')
                  OR EXISTS (

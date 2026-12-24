@@ -34,14 +34,14 @@ class PartnerPendingContext:
 class PartnerObligation:
     obligation_id: UUID
     kind: str
-    order_id: UUID
-    paid_item_id: UUID
+    order_id: UUID | None
+    paid_item_id: UUID | None
     assignment_id: UUID | None
     amount_minor: int
     base_minor: int
     rate_bps: int | None
     rate_source: str
-    policy_version: str
+    policy_version: str | None
     snapshot_at: datetime
     registered_at: datetime | None
     verified_count: int | None
