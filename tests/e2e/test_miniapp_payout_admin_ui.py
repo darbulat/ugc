@@ -20,6 +20,7 @@ from tests.e2e.test_miniapp_payout_owner_ui import (
 from tests.e2e.test_miniapp_payout_owner_ui import (
     review as owner_review,
 )
+from ugc_bot.application.payout_requisites import rub_bank_draft
 
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(30)]
 OTHER = "20000000-0000-4000-8000-000000000002"
@@ -398,6 +399,52 @@ def test_admin_latest_future_publication_is_distinct_from_effective(
     admin_enter(page, network, platform, mode="requirements")
     expect(page.locator("#admin-effective")).to_contain_text("7")
     expect(page.locator("#admin-latest")).to_contain_text("9")
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_bank_template_never_publishes_or_enables_by_default(page, platform):
+    network = AdminNetwork(locale="ru")
+    network.publications["rub_bank_draft"] = rub_bank_draft()
+    network.context["latest_publication"] = None
+    network.context["requirements"] = None
+    admin_enter(page, network, platform, mode="requirements")
+    page.locator("#admin-bank-draft summary").click()
+    expect(page.locator("#admin-bank-draft")).to_contain_text("БИК")
+    page.locator("#admin-use-bank-draft").click()
+    expect(page.locator("#admin-enabled")).not_to_be_checked()
+    expect(page.locator("#admin-document-text")).to_have_value("")
+    expect(page.locator("#admin-required-fields")).to_have_value(
+        "\n".join(rub_bank_draft()["required_fields"])
+    )
+    page.locator("#admin-enabled").check()
+    page.locator("#admin-effective-from").fill("2099-10-24T12:00:00+03:00")
+    page.locator("#admin-reason").fill("Synthetic publication")
+    for name in ("legal", "terms", "evidence"):
+        page.locator(f"#admin-{name}-reference").fill(f"synthetic-{name}")
+    page.locator("#admin-source-locale").fill("ru")
+    page.locator("#admin-review").click()
+    expect(page.locator("#admin-confirmation")).to_have_count(0)
+    page.locator("#admin-document-text").fill("Synthetic test only")
+    page.locator("#admin-review").click()
+    expect(page.locator("#admin-confirmation")).to_contain_text("БИК")
+    assert not any(p.endswith("/publish") for p, _ in network.requests)
+    page.locator("#admin-submit").click()
+    expect(page.locator("#admin-form")).to_be_empty()
+    sent = next(b for p, b in network.requests if p.endswith("/publish"))
+    assert sent["expected_version"] == 0
+    assert sent["required_fields"] == rub_bank_draft()["required_fields"]
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_paused_template_is_read_only(page, platform):
+    network = AdminNetwork()
+    network.publications["rub_bank_draft"] = rub_bank_draft()
+    network.context["writes_paused"] = True
+    network.context["capabilities"]["publish_requirements"] = False
+    admin_enter(page, network, platform, mode="requirements")
+    page.locator("#admin-bank-draft summary").click()
+    expect(page.locator("#admin-bank-draft")).to_contain_text("BIK")
+    expect(page.locator("#admin-use-bank-draft")).to_be_disabled()
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])

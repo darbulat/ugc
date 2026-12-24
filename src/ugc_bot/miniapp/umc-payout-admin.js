@@ -53,6 +53,21 @@
     uz:'Xavfsiz operatsiya kalitlari mavjud emas. O‘qish mavjud.'
   };
   var vocabulary={
+    bankDraft:['Выплата в рублях на счёт или через СБП',
+    'RUB transfer to a bank account or via SBP',
+    'Рубльмен шотқа немесе СБП арқылы төлеу',
+    'Выплата ў рублях на рахунак ці праз СБП',
+    'Rubl hisobiga yoki SBP orqali to‘lov'],
+    useDraft:['Заполнить поля по шаблону',
+    'Use template fields',
+    'Үлгі бойынша толтыру',
+    'Запоўніць палі паводле шаблону',
+    'Maydonlarni andoza bilan to‘ldirish'],
+    draftNote:['Это черновик. Для публикации нужны утверждённые условия и отдельное подтверждение.',
+    'Draft only. Publication requires approved terms and separate confirmation.',
+    'Бұл жоба. Жариялау үшін бекітілген шарттар мен бөлек растау қажет.',
+    'Гэта чарнавік. Для публікацыі патрэбныя зацверджаныя ўмовы і асобнае пацвярджэнне.',
+    'Bu qoralama. Nashr uchun tasdiqlangan shartlar va alohida tasdiq kerak.'],
     effective:['Действующая публикация',
     'Effective publication',
     'Қолданыстағы жарияланым',
@@ -986,6 +1001,29 @@
       parent.appendChild(node('div',row.document.content_text,null,'umc-admin-document'));
     }
   }
+  function bankFields(draft) {
+    var locale=(window._me||{}).locale;
+    var list=node('ul');
+    draft.field_definitions.forEach(function(field){
+      var item=node('li',field.labels[locale]||field.labels.ru);
+      if(field.allowed_values)item.appendChild(node('p',field.allowed_values.join(' · ')));
+      list.appendChild(item);
+    });
+    return list;
+  }
+  function showBankDraft(parent,draft) {
+    if(!draft)return;
+    var section=node('details',null,'admin-bank-draft');
+    section.appendChild(node('summary',t('bankDraft')));
+    section.appendChild(node('p',t('draftNote')));
+    section.appendChild(bankFields(draft));
+    var use=button(t('useDraft'),'admin-use-bank-draft',function(){
+      openPublicationDraft(draft,true);
+    });
+    use.disabled=!canPublish()||!!s.unresolved;
+    section.appendChild(use);
+    parent.appendChild(section);
+  }
   function loadPublications(cursor) {
     return read('requirements','/payouts/read/admin/requirements',pageBody(cursor),function(data){
       checkPage(data);
@@ -996,6 +1034,7 @@
       });
       create.disabled=!canPublish()||!!s.unresolved;
       r.appendChild(create);
+      showBankDraft(r,data.rub_bank_draft);
       data.entries.forEach(function(row){
         var article=node('details');
         article.appendChild(node('summary',String(row.version)));
@@ -1260,11 +1299,16 @@
       }
     });
   }
-  function openPublicationDraft(source) {
+  function openPublicationDraft(source,bankTemplate) {
     if(!canPublish()||s.unresolved||s.operation)return;
     var latest=s.context.latest_publication,version=latest?latest.version:0;
     if(!integerVersion(version,true))return;
-    var f=makeForm(t('newPublication')),enabled=field(f,'enabled',t('enabled'),'checkbox');
+    var f=makeForm(t('newPublication'));
+    if(bankTemplate){
+      f.appendChild(node('h3',t('bankDraft')));
+      f.appendChild(bankFields(source));
+    }
+    var enabled=field(f,'enabled',t('enabled'),'checkbox');
     enabled.checked=source?source.enabled===true:false;
     var effective=field(f,'effective-from',t('effective_from'),'text','',true);
     var reason=field(f,'reason',t('reason'),'textarea',source&&source.reason||'',true);
@@ -1296,12 +1340,16 @@
     var text=field(f,'document-text',t('document'),'textarea','');
     var locale=field(f,'source-locale',t('source_locale'),'text',source&&source.document?source.document.source_locale:'');
     var defs=field(f,'field-definitions',t('definitions'),'textarea',source&&source.field_definitions?JSON.stringify(source.field_definitions,null,2):'');
+    if(bankTemplate){
+      required.readOnly=defs.readOnly=true;
+      required.hidden=required.previousElementSibling.hidden=true;
+    }
     function visibility(){
       text.hidden=mode.value!=='new';
       text.previousElementSibling.hidden=text.hidden;
       locale.hidden=mode.value==='none';
       locale.previousElementSibling.hidden=locale.hidden;
-      defs.hidden=mode.value==='none';
+      defs.hidden=bankTemplate||mode.value==='none';
       defs.previousElementSibling.hidden=defs.hidden;
     }
     mode.addEventListener('change',visibility);

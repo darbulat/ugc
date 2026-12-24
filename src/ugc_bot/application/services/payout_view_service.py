@@ -1,12 +1,12 @@
 """Conservative snapshot hints and bounded payout DTOs."""
 
-import re
 from dataclasses import dataclass
 
 from ugc_bot.application.collaboration_ports import canonical
 from ugc_bot.application.payout_errors import (
     PUBLIC_PAYOUT_BLOCK_CODES,
 )
+from ugc_bot.application.payout_requisites import mask, rub_bank_draft
 from ugc_bot.application.payout_view_ports import (
     Cursor,
     Page,
@@ -52,14 +52,6 @@ def blockers(values):
             for v in values
             if v
         )
-    )
-
-
-def mask(value):
-    return (
-        value
-        if isinstance(value, str) and re.fullmatch(r"••••[\s\S]{0,4}", value)
-        else None
     )
 
 
@@ -759,7 +751,7 @@ class PayoutViewService:
                     identity="requirements_id",
                     render=lambda row: requirement(row, admin=True),
                 )
-                | {"as_of": at}
+                | {"as_of": at, "rub_bank_draft": rub_bank_draft()}
             )
 
     async def history_page(

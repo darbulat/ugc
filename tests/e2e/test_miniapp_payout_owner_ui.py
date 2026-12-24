@@ -11,6 +11,7 @@ from tests.e2e.test_miniapp_design_system import (
     open_app,
     screenshot,
 )
+from ugc_bot.application.payout_requisites import rub_bank_draft
 
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(30)]
 ACTOR = "10000000-0000-4000-8000-000000000001"
@@ -328,6 +329,86 @@ def test_unknown_reserve_reload_absent_retains_exact_explicit_retry(
     page.locator("#payout-retry").click()
     commands = [b for p, b in network.requests if p == "/payouts/request"]
     assert commands == [original, original]
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_bank_draft_fields_preserve_zeros_and_require_consent(page, platform):
+    network = PayoutNetwork()
+    network.context["requirements"].update(rub_bank_draft())
+    enter(page, network, platform)
+    page.locator("#payout-new").click()
+    page.locator("#payout-edit").click()
+    form = page.locator("#payout-secret-form")
+    expect(form.locator('[name="bank_account"]')).to_be_hidden()
+    expect(form.locator('[name="sbp_phone"]')).to_be_hidden()
+    form.locator('[name="rub_method"]').select_option("Счёт")
+    expect(form).to_contain_text("Не указывайте данные карты")
+    form.locator('[name="recipient_name"]').fill("Тестовый Получатель")
+    status = form.locator('[name="legal_status"]')
+    expect(status).to_have_value("")
+    status.select_option("Самозанятый")
+    bik = form.locator('[name="ru_bank_bik"]')
+    account = form.locator('[name="bank_account"]')
+    expect(bik).to_have_attribute("inputmode", "numeric")
+    bik.fill("012345678")
+    account.fill("0" * 16)
+    page.locator("#payout-accept").check()
+    page.locator("#payout-save").click()
+    assert not account.evaluate("n => n.checkValidity()")
+    account.fill("0" * 16 + "1234")
+    page.locator("#payout-accept").uncheck()
+    page.locator("#payout-save").click()
+    assert not any(p.endswith("/requisites") for p, _ in network.requests)
+    page.locator("#payout-accept").check()
+    page.locator("#payout-save").click()
+    expect(form).to_have_count(0)
+    sent = [b for p, b in network.requests if p.endswith("/requisites")]
+    assert len(sent) == 1
+    assert sent[0]["details"]["ru_bank_bik"] == "012345678"
+    assert sent[0]["details"]["bank_account"] == "0" * 16 + "1234"
+    assert "sbp_phone" not in sent[0]["details"]
+    assert "sbp_bank" not in sent[0]["details"]
+    assert not any(p.endswith("/request") for p, _ in network.requests)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_sbp_switch_clears_bank_data_and_consent(page, platform):
+    network = PayoutNetwork()
+    network.context["requirements"].update(rub_bank_draft())
+    enter(page, network, platform)
+    page.locator("#payout-new").click()
+    page.locator("#payout-edit").click()
+    form = page.locator("#payout-secret-form")
+    form.locator('[name="recipient_name"]').fill("Тестовый Получатель")
+    form.locator('[name="legal_status"]').select_option("ИП")
+    method = form.locator('[name="rub_method"]')
+    method.select_option("Счёт")
+    account = form.locator('[name="bank_account"]')
+    account.fill("0" * 20)
+    page.locator("#payout-accept").check()
+    method.select_option("СБП")
+    expect(page.locator("#payout-accept")).not_to_be_checked()
+    expect(account).to_be_disabled()
+    expect(account).to_have_value("")
+    phone = form.locator('[name="sbp_phone"]')
+    phone.fill("+7")
+    assert not phone.evaluate("n => n.checkValidity()")
+    phone.fill("+70000001234")
+    form.locator('[name="sbp_bank"]').fill("Тестовый банк")
+    page.locator("#payout-accept").check()
+    page.locator("#payout-save").click()
+    expect(form).to_have_count(0)
+    sent = [b for p, b in network.requests if p.endswith("/requisites")]
+    assert len(sent) == 1
+    assert sent[0]["details"] == {
+        "recipient_name": "Тестовый Получатель",
+        "legal_status": "ИП",
+        "rub_method": "СБП",
+        "sbp_phone": "+70000001234",
+        "sbp_bank": "Тестовый банк",
+    }
+    assert "+70000001234" not in page.content()
+    assert not any(p.endswith("/request") for p, _ in network.requests)
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
