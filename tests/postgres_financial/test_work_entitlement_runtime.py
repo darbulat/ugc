@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, inspect, select, update
+from sqlalchemy import delete, func, inspect, select, update
 from sqlalchemy.orm import Session
 
 from tests.helpers.financial_worker import process_until_published
@@ -121,9 +121,11 @@ async def start_flow(
             )
     if before_capture is not None:
         before_capture(partner, creator)
-    receipt = replace(
-        telegram_receipt(env), protocol_message_at=datetime.now(timezone.utc)
-    )
+    # Use the binding history's clock so a VM clock offset cannot put the
+    # synthetic payment before the referral that was just committed.
+    with Session(env["pg"]) as db:
+        captured_at = db.scalar(select(func.clock_timestamp()))
+    receipt = replace(telegram_receipt(env), protocol_message_at=captured_at)
     await env["service"].confirm_telegram_payment(
         env["client"],
         env["order"],
@@ -132,7 +134,7 @@ async def start_flow(
         receipt.currency,
         receipt=receipt,
     )
-    clock = Clock(datetime.now(timezone.utc) + timedelta(seconds=1))
+    clock = Clock(captured_at + timedelta(seconds=1))
     monkeypatch.setattr(SystemClock, "now", lambda self: clock.at)
     with Session(env["pg"]) as db:
         item = db.scalar(

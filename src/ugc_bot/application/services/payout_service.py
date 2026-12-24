@@ -26,6 +26,10 @@ from ugc_bot.application.payout_ports import (
     StorePayoutRequisites,
     payout_payload_hash,
 )
+from ugc_bot.application.payout_requisites import (
+    validate_details,
+    validate_routes,
+)
 from ugc_bot.application.physical_proof_ports import (
     PhysicalProofConflict,
     PhysicalProofUnavailable,
@@ -265,6 +269,7 @@ class PayoutService:
             definitions = field_definitions(
                 command.field_definitions, fields, document["source_locale"]
             )
+            validate_routes(definitions)
             contract = dict(document=document, field_definitions=definitions)
         await repo.add("requirements", record, session=session)
         if contract is not None:
@@ -303,10 +308,9 @@ class PayoutService:
         current = await self._current_requirements(
             command.requirements_id, session=session
         )
-        if command.accepted_terms_reference != current[
-            "terms_reference"
-        ] or set(command.details) != set(current["required_fields"]):
+        if command.accepted_terms_reference != current["terms_reference"]:
             raise ValueError("payout_accepted_terms_and_fields_required")
+        validate_details(current["required_fields"], command.details)
         contract = await self.repository.contracts.contract(
             current, session=session
         )

@@ -5,7 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.orm import Session
 
 from tests.e2e.miniapp_helpers import generate_init_data
@@ -39,12 +39,7 @@ def financial_pg_engine(request):
     yield from _financial_pg_engine.__wrapped__(request)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("platform", ["telegram", "max"])
-async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
-    payout_env, platform
-):
-    env = payout_env
+def own_api(env, platform="telegram"):
     config = env["config"]
     config.max_bot = MaxBotConfig(MAX_BOT_TOKEN="synthetic-max-token")
     identities = {
@@ -79,6 +74,16 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
     app.include_router(router, prefix="/miniapp")
     app.state.config = config
     app.state.dispatcher = env["flow"]["container"].build_bot_services()
+    return app, auth
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
+    payout_env, platform
+):
+    env = payout_env
+    app, auth = own_api(env, platform)
     admin = auth(env["client"])
     owner = auth(env["flow"]["manager"])
     stranger = auth(env["flow"]["creator"])
@@ -206,36 +211,156 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
         ] == "paid"
 
 
-def own_api(env):
-    config = env["config"]
-    identities = {
-        uid: str(uuid4().int % 10**12 + 1)
-        for uid in (
-            env["client"],
-            env["flow"]["manager"],
-            env["flow"]["creator"],
-        )
-    }
-    with Session(env["pg"]) as db, db.begin():
-        for uid, external in identities.items():
-            db.execute(
-                update(UserModel)
-                .where(UserModel.user_id == uid)
-                .values(telegram_id=external)
-            )
-
-    def auth(uid):
+def money_history(engine):
+    tables = (
+        "financial_movements",
+        "financial_wallets",
+        "financial_obligations",
+        "financial_payout_requests",
+        "financial_payout_settlements",
+        "financial_payout_events",
+        "payout_requests",
+        "referral_income_entries",
+        "legacy_balance_transfers",
+    )
+    with engine.connect() as db:
         return {
-            "init_data": generate_init_data(
-                "test-token", int(identities[uid]), "synthetic"
-            )
+            name: db.execute(
+                text(f"SELECT to_jsonb(t) FROM {name} AS t ORDER BY 1")
+            ).all()
+            for name in tables
         }
 
-    app = FastAPI()
-    app.include_router(router, prefix="/miniapp")
-    app.state.config = config
-    app.state.dispatcher = env["flow"]["container"].build_bot_services()
-    return app, auth
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+async def test_rub_draft_routes_and_history(payout_env, platform):
+    env = payout_env
+    app, auth = own_api(env, platform)
+    admin = auth(env["client"])
+    creator = auth(env["flow"]["creator"])
+    manager = auth(env["flow"]["manager"])
+    before = money_history(env["pg"])
+    config = env["config"].financial
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        config.payouts_enabled = False
+        url = PATH + "/read/admin/requirements"
+        for user in (manager, creator):
+            assert (await client.post(url, json=user)).status_code == 403
+        page = await client.post(url, json=admin)
+        assert page.status_code == 200
+        draft = page.json()["rub_bank_draft"]
+        assert set(draft) == {"required_fields", "field_definitions"}
+        publication = admin | dict(
+            operation_key="test:rub",
+            expected_version=env["requirements"]["version"],
+            effective_from=env["flow"]["clock"].at.isoformat(),
+            legal_reference="synthetic:legal",
+            terms_reference="synthetic:terms",
+            evidence_reference="synthetic:evidence",
+            reason="Synthetic publication only",
+            enabled=True,
+            document=publication_json()["document"],
+            **draft,
+        )
+        url = PATH + "/admin/requirements/publish"
+        paused = await client.post(url, json=publication)
+        assert paused.status_code == 503
+        assert paused.json()["detail"] == "financial_payouts_disabled"
+        config.payouts_enabled = True
+        forbidden = await client.post(url, json=publication | creator)
+        assert forbidden.status_code == 403
+        incomplete = publication | {
+            "required_fields": [
+                k for k in draft["required_fields"] if k != "sbp_phone"
+            ],
+            "field_definitions": [
+                f for f in draft["field_definitions"] if f["key"] != "sbp_phone"
+            ],
+        }
+        # A malformed template cannot become an effective publication.
+        bad = await client.post(url, json=incomplete)
+        assert bad.status_code == 409
+        assert bad.json()["detail"] == "payout_field_definitions_invalid"
+        published = await client.post(url, json=publication)
+        assert published.status_code == 200
+        req = published.json()
+        # Exercise the advertiser as an ordinary account after publishing.
+        with Session(env["pg"]) as db, db.begin():
+            db.execute(
+                update(UserModel)
+                .where(UserModel.user_id == env["client"])
+                .values(admin=False)
+            )
+        customer = auth(env["client"])
+        assert (await client.post(url, json=publication)).status_code == 403
+        base = dict(
+            requirements_id=req["requirements_id"],
+            accepted_terms_reference=req["terms_reference"],
+            **acceptance_json(req),
+        )
+        bank = dict(
+            rub_method="Счёт",
+            ru_bank_bik="012345678",
+            bank_account="0" * 16 + "1234",
+        )
+        sbp = dict(
+            rub_method="СБП", sbp_phone="+70000001234", sbp_bank="Тестовый банк"
+        )
+        common = dict(recipient_name="Тестовый Получатель", legal_status="ИП")
+        url = PATH + "/requisites"
+        for details in (
+            bank | sbp,
+            bank | {"bank_account": "1" * 16},
+            sbp | {"sbp_phone": "1234"},
+            sbp | {"sbp_bank": "123"},
+            bank | {"ru_bank_bik": "123"},
+            bank | {"legal_status": "unknown"},
+            {"rub_method": "СБП"},
+            {"rub_method": "other"},
+        ):
+            failed = await client.post(
+                url,
+                json=creator
+                | base
+                | dict(operation_key="test:invalid", details=common | details),
+            )
+            assert failed.status_code == 409
+            assert "Тестовый" not in failed.text
+        for user, route, status, label in (
+            (manager, bank, "Самозанятый", "Счёт"),
+            (creator, sbp, "Физическое лицо", "СБП"),
+            (customer, bank, "ИП", "Счёт"),
+        ):
+            payload = (
+                user
+                | base
+                | dict(
+                    operation_key="test:store",
+                    details=common | route | {"legal_status": status},
+                )
+            )
+            saved = await client.post(url, json=payload)
+            assert saved.status_code == 200
+            assert saved.json()["masked_label"] == label + " ••••1234"
+            assert saved.headers["cache-control"] == "no-store"
+            assert (await client.post(url, json=payload)).json() == saved.json()
+            masks = await client.post(PATH + "/read/masked", json=user)
+            assert masks.status_code == 200
+            assert label + " ••••1234" in masks.text
+            current = next(
+                row
+                for row in masks.json()["entries"]
+                if row["requisites_id"] == saved.json()["requisites_id"]
+            )
+            assert current["usable"], current["unusable_reasons"]
+            for private in (*route.values(), common["recipient_name"]):
+                if private != label:
+                    assert private not in masks.text + saved.text
+    assert money_history(env["pg"]) == before
+    assert await env["execute"](env["store"]) == env["requisites"]
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,8 @@ from uuid import UUID
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from ugc_bot.application.payout_requisites import masked_destination
+
 
 class PayoutRequisitesCrypto:
     def __init__(self, key: str, key_id: str):
@@ -64,12 +66,11 @@ class PayoutRequisitesCrypto:
         encrypted = nonce + self._aead.encrypt(
             nonce, plain, self._context(recipient_id, identity)
         )
-        account = details.get("bank_account", "")
         return dict(
             ciphertext=encrypted,
             key_id=self.key_id,
             fingerprint=self.fingerprint(details, recipient_id),
-            masked_label="••••" + account[-4:],
+            masked_label=masked_destination(details),
         )
 
     def open(self, record, recipient_id, identity):

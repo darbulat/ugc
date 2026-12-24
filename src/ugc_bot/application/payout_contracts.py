@@ -11,6 +11,7 @@ from ugc_bot.application.payout_contract_ports import (
     TermsDocumentInput,
 )
 from ugc_bot.application.payout_errors import PUBLIC_PAYOUT_BLOCK_CODES
+from ugc_bot.application.payout_requisites import mask
 
 
 def command_payload(command):
@@ -168,10 +169,7 @@ def _validate_receipt_scope(safe, action):
     for key in ("document_id", "execution_id"):
         if safe.get(key) is not None and UUID(str(safe[key])).int == 0:
             raise ValueError()
-    if "masked_label" in safe and (
-        not isinstance(safe["masked_label"], str)
-        or not re.fullmatch(r"••••[\s\S]{0,4}", safe["masked_label"])
-    ):
+    if "masked_label" in safe and mask(safe["masked_label"]) is None:
         raise ValueError()
     if "document_hash" in safe and not re.fullmatch(
         r"[0-9a-f]{64}", safe["document_hash"]

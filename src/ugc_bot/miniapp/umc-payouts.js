@@ -79,11 +79,78 @@
     var masks=card(c().masks,'payout-masks');var usable=state.masks.filter(function(m){return m.usable===true&&recovery.validId(m.requisites_id);});if(!usable.length)masks.appendChild(el('p',c().noMasks));usable.forEach(function(m){var b=button(m.masked_label||c().noMasks,null,function(){if(!guard()||!newAllowed())return;state.selected=m;setStep('amount');state.amount='';render();focusHeading();});b.dataset.payoutMask='';masks.appendChild(b);});if(state.maskCursor)masks.appendChild(button(c().next,'payout-mask-next',function(){loadPage('masked',state.maskCursor);}));screen.appendChild(masks);var edit=button(c().edit,'payout-edit',function(){if(!guard())return;setStep('terms');render();focusHeading();});edit.disabled=state.busy||!can('store_requisites');screen.appendChild(edit);
   }
   function publishedText(values,source,fallback) { if(!values || typeof values!=='object')return fallback;var locales=[(window._me||{}).locale,source,'ru'].concat(Object.keys(values));for(var i=0;i<locales.length;i++){var value=values[locales[i]];if(typeof value==='string'&&value.trim())return value;}return fallback; }
+  function rubOption(value) {
+    var labels={
+      'Счёт':{en:'Bank account',kk:'Банк шоты',be:'Рахунак',uz:'Bank hisobi'},
+      'СБП':{en:'SBP',uz:'SBP'},
+      'Физическое лицо':{en:'Individual',kk:'Жеке тұлға',be:'Фізічная асоба',uz:'Jismoniy shaxs'},
+      'Самозанятый':{en:'Self-employed',kk:'Өзін-өзі жұмыспен қамтыған',be:'Самазаняты',uz:'O‘zini o‘zi band qilgan'},
+      'ИП':{en:'Individual entrepreneur',kk:'Жеке кәсіпкер',be:'ІП',uz:'Yakka tartibdagi tadbirkor'}
+    };
+    var locale=(window._me||{}).locale;
+    return (labels[value]||{})[locale]||value;
+  }
   function renderTerms() {
     var r=state.context&&state.context.requirements;if(!requirementsReady(r)){screen.appendChild(el('p',c().missing,'hint'));return;}
     var legal=card(c().terms);legal.appendChild(el('p',c().document+': '+r.document.source_locale+' / '+r.version,'hint'));legal.appendChild(el('p',r.document.sha256,'umc-payout-reference'));legal.appendChild(el('div',r.document.content_text,'umc-payout-document','payout-document'));screen.appendChild(legal);
     var form=el('form',null,null,'payout-secret-form');form.autocomplete='off';state.secret={};
-    r.field_definitions.forEach(function(field,index){var inputId='payout-field-'+index,label=el('label',publishedText(field.labels,r.document.source_locale,field.key));label.htmlFor=inputId;form.appendChild(label);var help=el('p',publishedText(field.help,r.document.source_locale,''), 'hint',inputId+'-help');form.appendChild(help);var input=el(Array.isArray(field.allowed_values)?'select':'input');input.id=inputId;input.name=field.key;input.dataset.payoutSecret='';input.required=true;input.setAttribute('aria-describedby',inputId+'-help payout-error');if(input.tagName==='SELECT'){input.appendChild(el('option',''));field.allowed_values.forEach(function(value){var option=el('option',value);option.value=value;input.appendChild(option);});}else{input.type='text';input.maxLength=2000;input.autocomplete='off';}form.appendChild(input);});
+    var routed=r.required_fields.indexOf('rub_method')!==-1;
+    var fields=new Map();
+    r.field_definitions.forEach(function(field,index){
+      var inputId='payout-field-'+index;
+      var label=el('label',publishedText(field.labels,r.document.source_locale,field.key));
+      label.htmlFor=inputId;
+      var help=el('p',publishedText(field.help,r.document.source_locale,''),'hint',inputId+'-help');
+      var input=el(Array.isArray(field.allowed_values)?'select':'input');
+      input.id=inputId;
+      input.name=field.key;
+      input.dataset.payoutSecret='';
+      input.required=true;
+      input.setAttribute('aria-describedby',inputId+'-help payout-error');
+      if(input.tagName==='SELECT'){
+        input.appendChild(el('option',''));
+        field.allowed_values.forEach(function(value){
+          var option=el('option',routed?rubOption(value):value);
+          option.value=value;
+          input.appendChild(option);
+        });
+      }else{
+        input.type='text';
+        input.maxLength=2000;
+        input.autocomplete='off';
+        if(routed){
+          if(field.key==='ru_bank_bik'||field.key==='bank_account'){
+            input.inputMode='numeric';
+            input.pattern=field.key==='ru_bank_bik'?'[0-9]{9}':'[0-9]{20}';
+          }
+          if(field.key==='sbp_phone'){
+            input.inputMode='tel';
+            input.pattern='\\+7[0-9]{10}';
+          }
+          if(field.key==='recipient_name')input.pattern='(?=.*\\p{L})[^\\p{N}\\p{C}]+';
+          if(field.key==='sbp_bank')input.pattern='.*\\p{L}.*';
+        }
+      }
+      fields.set(field.key,{label:label,help:help,input:input});
+      form.append(label,help,input);
+    });
+    if(routed){
+      var method=fields.get('rub_method').input;
+      function chooseMethod(event){
+        fields.forEach(function(row,key){
+          var route=key==='sbp_phone'||key==='sbp_bank'?'СБП':
+            key==='ru_bank_bik'||key==='bank_account'?'Счёт':null;
+          if(!route)return;
+          var hide=method.value!==route;
+          row.label.hidden=row.help.hidden=row.input.hidden=hide;
+          row.input.disabled=hide;
+          if(hide)row.input.value='';
+        });
+        if(event)byId('payout-accept').checked=false;
+      }
+      method.addEventListener('change',chooseMethod);
+      chooseMethod();
+    }
     var label=el('label',null,'umc-payout-accept'),checkbox=el('input',null,null,'payout-accept');checkbox.type='checkbox';checkbox.required=true;label.appendChild(checkbox);label.appendChild(el('span',c().accept));form.appendChild(label);var save=button(c().save,'payout-save',function(){saveRequisites(r);},true);save.disabled=state.busy||!can('store_requisites')||state.storageBlocked||!money.available()||!recovery.available();form.appendChild(save);form.addEventListener('submit',function(e){e.preventDefault();saveRequisites(r);});screen.appendChild(form);
   }
   function renderAmount() {
@@ -127,7 +194,59 @@
     }).catch(function(e) { if(selected())error(safeError(e)); });
   }
   function persist(record){if(!guard())return false;if(state.pending||!recovery.write(state.partition,record)){state.storageBlocked=true;render();error(c().storage);return false;}state.pending=record;state.receipt=null;return true;}
-  function saveRequisites(r){if(state.busy||!guard()||!can('store_requisites')||state.pending)return;var form=byId('payout-secret-form');if(!form||!byId('payout-accept').checked||!form.reportValidity()){error(c().required);return;}var details=state.secret||{};r.required_fields.forEach(function(key){details[key]=form.elements.namedItem(key).value;});state.secret=details;var key=recovery.newKey();if(!key||!money.available()){error(c().key);return;}var record=Object.freeze({version:1,action:'StorePayoutRequisites',operation_key:key,requirements_id:r.requirements_id,document_id:r.document.document_id,document_hash:r.document.sha256});if(!persist(record))return;var op=capture(record),payload={operation_key:key,requirements_id:r.requirements_id,accepted_terms_reference:r.terms_reference,accepted_document_id:r.document.document_id,accepted_document_hash:r.document.sha256,accepted:true,details:details};state.busy=true;screen.setAttribute('aria-busy','true');screen.querySelectorAll('button:not([data-umc-back]),input,select').forEach(function(n){n.disabled=true;});sync();op.bound.request('/payouts/requisites',payload).then(function(result){if(currentOperation(op))acceptReceipt(op,record.action,result);}).catch(function(e){if(currentOperation(op)){state.lastError=safeError(e);if(e.status===409)state.refreshAfter=true;}}).finally(function(){Object.keys(details).forEach(function(k){delete details[k];});payload.details=null;form.querySelectorAll('[data-payout-secret]').forEach(function(n){n.value='';});form.remove();if(state.secret===details)state.secret=null;if(currentOperation(op)){clearSecrets();state.busy=false;render();if(state.lastError){error(state.lastError);state.lastError=null;}if(state.refreshAfter){state.refreshAfter=false;refresh();}}});}
+  function saveRequisites(r){
+    if(state.busy||!guard()||!can('store_requisites')||state.pending)return;
+    var form=byId('payout-secret-form');
+    if(!form||!byId('payout-accept').checked||!form.reportValidity()){
+      error(c().required);
+      return;
+    }
+    var key=recovery.newKey();
+    if(!key||!money.available()){error(c().key);return;}
+    var record=Object.freeze({
+      version:1,action:'StorePayoutRequisites',operation_key:key,
+      requirements_id:r.requirements_id,document_id:r.document.document_id,
+      document_hash:r.document.sha256
+    });
+    if(!persist(record))return;
+    var details={};
+    r.required_fields.forEach(function(name){
+      var input=form.elements.namedItem(name);
+      if(!input.disabled)details[name]=input.value;
+    });
+    state.secret=details;
+    var op=capture(record),payload={
+      operation_key:key,requirements_id:r.requirements_id,
+      accepted_terms_reference:r.terms_reference,
+      accepted_document_id:r.document.document_id,
+      accepted_document_hash:r.document.sha256,accepted:true,details:details
+    };
+    state.busy=true;
+    screen.setAttribute('aria-busy','true');
+    screen.querySelectorAll('button:not([data-umc-back]),input,select').forEach(function(n){n.disabled=true;});
+    sync();
+    op.bound.request('/payouts/requisites',payload).then(function(result){
+      if(currentOperation(op))acceptReceipt(op,record.action,result);
+    }).catch(function(e){
+      if(currentOperation(op)){
+        state.lastError=safeError(e);
+        if(e.status===409)state.refreshAfter=true;
+      }
+    }).finally(function(){
+      Object.keys(details).forEach(function(k){delete details[k];});
+      payload.details=null;
+      form.querySelectorAll('[data-payout-secret]').forEach(function(n){n.value='';});
+      form.remove();
+      if(state.secret===details)state.secret=null;
+      if(currentOperation(op)){
+        clearSecrets();
+        state.busy=false;
+        render();
+        if(state.lastError){error(state.lastError);state.lastError=null;}
+        if(state.refreshAfter){state.refreshAfter=false;refresh();}
+      }
+    });
+  }
   function previewAmount(){if(state.busy||!guard()||!newAllowed()||!state.selected)return;var amount=money.parse(byId('payout-amount').value);if(!amount){byId('payout-amount').setAttribute('aria-invalid','true');error(c().invalid);return;}state.amount=byId('payout-amount').value;var tuple=Object.freeze({actor_id:state.partition.actor_id,platform:state.partition.platform,requisites_id:state.selected.requisites_id,amount_minor:amount,currency:'RUB',reviewGeneration:++state.reviewGeneration}),generation=state.generation,bound=state.bound;state.previewToken=tuple;state.busy=true;byId('payout-preview').disabled=true;sync();bound.request('/payouts/read/reserve-preview',{requisites_id:tuple.requisites_id,amount_minor:amount,currency:'RUB'}).then(function(result){if(!valid(generation,bound)||state.previewToken!==tuple||tuple.reviewGeneration!==state.reviewGeneration||state.step!=='amount'||!state.selected||state.selected.requisites_id!==tuple.requisites_id||money.parse((byId('payout-amount')||{}).value)!==amount)return;if(result.can_reserve===true&&result.amount_minor===amount&&result.currency==='RUB'){state.review=tuple;setStep('review');}else state.lastError=safeError({message:(result.blockers||[])[0]});}).catch(function(e){if(valid(generation,bound)&&state.previewToken===tuple){state.lastError=safeError(e);if(e.status===409)state.refreshAfter=true;}}).finally(function(){if(valid(generation,bound)&&state.previewToken===tuple){state.previewToken=null;state.busy=false;render();if(state.lastError){error(state.lastError);state.lastError=null;}if(state.refreshAfter){state.refreshAfter=false;refresh();}}});}
   function reserveNew(){if(state.busy||!guard()||!newAllowed()||!state.review||!state.selected)return;var tuple=state.review;if(tuple.reviewGeneration!==state.reviewGeneration||tuple.actor_id!==state.partition.actor_id||tuple.platform!==state.partition.platform||tuple.requisites_id!==state.selected.requisites_id||money.parse(byId('payout-amount').value)!==tuple.amount_minor)return;var key=recovery.newKey();if(!key){error(c().key);return;}var record=Object.freeze({version:1,action:'RequestPayout',operation_key:key,requisites_id:tuple.requisites_id,amount_minor:tuple.amount_minor,currency:'RUB'});if(!persist(record))return;state.review=null;sendReserve(record);}
   function sendReserve(record){if(state.busy||!guard()||!recovery.equal(state.pending,record))return;var op=capture(record);if(!currentOperation(op))return;state.busy=true;render();var payload={operation_key:record.operation_key,requisites_id:record.requisites_id,amount_minor:record.amount_minor,currency:record.currency};op.bound.request('/payouts/request',payload).then(function(result){if(currentOperation(op))acceptReceipt(op,record.action,result);}).catch(function(e){if(currentOperation(op)){state.lastError=safeError(e);if(e.status===409)state.refreshAfter=true;}}).finally(function(){if(currentOperation(op)){state.busy=false;render();if(state.lastError){error(state.lastError);state.lastError=null;}if(state.refreshAfter){state.refreshAfter=false;refresh();}}});}
