@@ -180,6 +180,9 @@
     return vocabulary[key]?vocabulary[key][index<0?0:index]:key;
   }
   Object.assign(vocabulary,{
+    technical:['Подробности','Details','Толығырақ','Падрабязнасці','Tafsilotlar'],
+    openRequest:['Открыть заявку','Open request','Өтінімді ашу','Адкрыць заяўку','Arizani ochish'],
+    rubAmount:['Сумма по выписке в рублях','Amount on statement in RUB','Үзіндідегі сома, RUB','Сума па выпісцы ў рублях','Ko‘chirmadagi summa, RUB'],
     approve:['Одобрить заявку',
     'Approve request',
     'Өтінімді мақұлдау',
@@ -188,7 +191,7 @@
     'Reject request',
     'Өтінімді қабылдамау',
     'Адхіліць заяўку',
-    'Arizani rad etish'],start:['Подготовить ручной перевод',
+    'Arizani rad etish'],start:['Подготовить перевод',
     'Prepare manual transfer',
     'Қолмен аударымды дайындау',
     'Падрыхтаваць ручны перавод',
@@ -196,7 +199,7 @@
     'Record overdue escalation',
     'Кешіккен тексеруді тіркеу',
     'Зафіксаваць пратэрмінаваную праверку',
-    'Kechikkan tekshiruvni qayd etish'],reveal_requisites:['Показать защищённые реквизиты',
+    'Kechikkan tekshiruvni qayd etish'],reveal_requisites:['Показать реквизиты',
     'Reveal protected requisites',
     'Қорғалған деректемелерді көрсету',
     'Паказаць абароненыя рэквізіты',
@@ -204,7 +207,7 @@
     'Hide requisites',
     'Деректемелерді жасыру',
     'Схаваць рэквізіты',
-    'Rekvizitlarni yashirish'], prepareNotice:['Создаётся только запись исполнения. Деньги переводятся вне UMC. Это действие не отправляет банковский платёж.',
+    'Rekvizitlarni yashirish'], prepareNotice:['Перевод выполняется вручную в банке. Здесь вы только готовите его.',
     'This creates an execution record only. Money is handled outside UMC. This action does not send a bank payment.',
     'Тек орындау жазбасы жасалады. Ақша UMC-ден тыс аударылады. Бұл әрекет банк төлемін жібермейді.',
     'Ствараецца толькі запіс выканання. Грошы пераводзяцца па-за UMC. Гэта дзеянне не адпраўляе банкаўскі плацёж.',
@@ -212,7 +215,7 @@
     'This view is audited with your reason. Revealed requisites are expected data, not bank evidence.',
     'Қарау себебіңізбен тіркеледі. Көрсетілген деректемелер — күтілетін дерек, банк дәлелі емес.',
     'Прагляд запісваецца з вашай прычынай. Рэквізіты — чаканыя даныя, а не банкаўскі доказ.',
-    'Ko‘rish sababingiz bilan qayd etiladi. Ko‘rsatilgan rekvizitlar kutilgan ma’lumot, bank dalili emas.'], currentExecution:['Текущее подтверждённое исполнение',
+    'Ko‘rish sababingiz bilan qayd etiladi. Ko‘rsatilgan rekvizitlar kutilgan ma’lumot, bank dalili emas.'], currentExecution:['Данные подготовленного перевода',
     'Current authoritative execution',
     'Ағымдағы расталған орындау',
     'Бягучае пацверджанае выкананне',
@@ -220,11 +223,11 @@
     'Original request time',
     'Бастапқы өтінім уақыты',
     'Зыходны час заяўкі',
-    'Dastlabki ariza vaqti'],deadline_at:['Исходный срок проверки',
+    'Dastlabki ariza vaqti'],deadline_at:['Проверить до',
     'Original review deadline',
     'Бастапқы тексеру мерзімі',
     'Зыходны тэрмін праверкі',
-    'Dastlabki tekshiruv muddati'],overdue:['Срок проверки истёк по данным сервера',
+    'Dastlabki tekshiruv muddati'],overdue:['Срок проверки истёк',
     'Review overdue according to server',
     'Сервер бойынша тексеру мерзімі өтті',
     'Тэрмін праверкі мінуў паводле сервера',
@@ -255,7 +258,7 @@
     'Expected origin bank account/scope',
     'Күтілетін бастапқы банк шоты/аясы',
     'Чаканы зыходны банкаўскі рахунак/вобласць',
-    'Kutilgan boshlang‘ich bank hisobi/doirasi'],destination:['Маска реквизитов',
+    'Kutilgan boshlang‘ich bank hisobi/doirasi'],destination:['Куда перевести',
     'Masked destination',
     'Деректемелер маскасы',
     'Маска рэквізітаў',
@@ -318,11 +321,11 @@
     'Actual bank reference',
     'Нақты банк сілтемесі',
     'Фактычная банкаўская спасылка',
-    'Haqiqiy bank havolasi'],amount_minor:['Сумма в минимальных единицах (для RUB в копейках)',
+    'Haqiqiy bank havolasi'],amount_minor:['Сумма в минимальных единицах валюты',
     'Amount in minor units',
     'Ең кіші бірліктегі сома',
     'Сума ў найменшых адзінках',
-    'Eng kichik birlikdagi summa'],currency:['Валюта',
+    'Eng kichik birlikdagi summa'],currency:['Валюта по выписке',
     'Currency',
     'Валюта',
     'Валюта',
@@ -362,7 +365,7 @@
     'Version provenance',
     'Нұсқа көзі',
     'Крыніца версіі',
-    'Versiya manbasi'], record_observation:['Записать банковское наблюдение',
+    'Versiya manbasi'], record_observation:['Указать результат перевода',
     'Record bank observation',
     'Банк бақылауын тіркеу',
     'Запісаць банкаўскае назіранне',
@@ -514,10 +517,10 @@
     ['admin-context',
     'admin-list',
     'admin-detail',
-    'admin-history',
     'admin-form',
     'admin-reveal',
-    'admin-receipt'].forEach(function(id){
+    'admin-receipt',
+    'admin-history'].forEach(function(id){
       var r=region(id);
       if(r)r.replaceChildren();
     });
@@ -641,20 +644,32 @@
     var labels=money.labels();
     [gross,tax,net].forEach(function(value,i){pair(parent,labels[i],money.format(value));});
   }
+  function technical(parent) {
+    var box=node('details');
+    box.appendChild(node('summary',t('technical')));
+    parent.appendChild(box);
+    return box;
+  }
   function requestSummary(row,parent) {
-    pair(parent,'ID',row.request_id);
     var amount=node('p',row.currency==='RUB'?money.format(row.amount_minor):row.amount_minor,'','umc-admin-money');
     if(money.canonical(row.net_minor)&&money.canonical(row.ndfl_minor))
       transferAmounts(parent,row.amount_minor,row.ndfl_minor,row.net_minor);
     else parent.appendChild(amount);
     pair(parent,t('state'),stateLabel(row.state));
-    pair(parent,c().requirements,row.requirements_id);
-    pair(parent,c().asof,row.as_of);
-    pair(parent,t('requested_at'),row.requested_at);
-    pair(parent,t('deadline_at'),row.deadline_at);
-    if(row.overdue===true)parent.appendChild(node('p',t('overdue')));
     if(row.masked_label)pair(parent,t('destination'),row.masked_label);
+    var deadline=row.deadline_at;
+    if(typeof deadline==='string'&&aware(deadline))
+      deadline=new Date(deadline).toISOString().slice(0,16).replace('T',' ')+' UTC';
+    pair(parent,t('deadline_at'),deadline);
+    if(row.overdue===true)parent.appendChild(node('p',t('overdue')));
     if(row.block_reason)pair(parent,names()[3],safeMessage(row.block_reason));
+    var info=technical(parent);
+    pair(info,'ID',row.request_id);
+    pair(info,c().requirements,row.requirements_id);
+    pair(info,c().asof,row.as_of);
+    pair(info,t('requested_at'),row.requested_at);
+    pair(info,t('deadline_at'),row.deadline_at);
+    return info;
   }
   function loadQueue(cursor) {
     return read('queue','/payouts/read/admin/queue',pageBody(cursor),function(data){
@@ -665,7 +680,7 @@
         if(!ids.validId(row.request_id))return;
         var item=node('article');
         requestSummary(row,item);
-        var b=button(c().queue,null,function(){
+        var b=button(t('openRequest')+' · '+row.request_id.slice(-8),null,function(){
           selectRequest(row.request_id);
         });
         b.dataset.adminSelect='';
@@ -687,17 +702,19 @@
     region('admin-detail').replaceChildren();
     region('admin-history').replaceChildren();
     region('admin-receipt').replaceChildren();
-    loadDetail(id,s.selection);
+    loadDetail(id,s.selection,true);
   }
-  function loadDetail(id,selection) {
+  function loadDetail(id,selection,focus) {
     return read('detail','/payouts/read/'+id+'/detail',{
     },function(data){
       if(data.request_id!==id)throw new Error();
       s.detail=data;
       var r=region('admin-detail');
-      r.replaceChildren(node('h2',c().queue));
-      requestSummary(data,r);
-      r.appendChild(node('p',t('version')+': '+(data.version==null?t('notRecorded'):data.version),'admin-detail-version'));
+      var heading=node('h2',t('request_id')+' · '+id.slice(-8));
+      heading.tabIndex=-1;
+      r.replaceChildren(heading);
+      var info=requestSummary(data,r);
+      info.appendChild(node('p',t('version')+': '+(data.version==null?t('notRecorded'):data.version),'admin-detail-version'));
       if(data.current_execution){
         var scope=node('details');
         scope.appendChild(node('summary',t('currentExecution')));
@@ -714,6 +731,10 @@
       renderDecisionButtons();
       renderObservationButtons();
       renderHistoryButtons();
+      if(focus){
+        heading.focus({preventScroll:true});
+        r.scrollIntoView({block:'start'});
+      }
     },selection,true);
   }
   function actionAllowed(action) {
@@ -746,8 +767,10 @@
     var f=makeForm(t(action==='review'?'approve':action));
     if(action==='start')f.appendChild(node('p',t('prepareNotice')));
     if(isReveal)f.appendChild(node('p',t('revealNotice')));
-    pair(f,'ID',id);
-    if(!isReveal)pair(f,t('version'),version);
+    pair(f,t('request_id'),id.slice(-8));
+    var info=technical(f);
+    pair(info,'ID',id);
+    if(!isReveal)pair(info,t('version'),version);
     var reason=field(f,'reason',t('reason'),'textarea','',true);
     reason.maxLength=4000;
     var evidence=isReveal?null:field(f,'evidence-reference',t('evidence_reference'),'text','',action==='review'||action==='start');
@@ -852,7 +875,8 @@
         });
         if(kind==='intents'&&money.canonical(row.gross_minor)&&money.canonical(row.ndfl_minor))
           transferAmounts(record,row.gross_minor,row.ndfl_minor,row.amount_minor);
-        else if(Object.prototype.hasOwnProperty.call(row,'amount_minor'))pair(record,t('amount_minor'),formatObservedAmount(row.amount_minor,row.currency));
+        else if(Object.prototype.hasOwnProperty.call(row,'amount_minor'))
+          pair(record,row.currency==='RUB'?money.labels()[2]:t('amount_minor'),formatObservedAmount(row.amount_minor,row.currency));
         if(kind==='outcomes'&&row.applied===false)record.appendChild(node('p',t('reviewRequired')));
         if(kind==='events'&&row.resulting_state)pair(record,c().queue,stateLabel(row.resulting_state.state));
         if(kind==='intents'&&canObserve()){
@@ -886,7 +910,19 @@
       valid:magnitude.length<max.length||(magnitude.length===max.length&&magnitude<=max),value:text
     };
   }
+  // Only an explicitly identified RUB observation uses major units. Keep
+  // signed discrepancies and missing evidence distinct from a zero transfer.
+  function parseObservation(text,currency) {
+    if(currency!=='RUB'||text==='')return parseObservedMinor(text);
+    if(/^0([.,]0{1,2})?$/.test(text))return {valid:true,value:'0'};
+    var negative=text.charAt(0)==='-';
+    var minor=money.parse(negative?text.slice(1):text);
+    if(!minor)return {valid:false};
+    return {valid:true,value:negative?'-'+minor:minor};
+  }
   function formatObservedAmount(value,currency) {
+    if(currency==='RUB'&&value!=null&&parseObservedMinor(value).valid)
+      return value.charAt(0)==='-'?'-'+money.format(value.slice(1)):money.format(value);
     var amount=value==null?t('notRecorded'):parseObservedMinor(value).valid?value:c().error;
     return amount+' / '+t('amount_minor')+' / '+(typeof currency==='string'&&currency?currency:t('notRecorded'));
   }
@@ -912,7 +948,7 @@
     retained.entries.forEach(function(row){
       var scope=selectObservationScope(row,false);
       if(!scope)return;
-      var b=button(t('record_observation')+' — '+scope.execution_id,null,function(){
+      var b=button(t('record_observation')+' · '+scope.execution_id.slice(-8),null,function(){
         openObservation(scope);
       });
       b.dataset.adminObserve='';
@@ -929,18 +965,15 @@
     f.appendChild(node('p',t('observationNotice')));
     var summary=node('section',null,'admin-observation-scope');
     summary.appendChild(node('h3',t('expectedScope')));
-    ['request_id',
-    'execution_id',
-    'fence',
-    'prepared_at',
-    'bank_account',
-    'expected_version'].forEach(function(k){
-      pair(summary,t(k==='bank_account'?'originAccount':k),scope[k]);
+    pair(summary,t('originAccount'),scope.bank_account);
+    pair(summary,t('prepared_at'),scope.prepared_at);
+    pair(summary,money.labels()[2],formatObservedAmount(scope.amount_minor,scope.currency));
+    pair(summary,t('request_id'),scope.request_id.slice(-8));
+    var info=technical(summary);
+    ['request_id','execution_id','fence','expected_version'].forEach(function(k){
+      pair(info,t(k),scope[k]);
     });
-    pair(summary,t('version_provenance'),t(scope.version_provenance));
-    if(scope.currency==='RUB'&&money.canonical(scope.amount_minor))
-      pair(summary,money.labels()[2],money.format(scope.amount_minor));
-    pair(summary,t('amount_minor'),formatObservedAmount(scope.amount_minor,scope.currency));
+    pair(info,t('version_provenance'),t(scope.version_provenance));
     f.appendChild(summary);
     var operatorVersion=scope.expected_version==null?field(f,'expected-version',t('operatorVersion'),'text','',true):null;
     if(operatorVersion)operatorVersion.inputMode='numeric';
@@ -961,10 +994,31 @@
     reason.maxLength=4000;
     reference.maxLength=4000;
     hash.maxLength=64;
-    var amount=field(f,'observed-amount',t('amount_minor'),'text','');
-    amount.inputMode='numeric';
     var currency=field(f,'observed-currency',t('currency'),'text','');
     currency.maxLength=20;
+    var rub=button('RUB','admin-use-rub',function(){
+      currency.value='RUB';
+      currency.dispatchEvent(new Event('input',{bubbles:true}));
+      amount.focus();
+    });
+    f.appendChild(rub);
+    var amount=field(f,'observed-amount',t('amount_minor'),'text','');
+    var amountLabel=amount.labels[0],amountCurrency='';
+    function observedCurrency(){
+      return currency.value.trim().toUpperCase()==='RUB'?'RUB':currency.value;
+    }
+    function selectUnits(){
+      var code=observedCurrency(),rubles=code==='RUB';
+      if(amountCurrency!==code)amount.value='';
+      amountCurrency=code;
+      amountLabel.textContent=t(rubles?'rubAmount':'amount_minor');
+      amount.inputMode=rubles?'decimal':'numeric';
+      amount.placeholder=rubles?'0,00':'';
+      rub.hidden=rubles;
+    }
+    currency.addEventListener('input',selectUnits);
+    currency.addEventListener('change',selectUnits);
+    selectUnits();
     var settled=field(f,'settled-at',t('settled_at'),'text',''),account=field(f,'bank-account',t('bank_account'),'text',''),bankref=field(f,'bank-reference',t('bank_reference'),'text','');
     account.maxLength=256;
     bankref.maxLength=256;
@@ -989,7 +1043,9 @@
       f.dispatchEvent(new Event('input'));
     }));
     bindReview(f,function(){
-      var parsed=parseObservedMinor(amount.value),version=scope.expected_version;
+      var code=observedCurrency();
+      if(amountCurrency!==code)throw new Error();
+      var parsed=parseObservation(amount.value,code),version=scope.expected_version;
       if(operatorVersion){
         if(!/^[1-9][0-9]*$/.test(operatorVersion.value))throw new Error();
         version=Number(operatorVersion.value);
@@ -1005,7 +1061,7 @@
       });
       if(Object.keys(details).length>30||new TextEncoder().encode(JSON.stringify(details)).length>20000)throw new Error();
       return {
-        request_id:scope.request_id,execution_id:scope.execution_id,fence:scope.fence,expected_version:version,status:status.value,reason:reason.value,evidence_reference:reference.value,evidence_hash:hash.value,bank_account:account.value,bank_reference:bankref.value,amount_minor:parsed.value,currency:currency.value||null,settled_at:settled.value||null,recipient_details:details
+        request_id:scope.request_id,execution_id:scope.execution_id,fence:scope.fence,expected_version:version,status:status.value,reason:reason.value,evidence_reference:reference.value,evidence_hash:hash.value,bank_account:account.value,bank_reference:bankref.value,amount_minor:parsed.value,currency:code||null,settled_at:settled.value||null,recipient_details:details
       };
     },'/payouts/admin/result','observation',t('record_observation'),function(){
       return canObserve()&&s.selected===scope.request_id&&s.selection===scope.selection;
@@ -1188,11 +1244,7 @@
         confirm=node('section',null,'admin-confirmation');
         if(preview)preview(confirm,reviewed);
         else if(reviewed.document&&reviewed.document.content_text)confirm.appendChild(node('div',reviewed.document.content_text,null,'umc-admin-document'));
-        ['expected_version',
-        'effective_from',
-        'request_id',
-        'execution_id',
-        'fence',
+        ['effective_from',
         'status',
         'amount_minor',
         'currency',
@@ -1202,8 +1254,16 @@
         'reason',
         'evidence_reference',
         'evidence_hash'].forEach(function(k){
-          if(reviewed[k]!=null)pair(confirm,t(k),reviewed[k]);
+          if(reviewed[k]==null)return;
+          if(k==='amount_minor'&&reviewed.currency==='RUB')
+            pair(confirm,t('rubAmount'),formatObservedAmount(reviewed[k],reviewed.currency));
+          else pair(confirm,t(k),k==='status'?stateLabel(reviewed[k]):reviewed[k]);
         });
+        var meta=technical(confirm);
+        ['request_id','execution_id','expected_version','fence'].forEach(function(k){
+          if(reviewed[k]!=null)pair(meta,t(k),reviewed[k]);
+        });
+        if(meta.childElementCount===1)meta.remove();
         var send=button(typeof label==='function'?label(reviewed):label,'admin-submit',function(){
           if(!owns()||!reviewed||s.unresolved)return;
           if(!permitted()){
@@ -1492,10 +1552,10 @@
     ['admin-context',
     'admin-list',
     'admin-detail',
-    'admin-history',
     'admin-form',
     'admin-reveal',
-    'admin-receipt'].forEach(function(id){
+    'admin-receipt',
+    'admin-history'].forEach(function(id){
       screen.appendChild(node('section',null,id,'umc-admin-region'));
     });
     screen.appendChild(button(c().refresh,'admin-refresh',refresh));

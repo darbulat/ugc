@@ -5,13 +5,13 @@
   var money = window.UMCPayoutMoney, recovery = window.UMCPayoutState;
   if (!screen || !bridge || !bridge.createRequestContext || !money || !recovery) return;
   var copies = {
-    ru: {title:'Выплаты',new:'Новая заявка',edit:'Реквизиты и условия',history:'Ваши заявки',empty:'Заявок пока нет.',available:'Доступно по журналу',unavailable:'Суммы недоступны. Требуется проверка источника.',known_empty:'В журнале пока нет начислений.',paused:'Новые финансовые операции приостановлены. История доступна.',masks:'Сохранённые реквизиты',noMasks:'Нет подходящих сохранённых реквизитов.',terms:'Условия выплаты',accept:'Я прочитал(а) и принимаю показанный документ',save:'Сохранить реквизиты',amount:'Сумма, RUB',help:'В заявке весь доступный остаток. У физлиц сумма на руки может быть меньше на размер НДФЛ.',balanceChanged:'Остаток изменился. Проверьте сумму и подтвердите заявку заново.',preview:'Проверить сумму',reserve:'Зарезервировать сумму',review:'Проверьте заявку',explain:'Сумма резервируется из доступного остатка. Обработка — до 72 часов от исходного времени заявки. Резервирование ещё не означает выплату. Окончательное решение проверяется сервером.',back:'Назад',refresh:'Обновить',loading:'Загрузка…',unknown:'Результат операции пока неизвестен. Не создавайте повторную заявку.',retry:'Повторить исходную заявку',check:'Проверить результат',pending:'Сохранена исходная заявка',storePending:'Проверяем сохранение реквизитов. Введённые данные удалены; повторное сохранение не выполняется.',receipt:'Исходный результат операции',current:'Текущий статус',newAgain:'Начать новую заявку',storage:'Хранилище недоступно или содержит нераспознанную операцию. Новая операция заблокирована; сохранённые данные не удалены.',capability:'Сейчас новая заявка недоступна. Обновите условия и статус.',session:'Сессия изменилась. Обновите экран перед продолжением.',forbidden:'Выплаты недоступны для этого аккаунта.',error:'Не удалось получить подтверждённые данные. Обновите статус.',changed:'Условия изменились. Обновите экран и примите новое решение.',insufficient:'Доступной суммы недостаточно.',dispute:'Операция требует проверки из-за спора.',debt:'Требуется проверка задолженности.',key:'Шифрование или безопасное создание ключа недоступно. Новая операция отключена.',processing:'В обработке',paid:'Выплачено',blocked:'Требуется проверка',failed:'Не выполнено',rejected:'Отклонено',source:'Данные статуса недоступны',missing:'Опубликованный читаемый документ недоступен.',bigint:'Точное вычисление суммы недоступно в этом браузере. История доступна.',next:'Следующие',asof:'Данные на',document:'Документ',accepted:'Принятые условия',required:'Заполните опубликованные поля и примите документ.',saved:'Реквизиты сохранены',deadline:'Исходный срок обработки',requested:'Заявка создана'},
-    en: {title:'Payouts',new:'New request',edit:'Requisites and terms',history:'Your requests',empty:'No requests yet.',available:'Available in the ledger',unavailable:'Amounts unavailable. The source needs checking.',known_empty:'No earnings in the ledger yet.',paused:'New financial operations are paused. History remains available.',masks:'Saved requisites',noMasks:'No usable saved requisites.',terms:'Payout terms',accept:'I have read and accept the displayed document',save:'Save requisites',amount:'Amount, RUB',help:'Your request covers the full available balance. Income tax may reduce the transfer for individuals.',balanceChanged:'Balance changed. Review the new amount before confirming again.',preview:'Check amount',reserve:'Reserve amount',review:'Review your request',explain:'The amount is reserved from available funds. Processing takes up to 72 hours from the original request time. A reservation is not a completed payout. The server checks the final decision again.',back:'Back',refresh:'Refresh',loading:'Loading…',unknown:'The operation result is still unknown. Do not create a duplicate request.',retry:'Retry the original request',check:'Check result',pending:'Original request retained',storePending:'Checking the saved requisites. Private input has been cleared; it will not be submitted again.',receipt:'Original operation receipt',current:'Current status',newAgain:'Start a new request',storage:'Storage is unavailable or contains an unrecognized operation. New operations are blocked; retained data has not been deleted.',capability:'A new request is currently unavailable. Refresh terms and status.',session:'The session changed. Refresh this screen before continuing.',forbidden:'Payouts are unavailable for this account.',error:'Could not obtain confirmed data. Refresh the status.',changed:'Terms changed. Refresh the screen and make a new decision.',insufficient:'Insufficient available amount.',dispute:'A dispute requires review.',debt:'Debt requires review.',key:'Encryption or secure key generation is unavailable. New operations are disabled.',processing:'Processing',paid:'Paid',blocked:'Review required',failed:'Failed',rejected:'Rejected',source:'Status data unavailable',missing:'No readable published document is available.',bigint:'Exact amount processing is unavailable in this browser. History is available.',next:'Next',asof:'Observed at',document:'Document',accepted:'Accepted terms',required:'Complete the published fields and accept the document.',saved:'Requisites saved',deadline:'Original processing deadline',requested:'Requested at'},
-    kk: {title:'Төлемдер',new:'Жаңа өтінім',edit:'Деректемелер мен шарттар',history:'Сіздің өтінімдеріңіз',empty:'Өтінімдер әлі жоқ.',available:'Журналда қолжетімді',unavailable:'Сомалар қолжетімсіз. Дереккөзді тексеру қажет.',known_empty:'Журналда әлі есептеулер жоқ.',paused:'Жаңа қаржылық операциялар тоқтатылған. Тарих қолжетімді.',masks:'Сақталған деректемелер',noMasks:'Жарамды сақталған деректемелер жоқ.',terms:'Төлем шарттары',accept:'Көрсетілген құжатты оқыдым және қабылдаймын',save:'Деректемелерді сақтау',amount:'Сома, RUB',help:'Өтінімге барлық қолжетімді қалдық кіреді. Жеке тұлғалардан ЖТС ұсталуы мүмкін.',balanceChanged:'Қалдық өзгерді. Соманы тексеріп, өтінімді қайта растаңыз.',preview:'Соманы тексеру',reserve:'Соманы резервтеу',review:'Өтінімді тексеріңіз',explain:'Сома қолжетімді қалдықтан резервтеледі. Өңдеу бастапқы өтінім уақытынан 72 сағатқа дейін созылады. Резервтеу төлемнің аяқталғанын білдірмейді. Сервер соңғы шешімді қайта тексереді.',back:'Артқа',refresh:'Жаңарту',loading:'Жүктелуде…',unknown:'Операция нәтижесі әлі белгісіз. Қайталанатын өтінім жасамаңыз.',retry:'Бастапқы өтінімді қайталау',check:'Нәтижені тексеру',pending:'Бастапқы өтінім сақталған',storePending:'Деректемелердің сақталуы тексерілуде. Жеке деректер өшірілді; қайта жіберілмейді.',receipt:'Операцияның бастапқы нәтижесі',current:'Ағымдағы мәртебе',newAgain:'Жаңа өтінім бастау',storage:'Сақтау қолжетімсіз немесе белгісіз операция бар. Жаңа операция бұғатталды; сақталған деректер өшірілмеді.',capability:'Қазір жаңа өтінім қолжетімсіз. Шарттар мен мәртебені жаңартыңыз.',session:'Сессия өзгерді. Жалғастырмас бұрын экранды жаңартыңыз.',forbidden:'Бұл аккаунт үшін төлемдер қолжетімсіз.',error:'Расталған деректер алынбады. Мәртебені жаңартыңыз.',changed:'Шарттар өзгерді. Экранды жаңартып, жаңа шешім қабылдаңыз.',insufficient:'Қолжетімді сома жеткіліксіз.',dispute:'Дауға байланысты тексеру қажет.',debt:'Берешекті тексеру қажет.',key:'Шифрлау немесе қауіпсіз кілт жасау қолжетімсіз. Жаңа операция өшірілген.',processing:'Өңделуде',paid:'Төленді',blocked:'Тексеру қажет',failed:'Орындалмады',rejected:'Қабылданбады',source:'Мәртебе деректері қолжетімсіз',missing:'Оқылатын жарияланған құжат қолжетімсіз.',bigint:'Бұл браузерде соманы дәл өңдеу қолжетімсіз. Тарих қолжетімді.',next:'Келесі',asof:'Деректер уақыты',document:'Құжат',accepted:'Қабылданған шарттар',required:'Жарияланған өрістерді толтырып, құжатты қабылдаңыз.',saved:'Деректемелер сақталды',deadline:'Бастапқы өңдеу мерзімі',requested:'Өтінім уақыты'},
-    be: {title:'Выплаты',new:'Новая заяўка',edit:'Рэквізіты і ўмовы',history:'Вашы заяўкі',empty:'Заявак пакуль няма.',available:'Даступна паводле журнала',unavailable:'Сумы недаступныя. Патрэбная праверка крыніцы.',known_empty:'У журнале пакуль няма налічэнняў.',paused:'Новыя фінансавыя аперацыі прыпыненыя. Гісторыя даступная.',masks:'Захаваныя рэквізіты',noMasks:'Няма прыдатных захаваных рэквізітаў.',terms:'Умовы выплаты',accept:'Я прачытаў(-ла) і прымаю паказаны дакумент',save:'Захаваць рэквізіты',amount:'Сума, RUB',help:'Заяўка на ўвесь даступны астатак. З фізічных асоб можа ўтрымлівацца падаходны падатак.',balanceChanged:'Астатак змяніўся. Праверце суму і пацвердзіце заяўку нанова.',preview:'Праверыць суму',reserve:'Зарэзерваваць суму',review:'Праверце заяўку',explain:'Сума рэзервуецца з даступнага астатку. Апрацоўка — да 72 гадзін ад зыходнага часу заяўкі. Рэзерваванне яшчэ не азначае выплату. Сервер правярае канчатковае рашэнне.',back:'Назад',refresh:'Абнавіць',loading:'Загрузка…',unknown:'Вынік аперацыі пакуль невядомы. Не стварайце паўторную заяўку.',retry:'Паўтарыць зыходную заяўку',check:'Праверыць вынік',pending:'Зыходная заяўка захаваная',storePending:'Правяраем захаванне рэквізітаў. Прыватныя даныя выдаленыя; паўторна яны не адпраўляюцца.',receipt:'Зыходны вынік аперацыі',current:'Бягучы статус',newAgain:'Пачаць новую заяўку',storage:'Сховішча недаступнае або змяшчае невядомую аперацыю. Новыя аперацыі заблакаваныя; даныя не выдаленыя.',capability:'Новая заяўка зараз недаступная. Абнавіце ўмовы і статус.',session:'Сесія змянілася. Абнавіце экран перад працягам.',forbidden:'Выплаты недаступныя для гэтага акаўнта.',error:'Не атрымалася атрымаць пацверджаныя даныя. Абнавіце статус.',changed:'Умовы змяніліся. Абнавіце экран і прыміце новае рашэнне.',insufficient:'Даступнай сумы недастаткова.',dispute:'Патрэбная праверка праз спрэчку.',debt:'Патрэбная праверка запазычанасці.',key:'Шыфраванне або бяспечнае стварэнне ключа недаступнае. Новая аперацыя адключаная.',processing:'У апрацоўцы',paid:'Выплачана',blocked:'Патрэбная праверка',failed:'Не выканана',rejected:'Адхілена',source:'Даныя статусу недаступныя',missing:'Апублікаваны чытэльны дакумент недаступны.',bigint:'Дакладная апрацоўка сумы недаступная ў гэтым браўзеры. Гісторыя даступная.',next:'Наступныя',asof:'Даныя на',document:'Дакумент',accepted:'Прынятыя ўмовы',required:'Запоўніце апублікаваныя палі і прыміце дакумент.',saved:'Рэквізіты захаваныя',deadline:'Зыходны тэрмін апрацоўкі',requested:'Заяўка створаная'},
-    uz: {title:'To‘lovlar',new:'Yangi ariza',edit:'Rekvizitlar va shartlar',history:'Arizalaringiz',empty:'Hali arizalar yo‘q.',available:'Jurnalda mavjud',unavailable:'Summalar mavjud emas. Manbani tekshirish kerak.',known_empty:'Jurnalda hali hisoblashlar yo‘q.',paused:'Yangi moliyaviy operatsiyalar to‘xtatilgan. Tarix mavjud.',masks:'Saqlangan rekvizitlar',noMasks:'Yaroqli saqlangan rekvizitlar yo‘q.',terms:'To‘lov shartlari',accept:'Ko‘rsatilgan hujjatni o‘qidim va qabul qilaman',save:'Rekvizitlarni saqlash',amount:'Summa, RUB',help:'Arizaga barcha mavjud qoldiq kiradi. Jismoniy shaxslardan daromad solig‘i ushlanishi mumkin.',balanceChanged:'Qoldiq o‘zgardi. Summani tekshiring va arizani qayta tasdiqlang.',preview:'Summani tekshirish',reserve:'Summani zaxiralash',review:'Arizani tekshiring',explain:'Summa mavjud qoldiqdan zaxiralanadi. Ko‘rib chiqish dastlabki ariza vaqtidan 72 soatgacha davom etadi. Zaxiralash to‘lov tugaganini bildirmaydi. Server yakuniy qarorni yana tekshiradi.',back:'Orqaga',refresh:'Yangilash',loading:'Yuklanmoqda…',unknown:'Operatsiya natijasi hali noma’lum. Takroriy ariza yaratmang.',retry:'Dastlabki arizani takrorlash',check:'Natijani tekshirish',pending:'Dastlabki ariza saqlangan',storePending:'Rekvizitlar saqlanishi tekshirilmoqda. Shaxsiy ma’lumotlar o‘chirildi; qayta yuborilmaydi.',receipt:'Operatsiyaning dastlabki natijasi',current:'Joriy holat',newAgain:'Yangi ariza boshlash',storage:'Saqlash mavjud emas yoki noma’lum operatsiya bor. Yangi operatsiyalar bloklandi; ma’lumotlar o‘chirilmadi.',capability:'Hozir yangi ariza mavjud emas. Shartlar va holatni yangilang.',session:'Sessiya o‘zgardi. Davom etishdan oldin ekranni yangilang.',forbidden:'Bu hisob uchun to‘lovlar mavjud emas.',error:'Tasdiqlangan ma’lumotlar olinmadi. Holatni yangilang.',changed:'Shartlar o‘zgardi. Ekranni yangilab, yangi qaror qabul qiling.',insufficient:'Mavjud summa yetarli emas.',dispute:'Nizo sababli tekshirish kerak.',debt:'Qarzdorlikni tekshirish kerak.',key:'Shifrlash yoki xavfsiz kalit yaratish mavjud emas. Yangi operatsiya o‘chirilgan.',processing:'Ko‘rib chiqilmoqda',paid:'To‘langan',blocked:'Tekshirish kerak',failed:'Bajarilmadi',rejected:'Rad etilgan',source:'Holat ma’lumotlari mavjud emas',missing:'O‘qiladigan nashr etilgan hujjat mavjud emas.',bigint:'Bu brauzerda summani aniq qayta ishlash mavjud emas. Tarix mavjud.',next:'Keyingi',asof:'Kuzatilgan vaqt',document:'Hujjat',accepted:'Qabul qilingan shartlar',required:'Nashr etilgan maydonlarni to‘ldiring va hujjatni qabul qiling.',saved:'Rekvizitlar saqlandi',deadline:'Dastlabki ko‘rib chiqish muddati',requested:'Ariza vaqti'}
+    ru: {title:'Выплаты',new:'Вывести',edit:'Реквизиты и условия',history:'Ваши заявки',empty:'Заявок пока нет.',available:'Доступно к выводу',unavailable:'Суммы недоступны. Требуется проверка источника.',known_empty:'В журнале пока нет начислений.',paused:'Новые финансовые операции приостановлены. История доступна.',masks:'Сохранённые реквизиты',noMasks:'Нет подходящих сохранённых реквизитов.',terms:'Условия выплаты',accept:'Я прочитал(а) и принимаю показанный документ',save:'Сохранить реквизиты',amount:'Сумма, RUB',help:'Вы запрашиваете весь остаток. Для физлиц сумма к получению может быть меньше из-за НДФЛ.',balanceChanged:'Остаток изменился. Проверьте сумму и подтвердите заявку заново.',reserve:'Подтвердить заявку',review:'Проверьте заявку',explain:'После подтверждения сумма будет зарезервирована. Срок обработки — до 72 часов с момента подачи заявки.',back:'Назад',refresh:'Обновить',loading:'Загрузка…',unknown:'Результат операции пока неизвестен. Не создавайте повторную заявку.',retry:'Повторить исходную заявку',check:'Проверить результат',pending:'Запрос на выплату',storePending:'Проверяем сохранение реквизитов. Повторно вводить данные пока не нужно.',receipt:'Статус при подаче заявки',current:'Текущий статус',newAgain:'Начать новую заявку',storage:'Хранилище недоступно или содержит нераспознанную операцию. Новая операция заблокирована; сохранённые данные не удалены.',capability:'Сейчас новая заявка недоступна. Обновите условия и статус.',session:'Сессия изменилась. Обновите экран перед продолжением.',forbidden:'Выплаты недоступны для этого аккаунта.',error:'Не удалось получить подтверждённые данные. Обновите статус.',changed:'Условия изменились. Обновите экран и примите новое решение.',insufficient:'Доступной суммы недостаточно.',dispute:'Операция требует проверки из-за спора.',debt:'Требуется проверка задолженности.',key:'Шифрование или безопасное создание ключа недоступно. Новая операция отключена.',processing:'В обработке',paid:'Выплачено',blocked:'Требуется проверка',failed:'Не выполнено',rejected:'Отклонено',source:'Данные статуса недоступны',missing:'Опубликованный читаемый документ недоступен.',bigint:'Точное вычисление суммы недоступно в этом браузере. История доступна.',next:'Следующие',asof:'Данные на',document:'Документ',accepted:'Принятые условия',required:'Заполните опубликованные поля и примите документ.',saved:'Реквизиты сохранены',deadline:'Исходный срок обработки',requested:'Заявка создана'},
+    en: {title:'Payouts',new:'New request',edit:'Requisites and terms',history:'Your requests',empty:'No requests yet.',available:'Available in the ledger',unavailable:'Amounts unavailable. The source needs checking.',known_empty:'No earnings in the ledger yet.',paused:'New financial operations are paused. History remains available.',masks:'Saved requisites',noMasks:'No usable saved requisites.',terms:'Payout terms',accept:'I have read and accept the displayed document',save:'Save requisites',amount:'Amount, RUB',help:'Your request covers the full available balance. Income tax may reduce the transfer for individuals.',balanceChanged:'Balance changed. Review the new amount before confirming again.',reserve:'Reserve amount',review:'Review your request',explain:'The amount is reserved from available funds. Processing takes up to 72 hours from the original request time. A reservation is not a completed payout. The server checks the final decision again.',back:'Back',refresh:'Refresh',loading:'Loading…',unknown:'The operation result is still unknown. Do not create a duplicate request.',retry:'Retry the original request',check:'Check result',pending:'Original request retained',storePending:'Checking the saved requisites. Private input has been cleared; it will not be submitted again.',receipt:'Original operation receipt',current:'Current status',newAgain:'Start a new request',storage:'Storage is unavailable or contains an unrecognized operation. New operations are blocked; retained data has not been deleted.',capability:'A new request is currently unavailable. Refresh terms and status.',session:'The session changed. Refresh this screen before continuing.',forbidden:'Payouts are unavailable for this account.',error:'Could not obtain confirmed data. Refresh the status.',changed:'Terms changed. Refresh the screen and make a new decision.',insufficient:'Insufficient available amount.',dispute:'A dispute requires review.',debt:'Debt requires review.',key:'Encryption or secure key generation is unavailable. New operations are disabled.',processing:'Processing',paid:'Paid',blocked:'Review required',failed:'Failed',rejected:'Rejected',source:'Status data unavailable',missing:'No readable published document is available.',bigint:'Exact amount processing is unavailable in this browser. History is available.',next:'Next',asof:'Observed at',document:'Document',accepted:'Accepted terms',required:'Complete the published fields and accept the document.',saved:'Requisites saved',deadline:'Original processing deadline',requested:'Requested at'},
+    kk: {title:'Төлемдер',new:'Жаңа өтінім',edit:'Деректемелер мен шарттар',history:'Сіздің өтінімдеріңіз',empty:'Өтінімдер әлі жоқ.',available:'Журналда қолжетімді',unavailable:'Сомалар қолжетімсіз. Дереккөзді тексеру қажет.',known_empty:'Журналда әлі есептеулер жоқ.',paused:'Жаңа қаржылық операциялар тоқтатылған. Тарих қолжетімді.',masks:'Сақталған деректемелер',noMasks:'Жарамды сақталған деректемелер жоқ.',terms:'Төлем шарттары',accept:'Көрсетілген құжатты оқыдым және қабылдаймын',save:'Деректемелерді сақтау',amount:'Сома, RUB',help:'Өтінімге барлық қолжетімді қалдық кіреді. Жеке тұлғалардан ЖТС ұсталуы мүмкін.',balanceChanged:'Қалдық өзгерді. Соманы тексеріп, өтінімді қайта растаңыз.',reserve:'Соманы резервтеу',review:'Өтінімді тексеріңіз',explain:'Сома қолжетімді қалдықтан резервтеледі. Өңдеу бастапқы өтінім уақытынан 72 сағатқа дейін созылады. Резервтеу төлемнің аяқталғанын білдірмейді. Сервер соңғы шешімді қайта тексереді.',back:'Артқа',refresh:'Жаңарту',loading:'Жүктелуде…',unknown:'Операция нәтижесі әлі белгісіз. Қайталанатын өтінім жасамаңыз.',retry:'Бастапқы өтінімді қайталау',check:'Нәтижені тексеру',pending:'Бастапқы өтінім сақталған',storePending:'Деректемелердің сақталуы тексерілуде. Жеке деректер өшірілді; қайта жіберілмейді.',receipt:'Операцияның бастапқы нәтижесі',current:'Ағымдағы мәртебе',newAgain:'Жаңа өтінім бастау',storage:'Сақтау қолжетімсіз немесе белгісіз операция бар. Жаңа операция бұғатталды; сақталған деректер өшірілмеді.',capability:'Қазір жаңа өтінім қолжетімсіз. Шарттар мен мәртебені жаңартыңыз.',session:'Сессия өзгерді. Жалғастырмас бұрын экранды жаңартыңыз.',forbidden:'Бұл аккаунт үшін төлемдер қолжетімсіз.',error:'Расталған деректер алынбады. Мәртебені жаңартыңыз.',changed:'Шарттар өзгерді. Экранды жаңартып, жаңа шешім қабылдаңыз.',insufficient:'Қолжетімді сома жеткіліксіз.',dispute:'Дауға байланысты тексеру қажет.',debt:'Берешекті тексеру қажет.',key:'Шифрлау немесе қауіпсіз кілт жасау қолжетімсіз. Жаңа операция өшірілген.',processing:'Өңделуде',paid:'Төленді',blocked:'Тексеру қажет',failed:'Орындалмады',rejected:'Қабылданбады',source:'Мәртебе деректері қолжетімсіз',missing:'Оқылатын жарияланған құжат қолжетімсіз.',bigint:'Бұл браузерде соманы дәл өңдеу қолжетімсіз. Тарих қолжетімді.',next:'Келесі',asof:'Деректер уақыты',document:'Құжат',accepted:'Қабылданған шарттар',required:'Жарияланған өрістерді толтырып, құжатты қабылдаңыз.',saved:'Деректемелер сақталды',deadline:'Бастапқы өңдеу мерзімі',requested:'Өтінім уақыты'},
+    be: {title:'Выплаты',new:'Новая заяўка',edit:'Рэквізіты і ўмовы',history:'Вашы заяўкі',empty:'Заявак пакуль няма.',available:'Даступна паводле журнала',unavailable:'Сумы недаступныя. Патрэбная праверка крыніцы.',known_empty:'У журнале пакуль няма налічэнняў.',paused:'Новыя фінансавыя аперацыі прыпыненыя. Гісторыя даступная.',masks:'Захаваныя рэквізіты',noMasks:'Няма прыдатных захаваных рэквізітаў.',terms:'Умовы выплаты',accept:'Я прачытаў(-ла) і прымаю паказаны дакумент',save:'Захаваць рэквізіты',amount:'Сума, RUB',help:'Заяўка на ўвесь даступны астатак. З фізічных асоб можа ўтрымлівацца падаходны падатак.',balanceChanged:'Астатак змяніўся. Праверце суму і пацвердзіце заяўку нанова.',reserve:'Зарэзерваваць суму',review:'Праверце заяўку',explain:'Сума рэзервуецца з даступнага астатку. Апрацоўка — да 72 гадзін ад зыходнага часу заяўкі. Рэзерваванне яшчэ не азначае выплату. Сервер правярае канчатковае рашэнне.',back:'Назад',refresh:'Абнавіць',loading:'Загрузка…',unknown:'Вынік аперацыі пакуль невядомы. Не стварайце паўторную заяўку.',retry:'Паўтарыць зыходную заяўку',check:'Праверыць вынік',pending:'Зыходная заяўка захаваная',storePending:'Правяраем захаванне рэквізітаў. Прыватныя даныя выдаленыя; паўторна яны не адпраўляюцца.',receipt:'Зыходны вынік аперацыі',current:'Бягучы статус',newAgain:'Пачаць новую заяўку',storage:'Сховішча недаступнае або змяшчае невядомую аперацыю. Новыя аперацыі заблакаваныя; даныя не выдаленыя.',capability:'Новая заяўка зараз недаступная. Абнавіце ўмовы і статус.',session:'Сесія змянілася. Абнавіце экран перад працягам.',forbidden:'Выплаты недаступныя для гэтага акаўнта.',error:'Не атрымалася атрымаць пацверджаныя даныя. Абнавіце статус.',changed:'Умовы змяніліся. Абнавіце экран і прыміце новае рашэнне.',insufficient:'Даступнай сумы недастаткова.',dispute:'Патрэбная праверка праз спрэчку.',debt:'Патрэбная праверка запазычанасці.',key:'Шыфраванне або бяспечнае стварэнне ключа недаступнае. Новая аперацыя адключаная.',processing:'У апрацоўцы',paid:'Выплачана',blocked:'Патрэбная праверка',failed:'Не выканана',rejected:'Адхілена',source:'Даныя статусу недаступныя',missing:'Апублікаваны чытэльны дакумент недаступны.',bigint:'Дакладная апрацоўка сумы недаступная ў гэтым браўзеры. Гісторыя даступная.',next:'Наступныя',asof:'Даныя на',document:'Дакумент',accepted:'Прынятыя ўмовы',required:'Запоўніце апублікаваныя палі і прыміце дакумент.',saved:'Рэквізіты захаваныя',deadline:'Зыходны тэрмін апрацоўкі',requested:'Заяўка створаная'},
+    uz: {title:'To‘lovlar',new:'Yangi ariza',edit:'Rekvizitlar va shartlar',history:'Arizalaringiz',empty:'Hali arizalar yo‘q.',available:'Jurnalda mavjud',unavailable:'Summalar mavjud emas. Manbani tekshirish kerak.',known_empty:'Jurnalda hali hisoblashlar yo‘q.',paused:'Yangi moliyaviy operatsiyalar to‘xtatilgan. Tarix mavjud.',masks:'Saqlangan rekvizitlar',noMasks:'Yaroqli saqlangan rekvizitlar yo‘q.',terms:'To‘lov shartlari',accept:'Ko‘rsatilgan hujjatni o‘qidim va qabul qilaman',save:'Rekvizitlarni saqlash',amount:'Summa, RUB',help:'Arizaga barcha mavjud qoldiq kiradi. Jismoniy shaxslardan daromad solig‘i ushlanishi mumkin.',balanceChanged:'Qoldiq o‘zgardi. Summani tekshiring va arizani qayta tasdiqlang.',reserve:'Summani zaxiralash',review:'Arizani tekshiring',explain:'Summa mavjud qoldiqdan zaxiralanadi. Ko‘rib chiqish dastlabki ariza vaqtidan 72 soatgacha davom etadi. Zaxiralash to‘lov tugaganini bildirmaydi. Server yakuniy qarorni yana tekshiradi.',back:'Orqaga',refresh:'Yangilash',loading:'Yuklanmoqda…',unknown:'Operatsiya natijasi hali noma’lum. Takroriy ariza yaratmang.',retry:'Dastlabki arizani takrorlash',check:'Natijani tekshirish',pending:'Dastlabki ariza saqlangan',storePending:'Rekvizitlar saqlanishi tekshirilmoqda. Shaxsiy ma’lumotlar o‘chirildi; qayta yuborilmaydi.',receipt:'Operatsiyaning dastlabki natijasi',current:'Joriy holat',newAgain:'Yangi ariza boshlash',storage:'Saqlash mavjud emas yoki noma’lum operatsiya bor. Yangi operatsiyalar bloklandi; ma’lumotlar o‘chirilmadi.',capability:'Hozir yangi ariza mavjud emas. Shartlar va holatni yangilang.',session:'Sessiya o‘zgardi. Davom etishdan oldin ekranni yangilang.',forbidden:'Bu hisob uchun to‘lovlar mavjud emas.',error:'Tasdiqlangan ma’lumotlar olinmadi. Holatni yangilang.',changed:'Shartlar o‘zgardi. Ekranni yangilab, yangi qaror qabul qiling.',insufficient:'Mavjud summa yetarli emas.',dispute:'Nizo sababli tekshirish kerak.',debt:'Qarzdorlikni tekshirish kerak.',key:'Shifrlash yoki xavfsiz kalit yaratish mavjud emas. Yangi operatsiya o‘chirilgan.',processing:'Ko‘rib chiqilmoqda',paid:'To‘langan',blocked:'Tekshirish kerak',failed:'Bajarilmadi',rejected:'Rad etilgan',source:'Holat ma’lumotlari mavjud emas',missing:'O‘qiladigan nashr etilgan hujjat mavjud emas.',bigint:'Bu brauzerda summani aniq qayta ishlash mavjud emas. Tarix mavjud.',next:'Keyingi',asof:'Kuzatilgan vaqt',document:'Hujjat',accepted:'Qabul qilingan shartlar',required:'Nashr etilgan maydonlarni to‘ldiring va hujjatni qabul qiling.',saved:'Rekvizitlar saqlandi',deadline:'Dastlabki ko‘rib chiqish muddati',requested:'Ariza vaqti'}
   };
-  var state = {generation:0, reviewGeneration:0, detailGeneration:0, detailSelected:null, bound:null, partition:null, context:null, step:'home', busy:false, returnScreen:'screen-partner', masks:[], rows:[], owned:new Set(), selected:null, pending:null, receipt:null, current:null, secret:null, storageBlocked:false};
+  var state = {generation:0, reviewGeneration:0, detailGeneration:0, detailSelected:null, bound:null, partition:null, context:null, step:'home', busy:false, returnScreen:'screen-partner', masks:[], allMasksLoaded:false, rows:[], owned:new Set(), selected:null, pending:null, receipt:null, current:null, secret:null, storageBlocked:false};
   function c() { return copies[(window._me || {}).locale] || copies.ru; }
   function el(tag,text,className,id) { var n=document.createElement(tag); if (text != null) n.textContent=String(text); if (className) n.className=className; if (id) n.id=id; return n; }
   function byId(id) { return document.getElementById(id); }
@@ -52,7 +52,7 @@
     var heading=el('h1',c().title,null,'payout-title'); heading.tabIndex=-1; screen.appendChild(heading);
     var err=el('p','','error','payout-error'); err.tabIndex=-1; err.setAttribute('role','alert'); screen.appendChild(err);
     var live=el('p',state.busy?c().loading:'','hint','payout-live'); live.setAttribute('role','status'); live.setAttribute('aria-live','polite'); screen.appendChild(live);
-    if(state.context) {
+    if(state.context&&state.step!=='amount'&&state.step!=='review') {
       var financial=state.context.financial||{}, notice=card(null,'payout-balance');
       if(financial.state==='known_empty') notice.appendChild(el('p',c().known_empty));
       else if(financial.state!=='ready' || !financial.balances || money.format(financial.balances.available_minor)===null) notice.appendChild(el('p',c().unavailable));
@@ -72,14 +72,55 @@
     screen.appendChild(button(c().refresh,'payout-refresh',function(){ refresh(); }));
     var back=button(c().back,'payout-back',backAction);back.dataset.umcBack='';back.disabled=false;screen.appendChild(back);sync();
   }
+  function usableMasks(){
+    return state.masks.filter(function(m){return m.usable===true&&recovery.validId(m.requisites_id);});
+  }
+  function showForm(){
+    setStep('terms');
+    render();
+    focusHeading();
+  }
+  function beginPreview(mask){
+    if(state.busy||!guard()||!newAllowed()||!fullAmount())return;
+    state.selected=mask;
+    state.review=null;
+    setStep('amount');
+    previewAmount();
+    focusHeading();
+  }
   function renderHome() {
-    var b=button(c().new,'payout-new',function(){if(!guard())return;setStep('choose');render();focusHeading();}); b.disabled=state.busy||!newAllowed();screen.appendChild(b);
-    var edit=button(c().edit,'payout-edit',function(){if(!guard())return;setStep('terms');render();focusHeading();});edit.disabled=state.busy||!can('store_requisites')||state.storageBlocked||!money.available()||!recovery.available();screen.appendChild(edit);
+    var choices=usableMasks(), amount=fullAmount();
+    // A single visible row on a paginated list is not a unique destination.
+    var single=state.allMasksLoaded&&choices.length===1?choices[0]:null;
+    if(single)screen.appendChild(el('p',single.masked_label||c().noMasks,'hint','payout-destination'));
+    var b=button(c().new+(amount?' '+money.format(amount):''),'payout-new',function(){
+      if(!guard()||!newAllowed())return;
+      if(single)return beginPreview(single);
+      if(state.allMasksLoaded&&!choices.length&&can('store_requisites'))return showForm();
+      setStep('choose');
+      render();
+      focusHeading();
+    });
+    b.classList.remove('btn-secondary');
+    b.disabled=state.busy||!newAllowed()||!amount;
+    screen.appendChild(b);
+    var edit=button(c().edit,'payout-edit',function(){if(guard())showForm();});edit.disabled=state.busy||!can('store_requisites')||state.storageBlocked||!money.available()||!recovery.available();screen.appendChild(edit);
     var history=card(c().history,'payout-history'); if(!can('read_own_requests'))history.appendChild(el('p',c().forbidden));else { if(!state.rows.length)history.appendChild(el('p',c().empty,'hint'));state.rows.forEach(function(row){var item=card(null);showRequest(row,item);item.appendChild(button(c().current,null,function(){detail(row.request_id);}));history.appendChild(item);}); if(state.ownCursor)history.appendChild(button(c().next,'payout-own-next',function(){loadPage('own',state.ownCursor);})); } screen.appendChild(history);
     if(state.current){var current=card(c().current,'payout-current');showRequest(state.current,current);screen.appendChild(current);}
   }
   function renderChoices() {
-    var masks=card(c().masks,'payout-masks');var usable=state.masks.filter(function(m){return m.usable===true&&recovery.validId(m.requisites_id);});if(!usable.length)masks.appendChild(el('p',c().noMasks));usable.forEach(function(m){var b=button(m.masked_label||c().noMasks,null,function(){if(!guard()||!newAllowed())return;state.selected=m;setStep('amount');render();focusHeading();});b.dataset.payoutMask='';masks.appendChild(b);});if(state.maskCursor)masks.appendChild(button(c().next,'payout-mask-next',function(){loadPage('masked',state.maskCursor);}));screen.appendChild(masks);var edit=button(c().edit,'payout-edit',function(){if(!guard())return;setStep('terms');render();focusHeading();});edit.disabled=state.busy||!can('store_requisites');screen.appendChild(edit);
+    var masks=card(c().masks,'payout-masks'),usable=usableMasks();
+    if(!usable.length)masks.appendChild(el('p',c().noMasks));
+    usable.forEach(function(m){
+      var b=button(m.masked_label||c().noMasks,null,function(){beginPreview(m);});
+      b.dataset.payoutMask='';
+      masks.appendChild(b);
+    });
+    if(state.maskCursor)masks.appendChild(button(c().next,'payout-mask-next',function(){loadPage('masked',state.maskCursor);}));
+    screen.appendChild(masks);
+    var edit=button(c().edit,'payout-edit',function(){if(guard())showForm();});
+    edit.disabled=state.busy||!can('store_requisites');
+    screen.appendChild(edit);
   }
   function publishedText(values,source,fallback) { if(!values || typeof values!=='object')return fallback;var locales=[(window._me||{}).locale,source,'ru'].concat(Object.keys(values));for(var i=0;i<locales.length;i++){var value=values[locales[i]];if(typeof value==='string'&&value.trim())return value;}return fallback; }
   function rubOption(value) {
@@ -95,7 +136,11 @@
   }
   function renderTerms() {
     var r=state.context&&state.context.requirements;if(!requirementsReady(r)){screen.appendChild(el('p',c().missing,'hint'));return;}
-    var legal=card(c().terms);legal.appendChild(el('p',c().document+': '+r.document.source_locale+' / '+r.version,'hint'));legal.appendChild(el('p',r.document.sha256,'umc-payout-reference'));legal.appendChild(el('div',r.document.content_text,'umc-payout-document','payout-document'));screen.appendChild(legal);
+    var legal=card(c().terms),ref=el('details');
+    ref.append(el('summary',c().document+' · '+r.document.source_locale+' / '+r.version),
+      el('p',r.document.sha256,'umc-payout-reference'));
+    legal.append(el('div',r.document.content_text,'umc-payout-document','payout-document'),ref);
+    screen.appendChild(legal);
     var form=el('form',null,null,'payout-secret-form');form.autocomplete='off';state.secret={};
     var routed=r.required_fields.indexOf('rub_method')!==-1;
     var fields=new Map();
@@ -111,8 +156,10 @@
       input.required=true;
       input.setAttribute('aria-describedby',inputId+'-help payout-error');
       if(input.tagName==='SELECT'){
-        input.appendChild(el('option',''));
-        field.allowed_values.forEach(function(value){
+        var sbp=routed&&field.key==='rub_method'&&field.allowed_values.includes('СБП');
+        if(!sbp)input.appendChild(el('option',''));
+        var options=sbp?['СБП'].concat(field.allowed_values.filter(function(v){return v!=='СБП';})):field.allowed_values;
+        options.forEach(function(value){
           var option=el('option',routed?rubOption(value):value);
           option.value=value;
           input.appendChild(option);
@@ -163,24 +210,127 @@
   }
   function renderAmount() {
     if(!state.selected){setStep('choose');renderChoices();return;}
-    var form=card(money.labels()[0]),amount=fullAmount();
-    form.appendChild(el('p',money.format(amount)||c().unavailable,'umc-payout-money','payout-amount'));
-    form.appendChild(el('p',c().help,'hint','payout-amount-help'));var preview=button(c().preview,'payout-preview',previewAmount,true);preview.disabled=state.busy||!amount||!newAllowed();if(state.review)preview.hidden=true;form.appendChild(preview);screen.appendChild(form);
-    if(state.review){var review=card(c().review,'payout-review');review.appendChild(el('p',money.format(state.review.amount_minor),'umc-payout-money'));review.appendChild(el('p',state.selected.masked_label||c().noMasks));review.appendChild(el('p',c().accepted+': '+state.selected.document_id+' / '+state.selected.document_hash,'umc-payout-reference'));review.appendChild(el('p',c().explain,'hint'));var reserve=button(c().reserve,'payout-reserve',reserveNew,true);reserve.disabled=state.busy||!newAllowed();review.appendChild(reserve);screen.appendChild(review);}
+    var amount=fullAmount(), box=card(state.review?c().review:money.labels()[0],state.review?'payout-review':null);
+    box.appendChild(el('p',money.format(amount)||c().unavailable,'umc-payout-money','payout-amount'));
+    box.appendChild(el('p',state.selected.masked_label||c().noMasks));
+    box.appendChild(el('p',c().help,'hint'));
+    if(state.review){
+      var ref=el('details');
+      ref.append(el('summary',c().accepted),el('p',state.selected.document_id+' / '+state.selected.document_hash,'umc-payout-reference'));
+      box.append(ref,el('p',c().explain,'hint'));
+      var reserve=button(c().reserve,'payout-reserve',reserveNew,true);
+      reserve.disabled=state.busy||!newAllowed();
+      box.appendChild(reserve);
+    }
+    screen.appendChild(box);
   }
   function renderPending() {
-    var pending=state.pending,box=card(c().pending,'payout-pending');box.setAttribute('role','status');box.setAttribute('aria-live','polite');box.appendChild(el('p',state.receipt?c().receipt:pending.action==='RequestPayout'?c().unknown:c().storePending));
-    if(pending.action==='RequestPayout')box.appendChild(el('p',money.format(pending.amount_minor),'umc-payout-money'));
-    if(state.receipt){if(pending.action==='RequestPayout'){showRequest(state.receipt,box);}else box.appendChild(el('p',c().saved+' / '+(state.receipt.masked_label||c().noMasks)));}
-    box.appendChild(button(c().check,'payout-check',function(){checkPending();}));
-    if(!state.receipt&&pending.action==='RequestPayout'){var retry=button(c().retry,'payout-retry',function(){sendReserve(state.pending);});retry.disabled=state.busy;box.appendChild(retry);}
-    if(state.receipt){var again=button(c().newAgain,'payout-new-again',function(){if(!guard()||state.busy)return;var captured=state.pending,partition=state.partition;if(!recovery.clear(partition,captured)){error(c().storage);return;}state.pending=null;state.receipt=null;state.current=null;setStep('home');refresh();});again.disabled=state.busy||(pending.action==='RequestPayout'&&!state.current);box.appendChild(again);}
+    var pending=state.pending,request=pending.action==='RequestPayout';
+    var box=card(request?c().pending:state.receipt?c().saved:c().edit,'payout-pending');
+    box.setAttribute('role','status');
+    box.setAttribute('aria-live','polite');
+    if(!state.receipt){
+      box.appendChild(el('p',request?c().unknown:c().storePending));
+      if(request)box.appendChild(el('p',money.format(pending.amount_minor),'umc-payout-money'));
+    }else if(request){
+      box.appendChild(el('p',c().receipt));
+      showRequest(state.receipt,box);
+    }else{
+      box.appendChild(el('p',state.receipt.masked_label||c().noMasks));
+    }
+    if(!state.receipt||request)box.appendChild(button(c().check,'payout-check',checkPending));
+    if(!state.receipt&&request){var retry=button(c().retry,'payout-retry',function(){sendReserve(state.pending);});retry.disabled=state.busy;box.appendChild(retry);}
+    if(state.receipt){
+      var saved=!request&&can('begin_request')?state.receipt:null;
+      var again=button(saved?c().review:c().newAgain,'payout-new-again',function(){
+        if(!guard()||state.busy||state.pending!==pending)return;
+        if(!recovery.clear(state.partition,pending)){error(c().storage);return;}
+        state.pending=null;
+        state.receipt=null;
+        state.current=null;
+        refresh(saved);
+      },!!saved);
+      again.disabled=state.busy||(request&&!state.current);
+      box.appendChild(again);
+    }
     screen.appendChild(box);if(state.current){var current=card(c().current,'payout-current');showRequest(state.current,current);screen.appendChild(current);}
   }
   function focusHeading(){var h=byId('payout-title');if(h)h.focus();}
   function backAction(){if(state.busy){clearSecrets();}if(state.step!=='home'&&!state.pending){clearSecrets();setStep('home');state.review=null;state.reviewGeneration++;state.previewToken=null;state.busy=false;render();focusHeading();return;}var target=state.returnScreen;invalidate();bridge.showScreen(target);}
-  function loadPage(kind,cursor){if(!guard())return;var generation=state.generation,bound=state.bound;return bound.request('/payouts/read/'+kind,{limit:20,cursor:cursor||null}).then(function(data){if(!valid(generation,bound))return;if(!data||!Array.isArray(data.entries))throw new Error();if(kind==='own'){state.rows=data.entries.map(ownerRow);state.rows.forEach(function(row){if(recovery.validId(row.request_id))state.owned.add(row.request_id);});state.ownCursor=data.has_more&&typeof data.next_cursor==='string'?data.next_cursor:null;}else{state.masks=data.entries.map(function(row){var safe={};['requisites_id','requirements_id','document_id','document_hash','requirements_version','masked_label','usable','unusable_reasons'].forEach(function(k){safe[k]=row[k];});return safe;});state.maskCursor=data.has_more&&typeof data.next_cursor==='string'?data.next_cursor:null;}renderBackgroundPage(kind);}).catch(function(e){if(valid(generation,bound))error(safeError(e));});}
-  function refresh(){if(state.busy)return;clearSecrets();state.review=null;state.reviewGeneration++;setStep('home');if(!state.bound||!state.bound.isCurrent()){if(state.bound)state.bound.dispose();state.bound=bridge.createRequestContext();state.generation++;}var generation=state.generation,bound=state.bound;state.busy=true;render();return bound.request('/payouts/read/context',{limit:20,cursor:null}).then(function(data){if(!valid(generation,bound))return;if(!data||!recovery.validId(data.actor_id))throw new Error();var partition=Object.freeze({actor_id:data.actor_id,platform:window.__miniapp_platform||'telegram'});if(state.partition&&(state.partition.actor_id!==partition.actor_id||state.partition.platform!==partition.platform)){invalidate();return;}state.partition=partition;state.context={actor_id:data.actor_id,as_of:data.as_of,financial:data.financial,writes_paused:data.writes_paused,requirements:data.requirements,blockers:Array.isArray(data.blockers)?data.blockers.filter(function(code){return typeof code==='string';}):[],capabilities:{begin_request:data.capabilities&&data.capabilities.begin_request===true,store_requisites:data.capabilities&&data.capabilities.store_requisites===true,read_own_requests:data.capabilities&&data.capabilities.read_own_requests===true,read_admin_queue:data.capabilities&&data.capabilities.read_admin_queue===true,read_admin_requirements:data.capabilities&&data.capabilities.read_admin_requirements===true,publish_requirements:data.capabilities&&data.capabilities.publish_requirements===true}};var stored=recovery.read(partition);state.storageBlocked=stored.status==='blocked';state.pending=stored.record;state.receipt=null;state.current=null;state.busy=false;render();var reads=[];if(can('read_own_requests'))reads.push(loadPage('own',null));reads.push(loadPage('masked',null));if(state.pending)reads.push(checkPending());return Promise.all(reads);}).catch(function(e){if(valid(generation,bound)){state.busy=false;render();error(safeError(e));}});}
+  function setMasks(data,initial){
+    state.allMasksLoaded=initial&&data.has_more===false&&!data.next_cursor;
+    state.masks=data.entries.map(function(row){
+      var safe={};
+      ['requisites_id','requirements_id','document_id','document_hash','requirements_version','masked_label','usable'].forEach(function(k){safe[k]=row[k];});
+      return safe;
+    });
+    state.maskCursor=data.has_more&&typeof data.next_cursor==='string'?data.next_cursor:null;
+  }
+  function loadPage(kind,cursor){if(!guard())return;var generation=state.generation,bound=state.bound;return bound.request('/payouts/read/'+kind,{limit:20,cursor:cursor||null}).then(function(data){if(!valid(generation,bound))return;if(!data||!Array.isArray(data.entries))throw new Error();if(kind==='own'){state.rows=data.entries.map(ownerRow);state.rows.forEach(function(row){if(recovery.validId(row.request_id))state.owned.add(row.request_id);});state.ownCursor=data.has_more&&typeof data.next_cursor==='string'?data.next_cursor:null;}else setMasks(data,!cursor);renderBackgroundPage(kind);}).catch(function(e){if(valid(generation,bound))error(safeError(e));});}
+  function refresh(saved){
+    if(state.busy)return;
+    clearSecrets();
+    state.masks=[];
+    state.maskCursor=null;
+    state.allMasksLoaded=false;
+    state.selected=null;
+    state.review=null;
+    state.reviewGeneration++;
+    setStep('home');
+    if(!state.bound||!state.bound.isCurrent()){
+      if(state.bound)state.bound.dispose();
+      state.bound=bridge.createRequestContext();
+    }
+    var generation=++state.generation,bound=state.bound;
+    state.busy=true;
+    render();
+    return bound.request('/payouts/read/context',{limit:20,cursor:null}).then(function(data){
+      if(!valid(generation,bound))return;
+      if(!data||!recovery.validId(data.actor_id))throw new Error();
+      var partition=Object.freeze({actor_id:data.actor_id,platform:window.__miniapp_platform||'telegram'});
+      if(state.partition&&(state.partition.actor_id!==partition.actor_id||state.partition.platform!==partition.platform)){
+        invalidate();
+        return;
+      }
+      state.partition=partition;
+      var page=data.masked_requisites,hasMasks=page&&Array.isArray(page.entries);
+      if(hasMasks)setMasks(page,true);
+      var capabilities={};
+      ['begin_request','store_requisites','read_own_requests','read_admin_queue','read_admin_requirements','publish_requirements'].forEach(function(key){
+        capabilities[key]=!!data.capabilities&&data.capabilities[key]===true;
+      });
+      state.context={
+        actor_id:data.actor_id,as_of:data.as_of,financial:data.financial,writes_paused:data.writes_paused,
+        requirements:data.requirements,capabilities:capabilities,
+        blockers:Array.isArray(data.blockers)?data.blockers.filter(function(code){return typeof code==='string';}):[]
+      };
+      var stored=recovery.read(partition);
+      state.storageBlocked=stored.status==='blocked';
+      state.pending=stored.record;
+      state.receipt=null;
+      state.current=null;
+      state.busy=false;
+      // Only a verified receipt can resume a freshly saved destination.
+      var match=saved&&usableMasks().find(function(m){
+        return m.requisites_id===saved.requisites_id&&m.requirements_id===saved.requirements_id&&
+          m.document_id===saved.document_id&&m.document_hash===saved.document_hash;
+      });
+      if(match&&newAllowed()&&fullAmount())beginPreview(match);
+      else render();
+      var reads=[];
+      if(can('read_own_requests'))reads.push(loadPage('own',null));
+      if(!hasMasks)reads.push(loadPage('masked',null));
+      if(state.pending)reads.push(checkPending());
+      return Promise.all(reads);
+    }).catch(function(e){
+      if(valid(generation,bound)){
+        state.busy=false;
+        state.context=null;
+        render();
+        error(safeError(e));
+      }
+    });
+  }
   function capture(record){return {generation:state.generation,bound:state.bound,partition:state.partition,record:record};}
   function currentOperation(op){return valid(op.generation,op.bound)&&recovery.equal(recovery.read(op.partition).record,op.record)&&recovery.equal(state.pending,op.record);}
   function receiptMatches(record,action,result){if(!result||action!==record.action||!recovery.validId(result.requisites_id)||!recovery.validId(result.requirements_id))return false;if(action==='StorePayoutRequisites')return result.requirements_id===record.requirements_id&&result.document_id===record.document_id&&result.document_hash===record.document_hash;return recovery.validId(result.request_id)&&result.requisites_id===record.requisites_id&&result.amount_minor===record.amount_minor&&result.currency===record.currency;}
@@ -261,9 +411,11 @@
     return code==='payout_full_balance_required'||code==='payout_available_insufficient';
   }
   function refreshBalance(generation,bound) {
+    if(!valid(generation,bound))return;
     state.context=null;
-    return refresh().then(function(){
-      if(valid(generation,bound)&&state.context&&state.step==='home'&&!state.pending)error(c().balanceChanged);
+    var request=refresh(),current=state.generation;
+    return request.then(function(){
+      if(valid(current,bound)&&state.context&&state.step==='home'&&!state.pending)error(c().balanceChanged);
     });
   }
   function previewAmount(){
@@ -278,7 +430,7 @@
     var generation=state.generation,bound=state.bound,changed=false;
     state.previewToken=tuple;
     state.busy=true;
-    byId('payout-preview').disabled=true;
+    render();
     sync();
     bound.request('/payouts/read/reserve-preview',{
       requisites_id:tuple.requisites_id,amount_minor:amount,currency:'RUB'
@@ -347,7 +499,7 @@
   document.addEventListener('umc:app-ready',ready);
   document.addEventListener('umc:screen-change',function(event){if(event.detail&&event.detail.screen!=='screen-payouts'&&state.bound)invalidate();});
   window.addEventListener('pagehide',invalidate);
-  document.addEventListener('visibilitychange',function(){if(document.hidden){clearSecrets();state.review=null;state.reviewGeneration++;if(state.step==='terms'||state.step==='review')setStep('home');if(active())render();}if(state.bound&&!state.bound.isCurrent())invalidate();});
+  document.addEventListener('visibilitychange',function(){if(document.hidden){clearSecrets();state.review=null;state.reviewGeneration++;if(state.step==='terms'||state.step==='review'||state.step==='amount')setStep('home');if(active())render();}if(state.bound&&!state.bound.isCurrent())invalidate();});
   window.addEventListener('focus',function(){if(state.bound&&!state.bound.isCurrent())invalidate();});
   function resumeFromAdmin(){bridge.showScreen(screen.id);open();}
   window.UMCPayouts=Object.freeze({open:open,resumeFromAdmin:resumeFromAdmin});if(window.__umcAppReady)ready();
