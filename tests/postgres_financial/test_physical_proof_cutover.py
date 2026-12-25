@@ -39,6 +39,7 @@ from ugc_bot.infrastructure.db.repositories.payouts import (
     SqlAlchemyPayoutRepository,
 )
 from ugc_bot.infrastructure.db.repositories.physical_proofs import (
+    PAYOUT,
     PROOFS,
     SqlAlchemyPhysicalProofRepository,
 )
@@ -231,17 +232,15 @@ async def test_real_old_parent_producer_survives_upgrade(
         payout = asynccontextmanager(payout_env.__wrapped__)
         with monkeypatch.context() as patch:
             patch.setattr(runtime, "build_payout_service", old_factory)
-            # Use the actual intent columns of this archived producer.
-            patch.setitem(
-                TABLE_MAP,
-                "intents",
-                Table(
-                    "financial_payout_intents",
-                    MetaData(),
-                    autoload_with=engine,
-                    resolve_fks=False,
-                ),
+            # Both readers must see the actual columns at this old revision.
+            historical_intents = Table(
+                "financial_payout_intents",
+                MetaData(),
+                autoload_with=engine,
+                resolve_fks=False,
             )
+            patch.setitem(TABLE_MAP, "intents", historical_intents)
+            patch.setitem(PAYOUT, "intents", historical_intents)
             async with (
                 capture(
                     engine, user_repo, advertiser_repo, request
