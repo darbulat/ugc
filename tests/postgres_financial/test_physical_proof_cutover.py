@@ -7,7 +7,7 @@ from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import MetaData, Table, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 
@@ -219,6 +219,8 @@ async def test_missing_source_denies_start_without_implicit_origin(payout_env):
 async def test_real_old_parent_producer_survives_upgrade(
     user_repo, advertiser_repo, monkeypatch, conflicting, request
 ):
+    from ugc_bot.infrastructure.db.payout_models import TABLE_MAP
+
     old_factory = pre_cutover_factory()
     with isolated_financial_database(
         os.environ["FINANCIAL_TEST_DATABASE_URL"],
@@ -229,6 +231,17 @@ async def test_real_old_parent_producer_survives_upgrade(
         payout = asynccontextmanager(payout_env.__wrapped__)
         with monkeypatch.context() as patch:
             patch.setattr(runtime, "build_payout_service", old_factory)
+            # Use the actual intent columns of this archived producer.
+            patch.setitem(
+                TABLE_MAP,
+                "intents",
+                Table(
+                    "financial_payout_intents",
+                    MetaData(),
+                    autoload_with=engine,
+                    resolve_fks=False,
+                ),
+            )
             async with (
                 capture(
                     engine, user_repo, advertiser_repo, request

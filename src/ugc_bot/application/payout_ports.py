@@ -60,6 +60,7 @@ class ReviewPayout:
     action: Literal["review", "reject", "start", "escalate"]
     reason: str
     evidence_reference: str = ""
+    ndfl_minor: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

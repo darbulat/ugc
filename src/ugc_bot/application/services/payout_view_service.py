@@ -6,7 +6,11 @@ from ugc_bot.application.collaboration_ports import canonical
 from ugc_bot.application.payout_errors import (
     PUBLIC_PAYOUT_BLOCK_CODES,
 )
-from ugc_bot.application.payout_requisites import mask, rub_bank_draft
+from ugc_bot.application.payout_requisites import (
+    mask,
+    requires_ndfl,
+    rub_bank_draft,
+)
 from ugc_bot.application.payout_view_ports import (
     Cursor,
     Page,
@@ -204,23 +208,23 @@ class PayoutViewService:
 
     def _authenticate(self, requisite, recipient_id):
         if requisite is None:
-            return ["payout_requisites_unavailable"]
+            return ["payout_requisites_unavailable"], False
         if self.crypto is None:
-            return ["payout_encryption_configuration_required"]
+            return ["payout_encryption_configuration_required"], False
         try:
-            self.crypto.open(
+            details = self.crypto.open(
                 requisite.row, recipient_id, requisite.row["requisites_id"]
             )
         except ValueError:
-            return ["payout_requisites_authentication_failed"]
-        return []
+            return ["payout_requisites_authentication_failed"], False
+        return [], requires_ndfl(details)
 
     def _masked(self, requisite, current, recipient_id):
         row = requisite.row
         errors = (
             self._flags()
             + list(requisite.source_blockers)
-            + self._authenticate(requisite, recipient_id)
+            + self._authenticate(requisite, recipient_id)[0]
         )
         if (
             not current
@@ -388,6 +392,9 @@ class PayoutViewService:
                     requisite, requirements.current, actor.actor_id
                 )
                 errors += masked["unusable_reasons"]
+            available_total = (amounts.balances or {}).get("available", 0)
+            if amount_minor < available_total:
+                errors.append("payout_full_balance_required")
             remaining = amount_minor
             selected = []
             for obligation in sorted(
@@ -396,11 +403,11 @@ class PayoutViewService:
                 available = amounts.by_obligation.get(
                     obligation.basis.obligation_id, {}
                 ).get("available", 0)
-                if available > 0 and remaining:
+                if available > 0:
                     if obligation.paid_item_id is not None:
                         selected.append(obligation.paid_item_id)
-                    remaining -= min(remaining, available)
-            if remaining:
+                    remaining -= available
+            if remaining > 0:
                 errors.append("payout_available_insufficient")
             else:
                 errors += list(
@@ -444,7 +451,21 @@ class PayoutViewService:
     def _request_view(self, fact, at):
         row = fact.row
         proof = self._authority(fact)
+        intent = fact.current_intent
+        breakdown = {}
+        if (
+            intent
+            and proof
+            and intent["execution_id"] == proof["execution_id"]
+            and proof["state"] in ("executing", "unknown", "paid")
+            and intent.get("gross_minor") == row["amount_minor"]
+        ):
+            breakdown = dict(
+                ndfl_minor=intent["ndfl_minor"],
+                net_minor=intent["amount_minor"],
+            )
         return dict(
+            **breakdown,
             request_id=row["request_id"],
             amount_minor=row["amount_minor"],
             currency=row["currency"],
@@ -482,6 +503,8 @@ class PayoutViewService:
             bank_account=value["bank_account"],
             prepared_at=value["prepared_at"],
             amount_minor=value["amount_minor"],
+            ndfl_minor=value.get("ndfl_minor", 0),
+            gross_minor=value.get("gross_minor", value["amount_minor"]),
             currency=value["currency"],
             expected_version=version,
             version_provenance=provenance,
@@ -550,10 +573,11 @@ class PayoutViewService:
         proof = self._authority(fact)
         actions = []
         action_blockers = {}
-        if self._authenticate(fact.requisites, fact.row["recipient_id"]):
-            action_blockers["reveal_requisites"] = self._authenticate(
-                fact.requisites, fact.row["recipient_id"]
-            )
+        auth_errors, taxable = self._authenticate(
+            fact.requisites, fact.row["recipient_id"]
+        )
+        if auth_errors:
+            action_blockers["reveal_requisites"] = auth_errors
         else:
             actions.append("reveal_requisites")
         if fact.observation_ready and fact.retained_intents:
@@ -592,14 +616,18 @@ class PayoutViewService:
                 else None,
             ),
         )
-        ordinary, denials = await self._ordinary_actions(reader, fact, at)
+        ordinary, denials = await self._ordinary_actions(
+            reader, fact, at, auth_errors
+        )
+        if "start" in ordinary:
+            result["ndfl_required"] = taxable
         actions += ordinary
         action_blockers.update(denials)
         result["allowed_actions"] = actions
         result["action_blockers"] = action_blockers
         return result
 
-    async def _ordinary_actions(self, reader, fact, at):
+    async def _ordinary_actions(self, reader, fact, at, auth_errors):
         proof = self._authority(fact)
         physical = await reader.command_blockers("review")
         if not proof or self._flags() or physical:
@@ -626,9 +654,7 @@ class PayoutViewService:
                 denials[action] = errors
             else:
                 actions.append(action)
-        start = ordinary + self._authenticate(
-            fact.requisites, fact.row["recipient_id"]
-        )
+        start = ordinary + auth_errors
         account = self.config.manual_bank_account_id
         if (
             not isinstance(account, str)
@@ -790,6 +816,8 @@ class PayoutViewService:
                     "recorded_at",
                 },
                 "intents": {
+                    "gross_minor",
+                    "ndfl_minor",
                     "execution_id",
                     "request_id",
                     "actor_id",

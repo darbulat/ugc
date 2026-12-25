@@ -27,6 +27,7 @@ from ugc_bot.application.payout_ports import (
     payout_payload_hash,
 )
 from ugc_bot.application.payout_requisites import (
+    confirmed_ndfl,
     validate_details,
     validate_routes,
 )
@@ -406,15 +407,16 @@ class PayoutService:
         self._crypto().open(details, actor, details["requisites_id"])
         rows = await repo.lock_money_scope(actor, session=session)
         replay = await repo.reconcile_locked(actor, session=session)
+        if command.amount_minor < replay.balances["available"]:
+            raise ValueError("payout_full_balance_required")
         selected, remaining = [], command.amount_minor
         for row in rows:
             available = replay.by_obligation.get(row["id"], {}).get(
                 "available", 0
             )
-            if available and remaining:
-                amount = min(remaining, available)
-                selected.append((row, amount))
-                remaining -= amount
+            if available:
+                selected.append((row, available))
+                remaining -= available
         if remaining:
             raise ValueError("payout_available_insufficient")
         await self._clear(
@@ -424,6 +426,12 @@ class PayoutService:
             session=session,
         )
         await repo.contracts.accepted_contract(details, session=session)
+        return await self._write_reservation(
+            command, details, selected, session=session
+        )
+
+    async def _write_reservation(self, command, details, selected, *, session):
+        repo, actor = self.repository, identity(command.actor_id)
         now, ref = self._now(), uuid4()
         await repo.anchor(
             ref, actor, command.amount_minor, now, session=session
@@ -527,6 +535,8 @@ class PayoutService:
         return ""
 
     async def _review(self, command, request, state, rows, *, session):
+        if command.action != "start" and command.ndfl_minor is not None:
+            raise ValueError("payout_ndfl_invalid")
         if (
             type(command.expected_version) is not int
             or command.expected_version != state["version"]
@@ -600,15 +610,19 @@ class PayoutService:
         details = await repo.get(
             "requisites", request["requisites_id"], session=session
         )
-        self._crypto().open(
+        recipient = self._crypto().open(
             details, request["recipient_id"], details["requisites_id"]
+        )
+        tax = confirmed_ndfl(
+            recipient, request["amount_minor"], command.ndfl_minor
         )
         intent = dict(
             execution_id=uuid4(),
             request_id=ref,
             actor_id=actor,
             fence=uuid4(),
-            amount_minor=request["amount_minor"],
+            amount_minor=request["amount_minor"] - tax,
+            ndfl_minor=tax,
             currency="RUB",
             fingerprint=details["fingerprint"],
             bank_account=required(
@@ -834,7 +848,7 @@ class PayoutService:
                 execution_id=intent["execution_id"],
                 request_id=request["request_id"],
                 outcome_id=outcome_id,
-                amount_minor=request["amount_minor"],
+                amount_minor=intent["amount_minor"],
                 currency="RUB",
                 bank_account=command.bank_account.strip(),
                 bank_reference=command.bank_reference.strip(),
@@ -896,7 +910,9 @@ class PayoutService:
             block = "payout_stale_execution"
         if command.status == "paid":
             if (
-                command.amount_minor != request["amount_minor"]
+                command.amount_minor != intent["amount_minor"]
+                or intent["amount_minor"] + intent["ndfl_minor"]
+                != request["amount_minor"]
                 or command.currency != "RUB"
             ):
                 block = "payout_bank_amount_or_currency_mismatch"

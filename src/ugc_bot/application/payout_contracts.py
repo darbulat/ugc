@@ -17,6 +17,7 @@ from ugc_bot.application.payout_requisites import mask
 def command_payload(command):
     payload = asdict(command)
     fields = {
+        "ReviewPayout": ("ndfl_minor",),
         "PublishPayoutRequirements": ("document", "field_definitions"),
         "StorePayoutRequisites": (
             "accepted_document_id",

@@ -71,3 +71,24 @@ def test_masked_receipt_preserves_any_existing_four_character_suffix():
     safe = owner_receipt("StorePayoutRequisites", result)
     assert safe["masked_label"] == result["masked_label"]
     assert "recipient_details" not in safe
+
+
+def test_old_review_replay_and_explicit_zero_have_distinct_payloads():
+    from ugc_bot.application.payout_ports import ReviewPayout
+
+    command = ReviewPayout(
+        actor_id=uuid4(),
+        operation_key="old:start",
+        request_id=uuid4(),
+        expected_version=2,
+        action="start",
+        reason="Synthetic",
+        evidence_reference="synthetic:review",
+    )
+    old = asdict(command)
+    del old["ndfl_minor"]
+    assert payload(command) == old
+    for tax in (0, 7800):
+        assert payload(replace(command, ndfl_minor=tax)) == old | {
+            "ndfl_minor": tax
+        }

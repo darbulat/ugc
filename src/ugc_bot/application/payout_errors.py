@@ -14,6 +14,8 @@ PUBLIC_PAYOUT_CODES = frozenset(
         "payout_acceptance_required",
         "payout_accepted_terms_and_fields_required",
         "payout_amount_invalid",
+        "payout_full_balance_required",
+        "payout_ndfl_invalid",
         "payout_available_insufficient",
         "payout_bank_account_configuration_required",
         "payout_bank_evidence_invalid",

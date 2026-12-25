@@ -347,7 +347,10 @@ class SqlAlchemyPhysicalProofRepository:
             PAYOUT[name] for name in ("intents", "commands", "events")
         )
         intents = await _rows(
-            db, select(intent).where(intent.c.execution_id.in_(executions))
+            db,
+            select(intent.c.execution_id, intent.c.request_id).where(
+                intent.c.execution_id.in_(executions)
+            ),
         )
         commands = await _rows(
             db,

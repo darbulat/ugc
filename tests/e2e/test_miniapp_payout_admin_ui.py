@@ -1516,3 +1516,23 @@ def test_command_receipt_owner_shape_is_not_detail_authority_loss(
     )
     expect(page.locator("#admin-list")).to_contain_text(REQUEST)
     expect(page.locator("#admin-error")).to_be_empty()
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_admin_tax_requires_whole_rubles_and_reviews_net(page, platform):
+    network = AdminNetwork()
+    network.details[REQUEST]["ndfl_required"] = True
+    selected(page, network, platform)
+    decision(page, "start")
+    for value in ("", "-1", "1.01", "101"):
+        page.locator("#admin-ndfl").fill(value)
+        page.locator("#admin-review").click()
+        expect(page.locator("#admin-submit")).to_have_count(0)
+    page.locator("#admin-ndfl").fill("13")
+    page.locator("#admin-review").click()
+    for value in ("100,01", "13,00", "87,01"):
+        expect(page.locator("#admin-confirmation")).to_contain_text(value)
+    page.locator("#admin-submit").click()
+    expect(page.locator("#admin-form")).to_be_empty()
+    body = next(b for p, b in network.requests if p == "/payouts/admin/command")
+    assert body["ndfl_minor"] == "1300"

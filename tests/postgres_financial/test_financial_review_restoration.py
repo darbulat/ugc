@@ -19,8 +19,8 @@ from tests.postgres_financial.test_financial_reviews import (
 )
 from tests.postgres_financial.test_payout_runtime import (
     capture_env,
+    historical_reservation,
     payout_env,
-    request_command,
     review_command,
 )
 from ugc_bot.application.payout_ports import StorePayoutRequisites
@@ -76,7 +76,7 @@ async def test_rejected_partial_reservation_restores_actual_uncancelled_block(
     payable, key = await creator_ground(env)
     app = await reviewed_service(env)
     tm = env["flow"]["container"].transaction_manager
-    request = await env["execute"](request_command(payable, amount_minor=2000))
+    request = await historical_reservation(payable, 2000)
     opened = await open_ground(env, app, key)
     assert opened["buckets"]["reserved"] == 2000
     assert opened["buckets"]["blocked"] == 3000
@@ -106,7 +106,7 @@ async def test_sql_rejects_nominal_restoration_after_partial_reservation(
     payable, key = await creator_ground(env)
     app = await reviewed_service(env)
     tm = env["flow"]["container"].transaction_manager
-    request = await env["execute"](request_command(payable, amount_minor=2000))
+    request = await historical_reservation(payable, 2000)
     opened = await open_ground(env, app, key)
     await env["execute"](review_command(env, request, "reject"))
     append = app.repository.append_resolution
@@ -156,7 +156,7 @@ async def test_real_accompaniment_cancellation_during_open_review(payout_env):
     env = payout_env
     app = await reviewed_service(env)
     tm = env["flow"]["container"].transaction_manager
-    request = await env["execute"](request_command(env, amount_minor=20000))
+    request = await historical_reservation(env, 20000)
     opened = await open_ground(env, app, management_key(env))
     assert opened["buckets"]["blocked"] == 40000
     refunds, command = await actual_refund(env)
@@ -247,7 +247,7 @@ async def test_additive_upgrade_and_metadata_preserve_review_history(
             )
         )
     payable, key = await creator_ground(env)
-    request = await env["execute"](request_command(payable, amount_minor=2000))
+    request = await historical_reservation(payable, 2000)
     opened = await open_ground(env, app, key)
     await env["execute"](review_command(env, request, "reject"))
     async with tm.transaction() as db:

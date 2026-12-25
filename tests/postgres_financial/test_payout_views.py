@@ -17,13 +17,14 @@ from tests.postgres_financial.test_payout_runtime import (
     capture_env as capture_env,
 )
 from tests.postgres_financial.test_payout_runtime import (
-    payout_env as payout_env,
-)
-from tests.postgres_financial.test_payout_runtime import (
+    historical_reservation,
     prepare,
     request_command,
     result_command,
     review_command,
+)
+from tests.postgres_financial.test_payout_runtime import (
+    payout_env as payout_env,
 )
 from ugc_bot.application.payout_view_ports import Page, PayoutReadPrincipal
 from ugc_bot.config import MaxBotConfig
@@ -258,14 +259,8 @@ async def test_over100_equal_time_queue_keeps_false_terminal_and_missing_state(
     env = payout_env
     service, _, _, principal = runtime(env)
     states = []
-    for i in range(110):
-        states.append(
-            await env["execute"](
-                request_command(
-                    env, operation_key=f"9gb-many:{i}", amount_minor=1
-                )
-            )
-        )
+    for _ in range(110):
+        states.append(await historical_reservation(env, 1))
     first = states[0]
     approved = await env["execute"](review_command(env, first, "review"))
     prepared = await env["execute"](review_command(env, approved, "start"))
@@ -402,7 +397,7 @@ async def test_actual_missing_physical_source_never_advertises_reserve(
     env = payout_env
     service, app, auth, principal = runtime(env)
     owner = env["flow"]["manager"]
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await historical_reservation(env, 1)
     approved = await env["execute"](review_command(env, state, "review"))
     with hidden_source(env, table, column):
         async with httpx.AsyncClient(
@@ -419,7 +414,7 @@ async def test_actual_missing_physical_source_never_advertises_reserve(
         else:
             assert body["financial"]["balances"] is None
         preview = await service.reserve_preview(
-            principal(owner), UUID(env["requisites"]["requisites_id"]), 1
+            principal(owner), UUID(env["requisites"]["requisites_id"]), 59999
         )
         assert not preview["can_reserve"]
         detail = await service.detail(
@@ -465,10 +460,8 @@ async def test_signed_unknown_and_changed_roles_never_reuse_authority(
     env = payout_env
     _, app, auth, _ = runtime(env, platform)
     owner, admin = env["flow"]["manager"], env["client"]
-    await env["execute"](request_command(env, amount_minor=1))
-    await env["execute"](
-        request_command(env, operation_key="read-role-second", amount_minor=1)
-    )
+    await historical_reservation(env, 1)
+    await historical_reservation(env, 1)
     token = (
         env["config"].bot.bot_token
         if platform == "telegram"
@@ -617,7 +610,7 @@ async def test_actual_actions_follow_fresh_events_and_retained_execution(
     env = payout_env
     service, _, _, principal = runtime(env)
     admin, owner = principal(env["client"]), principal(env["flow"]["manager"])
-    reserved = await env["execute"](request_command(env, amount_minor=100))
+    reserved = await historical_reservation(env, 100)
     request_id = UUID(reserved["request_id"])
     detail = await service.detail(admin, request_id)
     assert {"review", "reject"} <= set(detail["allowed_actions"])
@@ -712,7 +705,7 @@ async def test_actual_missing_readable_companion_does_not_erase_history(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await historical_reservation(env, 1)
     state = await env["execute"](review_command(env, state, "review"))
     with hidden_source(env, table):
         response = await service.context(principal(env["flow"]["manager"]))
@@ -896,7 +889,7 @@ async def test_actual_protected_histories_keep_independent_scoped_keysets(
     from ugc_bot.domain.financial import MAX_MINOR
 
     env = payout_env
-    state = await prepare(env, amount=1)
+    state = await prepare(env)
     retained = state
     for amount in (MAX_MINOR, -MAX_MINOR, 0, None, 2**53 + 1):
         state = await env["execute"](
@@ -1031,7 +1024,7 @@ async def test_actual_selected_item_dispute_blocks_only_its_exact_preview(
     await dispute(unrelated, 0)
     owner = principal(flow["manager"])
     requisite = UUID(env["requisites"]["requisites_id"])
-    clear = await service.reserve_preview(owner, requisite, 50)
+    clear = await service.reserve_preview(owner, requisite, 60000)
     assert clear["can_reserve"]
     async with service.repository.snapshot() as snapshot:
         assert await snapshot.item_blockers((unrelated,)) == ("work_disputed",)
@@ -1039,7 +1032,7 @@ async def test_actual_selected_item_dispute_blocks_only_its_exact_preview(
             "payout_item_corrected_review_required",
         )
     await dispute(flow["item"], 1)
-    blocked = await service.reserve_preview(owner, requisite, 50)
+    blocked = await service.reserve_preview(owner, requisite, 60000)
     assert not blocked["can_reserve"] and "work_disputed" in blocked["blockers"]
     assert str(unrelated) not in str(blocked) and str(flow["item"]) not in str(
         blocked
@@ -1052,7 +1045,7 @@ async def test_deadline_equality_escalates_once_and_receipt_stays_historical(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     original = state
     state = await env["execute"](review_command(env, state, "review"))
     admin, request_id = principal(env["client"]), UUID(state["request_id"])
@@ -1065,9 +1058,7 @@ async def test_deadline_equality_escalates_once_and_receipt_stays_historical(
     after = await service.detail(admin, request_id)
     assert after["version"] == state["version"] > original["version"]
     assert "escalate" not in after["allowed_actions"]
-    assert (
-        await env["execute"](request_command(env, amount_minor=1))
-    ) == original
+    assert (await env["execute"](request_command(env))) == original
 
 
 @pytest.mark.asyncio
@@ -1076,7 +1067,7 @@ async def test_actual_new_terms_and_recipient_pause_preserve_release_action(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     state = await env["execute"](review_command(env, state, "review"))
     await env["execute"](
         replace(
@@ -1112,7 +1103,7 @@ async def test_malformed_execution_event_never_fabricates_retained_version(
     payout_env,
 ):
     env = payout_env
-    state = await prepare(env, amount=1)
+    state = await prepare(env)
     service, _, _, principal = runtime(env)
     table, request_id = TABLE_MAP["events"], UUID(state["request_id"])
     with Session(env["pg"]) as db, db.begin():
@@ -1191,7 +1182,7 @@ async def test_actual_family_preflight_preserves_transaction_and_safe_absence(
     payout_env, family
 ):
     env = payout_env
-    prepared = await prepare(env, amount=1)
+    prepared = await prepare(env)
     service, _, _, principal = runtime(env)
     owner, request_id = env["flow"]["manager"], UUID(prepared["request_id"])
     table = {
@@ -1270,7 +1261,7 @@ async def test_actual_legacy_guard_stops_readiness_while_balance_remains_proven(
 
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await historical_reservation(env, 1)
     state = await env["execute"](review_command(env, state, "review"))
     interaction = uuid4()
     with Session(env["pg"]) as db, db.begin():
@@ -1311,7 +1302,7 @@ async def test_actual_mismatched_allocation_scope_blocks_ordinary_actions(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     state = await env["execute"](review_command(env, state, "review"))
     table, request_id = TABLE_MAP["allocations"], UUID(state["request_id"])
     with Session(env["pg"]) as db, db.begin():
@@ -1370,7 +1361,7 @@ async def test_actual_common_sources_gate_every_ordinary_hint(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     state = await env["execute"](review_command(env, state, "review"))
     env["flow"]["clock"].at += timedelta(hours=72)
     with hidden_source(env, table, column):
@@ -1399,7 +1390,7 @@ async def test_actual_escalate_preflights_its_money_lock_queries(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     state = await env["execute"](review_command(env, state, "review"))
     env["flow"]["clock"].at += timedelta(hours=72)
     with hidden_source(env, table, column):
@@ -1465,7 +1456,7 @@ async def test_actual_store_and_publish_ignore_unrelated_money_sources(
 async def test_actual_escalation_ignores_reconciliation_contents(payout_env):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await historical_reservation(env, 1)
     state = await env["execute"](review_command(env, state, "review"))
     env["flow"]["clock"].at += timedelta(hours=72)
     table, owner = (
@@ -1533,7 +1524,7 @@ async def test_escalation_ignores_sources_its_actual_writer_never_queries(
 ):
     env = payout_env
     service, _, _, principal = runtime(env)
-    state = await env["execute"](request_command(env, amount_minor=1))
+    state = await env["execute"](request_command(env))
     state = await env["execute"](review_command(env, state, "review"))
     env["flow"]["clock"].at += timedelta(hours=72)
     with hidden_source(env, table):

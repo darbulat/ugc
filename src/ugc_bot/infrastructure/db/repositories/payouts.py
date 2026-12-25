@@ -468,9 +468,24 @@ class SqlAlchemyPayoutRepository:
         details = await self.get(
             "requisites", request["requisites_id"], session=session
         )
+        breakdown = {}
+        if state["execution_id"] and state["state"] in (
+            "executing",
+            "unknown",
+            "paid",
+        ):
+            intent = await self.get(
+                "intents", state["execution_id"], session=session
+            )
+            if intent and intent["request_id"] == identity:
+                breakdown = dict(
+                    ndfl_minor=intent["ndfl_minor"],
+                    net_minor=intent["amount_minor"],
+                )
         return _canonical(
             dict(request)
             | dict(state)
+            | breakdown
             | {"masked_label": details["masked_label"]}
         )
 

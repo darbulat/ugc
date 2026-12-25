@@ -13,6 +13,23 @@ STATUSES = ("Физическое лицо", "Самозанятый", "ИП")
 ROUTE_FIELDS = set().union(*METHODS.values())
 
 
+def requires_ndfl(details: dict[str, str]) -> bool:
+    # Older templates allowed free text. An unknown status needs an explicit
+    # calculation (possibly zero), never an implicit exemption.
+    return details.get("legal_status") not in ("Самозанятый", "ИП")
+
+
+def confirmed_ndfl(details, gross: int, amount: int | None) -> int:
+    """Only an operator may supply the accountant's whole-ruble calculation."""
+    if not requires_ndfl(details):
+        if amount is not None:
+            raise ValueError("payout_ndfl_invalid")
+        return 0
+    if type(amount) is not int or not 0 <= amount < gross or amount % 100:
+        raise ValueError("payout_ndfl_invalid")
+    return amount
+
+
 def _labels(ru, en, kk, be, uz):
     return dict(ru=ru, en=en, kk=kk, be=be, uz=uz)
 
