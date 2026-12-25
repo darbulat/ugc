@@ -23,14 +23,16 @@ from tests.postgres_financial.test_payout_runtime import (
     capture_env as capture_env,
 )
 from tests.postgres_financial.test_payout_runtime import (
-    payout_env as payout_env,
-)
-from tests.postgres_financial.test_payout_runtime import (
+    historical_execution,
+    historical_reservation,
     prepare,
     request_command,
     result_command,
     review_command,
     rows,
+)
+from tests.postgres_financial.test_payout_runtime import (
+    payout_env as payout_env,
 )
 from tests.postgres_financial.test_work_entitlement_runtime import (
     finish_work,
@@ -161,7 +163,7 @@ async def test_unproven_history_blocks_existing_review_and_start(
     payout_env, target, action
 ):
     env = payout_env
-    state = await env["execute"](request_command(env, amount_minor=10000))
+    state = await historical_reservation(env, 10000)
     if action == "start":
         state = await env["execute"](review_command(env, state, "review"))
     await foundation_history(env, target, amount=20000)
@@ -182,7 +184,7 @@ async def test_history_readiness_refusal_retains_bank_fact_claim_and_replay(
     payout_env, target
 ):
     env = payout_env
-    state = await prepare(env, 10000)
+    state = await historical_execution(env, 10000)
     await foundation_history(env, target, amount=20000)
     before = journal(env)
     command = result_command(env, state, amount_minor=10000)
@@ -205,7 +207,7 @@ async def test_history_readiness_refusal_retains_bank_fact_claim_and_replay(
     with pytest.raises(ValueError, match=STOP):
         await env["execute"](
             request_command(
-                env, operation_key="new-after-history", amount_minor=1000
+                env, operation_key="new-after-history", amount_minor=30000
             )
         )
     repeated = await env["execute"](
@@ -370,7 +372,7 @@ async def test_accepted_p01_paid_history_keeps_remaining_funds_ready(
     payout_env,
 ):
     env = payout_env
-    first = await prepare(env, 30000)
+    first = await historical_execution(env, 30000)
     settled = await env["execute"](
         result_command(env, first, amount_minor=30000)
     )

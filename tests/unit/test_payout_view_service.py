@@ -280,7 +280,7 @@ def readable(repo):
 
 
 @pytest.mark.asyncio
-async def test_preview_uses_exact_prefix_and_only_selected_item_guards():
+async def test_preview_requires_whole_balance_and_checks_every_available_item():
     p, _, service, repo, principal = setup()
     requisite = readable(repo)
     service.crypto = SimpleNamespace(
@@ -307,17 +307,22 @@ async def test_preview_uses_exact_prefix_and_only_selected_item_guards():
         movements=moves,
         wallet=old.wallet | {"available": 200},
     )
+    clear = await service.reserve_preview(principal, requisite, 200)
+    assert clear["can_reserve"] and clear["amount_minor"] == "200"
+    assert repo.reader.calls[-1] == ("items", (ITEM, second_item))
+    partial = await service.reserve_preview(principal, requisite, 50)
+    assert (
+        not partial["can_reserve"]
+        and "payout_full_balance_required" in partial["blockers"]
+    )
     repo.reader.facts["item_errors"] = {second_item: "work_disputed"}
-    clear = await service.reserve_preview(principal, requisite, 50)
-    assert clear["can_reserve"] and clear["amount_minor"] == "50"
-    assert repo.reader.calls[-1] == ("items", (ITEM,))
-    affected = await service.reserve_preview(principal, requisite, 150)
+    affected = await service.reserve_preview(principal, requisite, 200)
     assert (
         not affected["can_reserve"] and "work_disputed" in affected["blockers"]
     )
     assert str(second_item) not in str(affected)
     repo.reader.facts["item_errors"] = {ITEM: "work_disputed"}
-    blocked = await service.reserve_preview(principal, requisite, 50)
+    blocked = await service.reserve_preview(principal, requisite, 200)
     assert not blocked["can_reserve"]
 
 
@@ -576,7 +581,7 @@ async def test_balanced_debt_blocks_context_and_preview_without_forfeiting():
         | {"available": 100, "paid": 100, "debt": 30, "cancelled": 30},
     )
     context = await service.context(principal)
-    preview = await service.reserve_preview(principal, requisite, 50)
+    preview = await service.reserve_preview(principal, requisite, 100)
     assert context["financial"]["state"] == "ready"
     assert context["financial"]["balances"]["debt_minor"] == "30"
     assert not context["capabilities"]["begin_request"]

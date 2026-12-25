@@ -46,8 +46,7 @@ def financial_pg_engine():
         pytest.skip("Explicit isolated financial PostgreSQL required")
     with isolated_financial_database(
         url,
-        target_revision="0117_financial_reviews",
-        current_order_model=True,
+        target_revision="head",
     ) as engine:
         yield engine
 

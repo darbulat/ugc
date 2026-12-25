@@ -79,10 +79,43 @@ def own_api(env, platform="telegram"):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    "status,tax,mismatch,method",
+    [
+        ("Физическое лицо", 7800, False, "СБП"),
+        ("Физическое лицо", 7800, False, "Счёт"),
+        ("Физическое лицо", 0, False, "Счёт"),
+        ("Физическое лицо", 9000, True, "СБП"),
+        ("ИП", None, False, "СБП"),
+        ("ИП", None, False, "Счёт"),
+        ("Самозанятый", None, False, "СБП"),
+        ("Самозанятый", None, False, "Счёт"),
+        ("synthetic-fixture", 0, False, None),
+        ("synthetic-fixture", 7800, False, None),
+    ],
+)
 async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
-    payout_env, platform
+    payout_env, platform, status, tax, mismatch, method
 ):
+    from tests.postgres_financial.test_work_entitlement_runtime import wallet
+    from ugc_bot.application.payout_requisites import rub_bank_draft
+
     env = payout_env
+    recipient = env["details"] | {"legal_status": status}
+    template = publication_json() | {"required_fields": list(recipient)}
+    if method:
+        template = rub_bank_draft() | {"document": template["document"]}
+        route = (
+            dict(sbp_phone="+70000001234", sbp_bank="Тестовый банк")
+            if method == "СБП"
+            else dict(ru_bank_bik="012345678", bank_account="0" * 16 + "1234")
+        )
+        recipient = dict(
+            recipient_name="Тестовый Получатель",
+            legal_status=status,
+            rub_method=method,
+            **route,
+        )
     app, auth = own_api(env, platform)
     admin = auth(env["client"])
     owner = auth(env["flow"]["manager"])
@@ -101,13 +134,8 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
                 terms_reference="synthetic:payout-api-terms",
                 evidence_reference="synthetic:actual-api-publication-proof",
                 reason="Synthetic current admin published payout requirements",
-                required_fields=[
-                    "recipient_name",
-                    "bank_account",
-                    "legal_status",
-                ],
                 enabled=True,
-                **publication_json(),
+                **template,
             ),
         )
         assert publication.status_code == 200, publication.text
@@ -119,7 +147,7 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
                 operation_key="api:details",
                 requirements_id=requirements["requirements_id"],
                 accepted_terms_reference="synthetic:payout-api-terms",
-                details=env["details"],
+                details=recipient,
                 **acceptance_json(requirements),
             ),
         )
@@ -130,6 +158,18 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
             amount_minor=60000,
             currency="RUB",
         )
+        before = money_history(env["pg"])
+        for stale in (59999, 60001):
+            denied = await client.post(
+                PATH + "/request", json=payload | {"amount_minor": stale}
+            )
+            assert denied.status_code == 409, denied.text
+            assert denied.json()["detail"] == (
+                "payout_full_balance_required"
+                if stale < 60000
+                else "payout_available_insufficient"
+            )
+        assert money_history(env["pg"]) == before
         created = await client.post(PATH + "/request", json=payload)
         assert created.status_code == 200, created.text
         state = created.json()
@@ -137,7 +177,9 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
         assert (
             await client.post(PATH + "/request", json=payload)
         ).json() == state
-        assert env["details"]["bank_account"] not in created.text
+        assert (
+            recipient.get("bank_account") or recipient["sbp_phone"]
+        ) not in created.text
         assert "recipient_name" not in created.text
         request_id = state["request_id"]
         assert (
@@ -166,23 +208,55 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
                 reason="Review actual frozen beneficiary",
             ),
         )
-        assert revealed.status_code == 200 and revealed.json() == env["details"]
+        assert revealed.status_code == 200 and revealed.json() == recipient
         assert revealed.headers["cache-control"] == "no-store"
         for action in ("review", "start"):
-            response = await client.post(
-                PATH + "/admin/command",
-                json=admin
-                | dict(
-                    operation_key="api:" + action,
-                    request_id=request_id,
-                    expected_version=state["version"],
-                    action=action,
-                    reason="Reviewed synthetic payout scope",
-                    evidence_reference="synthetic:review-proof",
-                ),
+            url = PATH + "/admin/command"
+            body = admin | dict(
+                operation_key="api:" + action,
+                request_id=request_id,
+                expected_version=state["version"],
+                action=action,
+                reason="Reviewed synthetic payout scope",
+                evidence_reference="synthetic:review-proof",
             )
+            if action == "start":
+                detail = await client.post(
+                    PATH + f"/read/{request_id}/detail", json=admin
+                )
+                assert detail.json()["ndfl_required"] is (tax is not None), (
+                    detail.text
+                )
+                invalid = (
+                    [None, "1", "60000", "61000", True]
+                    if tax is not None
+                    else ["0", "7800"]
+                )
+                for wrong in invalid:
+                    rejected = await client.post(
+                        url,
+                        json=body
+                        | ({"ndfl_minor": wrong} if wrong is not None else {}),
+                    )
+                    assert rejected.status_code in (409, 422), rejected.text
+                if tax is not None:
+                    body["ndfl_minor"] = str(tax)
+                assert (
+                    await client.post(url, json=body | owner)
+                ).status_code == 403
+            response = await client.post(url, json=body)
+            assert (await client.post(url, json=body)).json() == response.json()
             assert response.status_code == 200, response.text
             state = response.json()
+        if tax is not None:
+            changed = await client.post(url, json=body | {"ndfl_minor": "100"})
+            assert changed.status_code == 409
+            assert changed.json()["detail"] == "idempotency_payload_conflict"
+        net = 60000 - (tax or 0)
+        assert state["amount_minor"] == "60000"
+        assert state["ndfl_minor"] == str(tax or 0) and state[
+            "net_minor"
+        ] == str(net)
         paid = await client.post(
             PATH + "/admin/result",
             json=admin
@@ -198,17 +272,32 @@ async def test_signed_runtime_publication_owner_reserve_admin_prepare_and_paid(
                 evidence_hash="b" * 64,
                 bank_account="synthetic-origin-account",
                 bank_reference=str(uuid4()),
-                amount_minor=60000,
+                amount_minor=60000 if mismatch else net,
                 currency="RUB",
                 settled_at=env["flow"]["clock"].at.isoformat(),
-                recipient_details=env["details"],
+                recipient_details=recipient,
             ),
         )
         assert paid.status_code == 200, paid.text
-        assert paid.json()["state"] == "paid"
-        assert (await client.post(PATH + "/list", json=owner)).json()[0][
-            "state"
-        ] == "paid"
+        expected = "unknown" if mismatch else "paid"
+        assert paid.json()["state"] == expected
+        history = (await client.post(PATH + "/list", json=owner)).json()[0]
+        assert (
+            history["state"] == expected and history["amount_minor"] == "60000"
+        )
+        assert history["net_minor"] == str(net) and history[
+            "ndfl_minor"
+        ] == str(tax or 0)
+        detail = (
+            await client.post(PATH + f"/read/{request_id}/detail", json=owner)
+        ).json()
+        assert detail["net_minor"] == str(net) and detail["ndfl_minor"] == str(
+            tax or 0
+        )
+        balance = wallet(env, env["flow"]["manager"])
+        assert balance["reserved_minor"] == (60000 if mismatch else 0)
+        assert balance["paid_minor"] == (0 if mismatch else 60000)
+        assert balance["available_minor"] == 0
 
 
 def money_history(engine):

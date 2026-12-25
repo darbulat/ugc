@@ -71,14 +71,14 @@ async def test_safe_recovery_masked_reads_and_legacy_integer_string_replay(
         payload = owner | dict(
             operation_key="integer-retained-request",
             requisites_id=env["requisites"]["requisites_id"],
-            amount_minor=30000,
+            amount_minor=60000,
             currency="RUB",
         )
         first = await client.post(PATH + "/request", json=payload)
         assert first.status_code == 200, first.text
-        assert first.json()["amount_minor"] == "30000"
+        assert first.json()["amount_minor"] == "60000"
         replay = await client.post(
-            PATH + "/request", json=payload | {"amount_minor": "30000"}
+            PATH + "/request", json=payload | {"amount_minor": "60000"}
         )
         assert replay.json() == first.json()
         receipt = next(
@@ -87,13 +87,13 @@ async def test_safe_recovery_masked_reads_and_legacy_integer_string_replay(
             if r["actor_id"] == env["flow"]["manager"]
             and r["operation_key"] == payload["operation_key"]
         )
-        assert receipt["result"]["amount_minor"] == 30000
+        assert receipt["result"]["amount_minor"] == 60000
         result = await client.post(
             PATH + "/operations/status",
             json=owner | {"operation_key": payload["operation_key"]},
         )
         assert result.status_code == 200 and result.json()["recorded"] is True
-        assert result.json()["result"]["amount_minor"] == "30000"
+        assert result.json()["result"]["amount_minor"] == "60000"
         assert "payload_hash" not in result.text and "fence" not in result.text
         assert (
             await client.post(

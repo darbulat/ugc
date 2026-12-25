@@ -7,9 +7,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from tests.postgres_financial.test_manual_grant_runtime import (
-    financial_pg_engine,
-)
 from tests.postgres_financial.test_payout_runtime import (
     capture_env,
     payout_env,
@@ -24,7 +21,7 @@ from ugc_bot.application.services.financial_reconciliation_service import (
 from ugc_bot.container.manual_grant_factory import build_manual_grants
 from ugc_bot.infrastructure.db.base import Base
 
-__all__ = ["financial_pg_engine", "capture_env", "payout_env"]
+__all__ = ["capture_env", "payout_env"]
 
 
 @pytest.mark.asyncio

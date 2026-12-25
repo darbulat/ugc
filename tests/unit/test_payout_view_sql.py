@@ -184,7 +184,7 @@ async def test_command_source_blocks_actions_but_preserves_balance(
     repo.reader.financial = money_snapshot(repo.reader.facts, missing).financial
     context = await service.context(principal)
     preview = await service.reserve_preview(
-        principal, fact.row["requisites_id"], 50
+        principal, fact.row["requisites_id"], 100
     )
     detail = await service.detail(principal, fact.row["request_id"])
     assert context["financial"]["state"] == "ready"

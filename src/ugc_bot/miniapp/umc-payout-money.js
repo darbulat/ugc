@@ -18,5 +18,16 @@
     var padded = value.padStart(3, '0');
     return padded.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0') + ',' + padded.slice(-2) + '\u00a0RUB';
   }
-  window.UMCPayoutMoney = Object.freeze({parse:parse, format:format, available:available, canonical:canonical});
+  var translations = {
+      ru:['До удержания','НДФЛ','К перечислению','НДФЛ по расчёту бухгалтера в целых рублях. Если удержания нет, укажите 0. В подтверждении укажите основание.'],
+      en:['Gross amount','Income tax','Net transfer','Enter the accountant’s confirmed tax in whole RUB, including zero. Reference the calculation in the evidence.'],
+      kk:['Ұсталғанға дейін','ЖТС','Аударылатын сома','Бухгалтер есептеген салықты бүтін рубльмен енгізіңіз. Салық болмаса, 0 енгізіңіз. Негізін көрсетіңіз.'],
+      be:['Да ўтрымання','Падаходны падатак','Да пералічэння','Увядзіце падатак паводле разліку бухгалтара ў цэлых рублях або 0. Укажыце падставу.'],
+      uz:['Ushlab qolishdan oldin','Daromad solig‘i','O‘tkazma summasi','Buxgalter hisoblagan soliqni butun rublda kiriting. Soliq bo‘lmasa 0 kiriting. Asosni ko‘rsating.']
+  };
+  function labels() {
+    var locale=(window._me || {}).locale;
+    return Object.prototype.hasOwnProperty.call(translations,locale) ? translations[locale] : translations.ru;
+  }
+  window.UMCPayoutMoney = Object.freeze({labels:labels, parse:parse, format:format, available:available, canonical:canonical});
 })();

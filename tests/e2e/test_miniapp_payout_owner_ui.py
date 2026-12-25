@@ -111,7 +111,7 @@ class PayoutNetwork(MiniAppNetwork):
                 "state": "ready",
                 "currency": "RUB",
                 "balances": {
-                    "available_minor": "9223372036854775807",
+                    "available_minor": "10001",
                     "reserved_minor": "0",
                 },
             },
@@ -253,10 +253,10 @@ def enter(page, network, platform="telegram", **kwargs):
     return errors
 
 
-def review(page, amount="100.01"):
+def review(page):
     page.locator("#payout-new").click()
     page.locator("[data-payout-mask]").first.click()
-    page.locator("#payout-amount").fill(amount)
+    expect(page.locator("input#payout-amount")).to_have_count(0)
     page.locator("#payout-preview").click()
     expect(page.locator("#payout-reserve")).to_be_enabled()
 
@@ -292,8 +292,11 @@ def test_exact_preview_distinct_explicit_reserve_and_authoritative_detail(
     page, platform
 ):
     network = PayoutNetwork()
+    network.context["financial"]["balances"]["available_minor"] = (
+        "9223372036854775807"
+    )
     enter(page, network, platform)
-    review(page, "92233720368547758,07")
+    review(page)
     assert not [p for p, _ in network.requests if p == "/payouts/request"]
     expect(page.locator("#payout-review")).to_contain_text(
         "92\u00a0233\u00a0720\u00a0368\u00a0547\u00a0758,07"
@@ -497,9 +500,10 @@ def test_native_final_action_and_external_departure_clear_private_controls(
     enter(page, network, platform, native=True)
     page.locator("#payout-new").click()
     page.locator("[data-payout-mask]").first.click()
-    page.locator("#payout-amount").fill("1.01")
+    page.locator("#payout-amount").evaluate("(e)=>e.textContent='1.01'")
     page.evaluate("window.__host.wa.MainButton.click()")
     expect(page.locator("#payout-reserve")).to_be_enabled()
+    expect(page.locator("#payout-review")).to_contain_text("100,01")
     page.evaluate(
         "window.__host.wa.MainButton.click();window.__host.wa.MainButton.click()"
     )
@@ -551,15 +555,20 @@ def test_missing_browser_capability_disables_new_mutations(
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
-def test_late_preview_cannot_authorize_an_edited_amount(page, platform):
+def test_late_preview_cannot_authorize_a_changed_balance(page, platform):
     network = PayoutNetwork()
     network.hold.add("/payouts/read/reserve-preview")
+    network.context["financial"]["balances"]["available_minor"] = "101"
     enter(page, network, platform)
     page.locator("#payout-new").click()
     page.locator("[data-payout-mask]").first.click()
-    page.locator("#payout-amount").fill("1.01")
     page.locator("#payout-preview").click()
-    page.locator("#payout-amount").fill("2.02")
+    network.context["financial"]["balances"]["available_minor"] = "202"
+    page.locator("#payout-back").click()
+    page.locator("#payout-refresh").click()
+    page.locator("#payout-new").click()
+    page.locator("[data-payout-mask]").first.click()
+    expect(page.locator("#payout-amount")).to_contain_text("2,02")
     _, route, _ = next(
         item for item in network.pending if item[0].endswith("reserve-preview")
     )
@@ -574,7 +583,7 @@ def test_late_preview_cannot_authorize_an_edited_amount(page, platform):
     )
     expect(page.locator("#payout-preview")).to_be_enabled()
     expect(page.locator("#payout-reserve")).to_have_count(0)
-    assert page.locator("#payout-amount").input_value() == "2.02"
+    expect(page.locator("#payout-amount")).to_contain_text("2,02")
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
@@ -690,12 +699,17 @@ def test_old_preview_finally_does_not_enable_a_new_pending_preview(
 ):
     network = PayoutNetwork()
     network.hold.add("/payouts/read/reserve-preview")
+    network.context["financial"]["balances"]["available_minor"] = "101"
     enter(page, network, platform)
     page.locator("#payout-new").click()
     page.locator("[data-payout-mask]").first.click()
-    page.locator("#payout-amount").fill("1.01")
     page.locator("#payout-preview").click()
-    page.locator("#payout-amount").fill("2.02")
+    network.context["financial"]["balances"]["available_minor"] = "202"
+    page.locator("#payout-back").click()
+    page.locator("#payout-refresh").click()
+    page.locator("#payout-new").click()
+    page.locator("[data-payout-mask]").first.click()
+    expect(page.locator("#payout-amount")).to_contain_text("2,02")
     expect(page.locator("#payout-preview")).to_be_enabled()
     page.locator("#payout-preview").click()
     _, first, _ = network.pending[0]
@@ -742,8 +756,9 @@ def test_delayed_reserve_receipt_a_cannot_change_pending_b(page, platform):
         "result": detail(),
     }
     page.locator("#payout-check").click()
+    network.context["financial"]["balances"]["available_minor"] = "202"
     page.locator("#payout-new-again").click()
-    review(page, "2.02")
+    review(page)
     page.locator("#payout-reserve").click()
     expect(page.locator("#payout-retry")).to_be_visible()
     commands = [b for p, b in network.requests if p == "/payouts/request"]
@@ -1082,13 +1097,18 @@ def test_identity_change_clears_owner_data_but_keeps_recovery(page, platform):
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
-def test_editing_review_requires_and_accepts_a_fresh_explicit_preview(
+def test_updated_balance_requires_and_accepts_a_fresh_explicit_preview(
     page, platform
 ):
     network = PayoutNetwork()
     enter(page, network, platform)
     review(page)
-    page.locator("#payout-amount").fill("2.02")
+    network.context["financial"]["balances"]["available_minor"] = "202"
+    page.locator("#payout-back").click()
+    page.locator("#payout-refresh").click()
+    page.locator("#payout-new").click()
+    page.locator("[data-payout-mask]").first.click()
+    expect(page.locator("#payout-amount")).to_contain_text("2,02")
     expect(page.locator("#payout-reserve")).to_have_count(0)
     page.locator("#payout-preview").click()
     expect(page.locator("#payout-reserve")).to_be_enabled()
@@ -1183,6 +1203,7 @@ def test_background_read_does_not_rebuild_current_confirmation(
     page, platform, source
 ):
     network = PayoutNetwork()
+    network.context["financial"]["balances"]["available_minor"] = "303"
     network.rows = [detail()]
     if source == "own":
         network.hold.add("/payouts/read/own")
@@ -1200,7 +1221,6 @@ def test_background_read_does_not_rebuild_current_confirmation(
         network.hold.add("/payouts/read/masked")
         page.locator("#payout-mask-next").click()
     page.locator("[data-payout-mask]").first.click()
-    page.locator("#payout-amount").fill("3.03")
     page.locator("#payout-preview").click()
     expect(page.locator("#payout-reserve")).to_be_enabled()
     confirmation = page.locator("#payout-review").element_handle()
@@ -1237,3 +1257,61 @@ def test_explicit_context_refresh_still_clears_private_form(page, platform):
     expect(page.locator('[name="recipient_name"]')).to_have_value("")
     expect(page.locator("#payout-accept")).not_to_be_checked()
     expect(page.locator("#screen-payouts")).to_contain_text("b" * 64)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_paid_history_displays_gross_tax_and_net(page, platform):
+    network = PayoutNetwork()
+    network.rows = [
+        detail("paid") | {"ndfl_minor": "1300", "net_minor": "8701"}
+    ]
+    enter(page, network, platform)
+    for value in ("100,01", "НДФЛ", "13,00", "87,01"):
+        expect(page.locator("#payout-history")).to_contain_text(value)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    "code,balance",
+    [
+        ("payout_full_balance_required", "10203"),
+        ("payout_available_insufficient", "1"),
+    ],
+)
+def test_changed_balance_requires_new_explicit_request(
+    page, platform, code, balance
+):
+    network = PayoutNetwork()
+    enter(page, network, platform)
+    review(page)
+    network.context["financial"]["balances"]["available_minor"] = balance
+    network.errors["/payouts/request"] = (409, code)
+    page.locator("#payout-reserve").click()
+    expect(page.locator("#payout-error")).to_contain_text("Остаток изменился")
+    expect(page.locator("#payout-retry")).to_have_count(0)
+    del network.errors["/payouts/request"]
+    review(page)
+    commands = [b for p, b in network.requests if p == "/payouts/request"]
+    assert len(commands) == 1 and commands[0]["amount_minor"] == "10001"
+    page.locator("#payout-reserve").click()
+    expect(page.locator("#payout-current")).to_be_visible()
+    commands = [b for p, b in network.requests if p == "/payouts/request"]
+    assert len(commands) == 2 and commands[1]["amount_minor"] == balance
+    assert commands[1]["operation_key"] != commands[0]["operation_key"]
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_balance_changed_during_preview_refreshes_without_reservation(
+    page, platform
+):
+    network = PayoutNetwork()
+    enter(page, network, platform)
+    network.context["financial"]["balances"]["available_minor"] = "1"
+    network.preview_allowed = False
+    page.locator("#payout-new").click()
+    page.locator("[data-payout-mask]").first.click()
+    page.locator("#payout-preview").click()
+    expect(page.locator("#payout-error")).to_contain_text("Остаток изменился")
+    expect(page.locator("#payout-balance")).to_contain_text("0,01")
+    expect(page.locator("#payout-reserve")).to_have_count(0)
+    assert not any(p == "/payouts/request" for p, _ in network.requests)

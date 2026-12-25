@@ -57,7 +57,7 @@ async def test_exact_document_fields_and_acceptance_are_atomic(payout_env):
     text = "  Synthetic test source <b>data only</b>\nSecond line.  "
     fields = publication_fields()["field_definitions"]
     fields = tuple(
-        replace(v, allowed_values=("synthetic-fixture",))
+        replace(v, allowed_values=(env["details"]["legal_status"],))
         if v.key == "legal_status"
         else v
         for v in fields

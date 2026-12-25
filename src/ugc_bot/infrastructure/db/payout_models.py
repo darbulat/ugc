@@ -10,7 +10,7 @@ from ugc_bot.infrastructure.db.payout_schema import (
     payout_tables,
 )
 
-TABLE_MAP = payout_tables(Base.metadata)
+TABLE_MAP = payout_tables(Base.metadata, with_tax=True)
 TABLES = tuple(TABLE_MAP.values())
 for name, table in TABLE_MAP.items():
     if name != "states":

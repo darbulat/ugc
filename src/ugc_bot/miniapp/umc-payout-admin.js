@@ -318,7 +318,7 @@
     'Actual bank reference',
     'Нақты банк сілтемесі',
     'Фактычная банкаўская спасылка',
-    'Haqiqiy bank havolasi'],amount_minor:['Сумма в минимальных единицах',
+    'Haqiqiy bank havolasi'],amount_minor:['Сумма в минимальных единицах (для RUB в копейках)',
     'Amount in minor units',
     'Ең кіші бірліктегі сома',
     'Сума ў найменшых адзінках',
@@ -637,10 +637,16 @@
     dl.appendChild(node('dd',value==null?c().empty:value));
     parent.appendChild(dl);
   }
+  function transferAmounts(parent,gross,tax,net) {
+    var labels=money.labels();
+    [gross,tax,net].forEach(function(value,i){pair(parent,labels[i],money.format(value));});
+  }
   function requestSummary(row,parent) {
     pair(parent,'ID',row.request_id);
     var amount=node('p',row.currency==='RUB'?money.format(row.amount_minor):row.amount_minor,'','umc-admin-money');
-    parent.appendChild(amount);
+    if(money.canonical(row.net_minor)&&money.canonical(row.ndfl_minor))
+      transferAmounts(parent,row.amount_minor,row.ndfl_minor,row.net_minor);
+    else parent.appendChild(amount);
     pair(parent,t('state'),stateLabel(row.state));
     pair(parent,c().requirements,row.requirements_id);
     pair(parent,c().asof,row.as_of);
@@ -746,16 +752,36 @@
     reason.maxLength=4000;
     var evidence=isReveal?null:field(f,'evidence-reference',t('evidence_reference'),'text','',action==='review'||action==='start');
     if(evidence)evidence.maxLength=4000;
+    var tax=null,gross=s.detail.amount_minor;
+    if(action==='start'&&s.detail.ndfl_required===true){
+      pair(f,money.labels()[0],money.format(gross));
+      tax=field(f,'ndfl',money.labels()[3],'text','',true);
+      tax.inputMode='numeric';
+      tax.maxLength=17;
+      tax.pattern='0|[1-9][0-9]{0,16}';
+    }
     bindReview(f,function(){
       if(!boundedText(reason.value,4000)||(evidence&&evidence.value.length>4000)||((action==='review'||action==='start')&&!boundedText(evidence.value,4000)))throw new Error();
-      return isReveal?{
+      var payload=isReveal?{
         reason:reason.value
       }
       :{
         request_id:id,expected_version:version,action:action,reason:reason.value,evidence_reference:evidence.value
       };
+      if(tax){
+        if(!/^(0|[1-9][0-9]{0,16})$/.test(tax.value)||!money.canonical(gross))throw new Error();
+        var minor=tax.value==='0'?'0':money.parse(tax.value);
+        if(!minor||BigInt(minor)>=BigInt(gross))throw new Error();
+        payload.ndfl_minor=minor;
+      }
+      return payload;
     },isReveal?'/payouts/admin/'+id+'/requisites':'/payouts/admin/command',isReveal?'reveal':'decision',t(action==='review'?'approve':action),function(){
       return actionAllowed(action)&&(isReveal||s.detail.version===version);
+    },function(parent,payload){
+      if(action==='start'&&money.canonical(gross)){
+        var amount=payload.ndfl_minor||'0';
+        transferAmounts(parent,gross,amount,(BigInt(gross)-BigInt(amount)).toString());
+      }
     });
   }
   function renderHistoryButtons() {
@@ -824,7 +850,9 @@
           if(key==='version_provenance')value=t(value);
           pair(record,t(kind==='intents'&&key==='bank_account'?'originAccount':key),value);
         });
-        if(Object.prototype.hasOwnProperty.call(row,'amount_minor'))pair(record,t('amount_minor'),formatObservedAmount(row.amount_minor,row.currency));
+        if(kind==='intents'&&money.canonical(row.gross_minor)&&money.canonical(row.ndfl_minor))
+          transferAmounts(record,row.gross_minor,row.ndfl_minor,row.amount_minor);
+        else if(Object.prototype.hasOwnProperty.call(row,'amount_minor'))pair(record,t('amount_minor'),formatObservedAmount(row.amount_minor,row.currency));
         if(kind==='outcomes'&&row.applied===false)record.appendChild(node('p',t('reviewRequired')));
         if(kind==='events'&&row.resulting_state)pair(record,c().queue,stateLabel(row.resulting_state.state));
         if(kind==='intents'&&canObserve()){
@@ -910,6 +938,8 @@
       pair(summary,t(k==='bank_account'?'originAccount':k),scope[k]);
     });
     pair(summary,t('version_provenance'),t(scope.version_provenance));
+    if(scope.currency==='RUB'&&money.canonical(scope.amount_minor))
+      pair(summary,money.labels()[2],money.format(scope.amount_minor));
     pair(summary,t('amount_minor'),formatObservedAmount(scope.amount_minor,scope.currency));
     f.appendChild(summary);
     var operatorVersion=scope.expected_version==null?field(f,'expected-version',t('operatorVersion'),'text','',true):null;

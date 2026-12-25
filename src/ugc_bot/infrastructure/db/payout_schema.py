@@ -18,7 +18,7 @@ NAMES = (
 )
 
 
-def payout_tables(metadata):
+def payout_tables(metadata, *, with_tax=False):
     obligations = metadata.tables["financial_obligations"]
     if not any(
         c.name == "uq_payout_obligation_owner" for c in obligations.constraints
@@ -179,6 +179,18 @@ def payout_tables(metadata):
         sa.UniqueConstraint("request_id", "version"),
         sa.CheckConstraint("version>0 AND length(trim(reason))>0"),
     )
+    # Keep the original migration's schema unchanged. Only current metadata
+    # opts into the extension introduced by 0172.
+    extras = ()
+    if with_tax:
+        from ugc_bot.infrastructure.db.payout_tax_schema import (
+            GROSS_FK,
+            TAX_CHECK,
+            TAX_RULE,
+            tax_columns,
+        )
+
+        extras = (*tax_columns(), sa.CheckConstraint(TAX_RULE, name=TAX_CHECK))
     t["intents"] = table(
         "intents",
         uid("execution_id", primary_key=True),
@@ -191,6 +203,7 @@ def payout_tables(metadata):
         col("fingerprint", sa.String(64)),
         col("bank_account", sa.String(256)),
         at("prepared_at"),
+        *extras,
         sa.CheckConstraint("length(trim(bank_account))>0"),
         sa.UniqueConstraint("execution_id", "request_id", "currency"),
         sa.UniqueConstraint("execution_id", "request_id"),
@@ -198,12 +211,17 @@ def payout_tables(metadata):
             "execution_id", "request_id", "amount_minor", "currency"
         ),
         sa.ForeignKeyConstraint(
-            ("request_id", "amount_minor", "currency"),
+            (
+                "request_id",
+                "gross_minor" if with_tax else "amount_minor",
+                "currency",
+            ),
             (
                 "financial_payout_requests.request_id",
                 "financial_payout_requests.amount_minor",
                 "financial_payout_requests.currency",
             ),
+            name=GROSS_FK if with_tax else None,
         ),
     )
     t["outcomes"] = table(

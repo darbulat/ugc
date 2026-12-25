@@ -155,6 +155,9 @@ class Reserve(Operation):
 
 
 class Review(Operation):
+    ndfl_minor: Annotated[
+        int | None, BeforeValidator(lambda v: parse_minor(v, observed=True))
+    ] = Field(default=None, ge=0, le=MAX_MINOR)
     request_id: UUID
     expected_version: int = Field(ge=1, strict=True)
     action: Literal["review", "reject", "start", "escalate"]
