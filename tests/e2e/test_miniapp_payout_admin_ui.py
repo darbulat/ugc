@@ -718,8 +718,8 @@ def observation(page, status="paid", amount="", currency=""):
     page.locator("#admin-reason").fill("SYNTHETIC ACTUAL REASON")
     page.locator("#admin-evidence-reference").fill("SYNTHETIC ACTUAL EVIDENCE")
     page.locator("#admin-evidence-hash").fill(HASH)
-    page.locator("#admin-observed-amount").fill(amount)
     page.locator("#admin-observed-currency").fill(currency)
+    page.locator("#admin-observed-amount").fill(amount)
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
@@ -1074,7 +1074,7 @@ def test_admin_320_light_dark_five_locales_and_ru_fallback(
     page.locator("[data-admin-observe]").first.click()
     titles = {
         "en": "Record bank observation",
-        "ru": "Записать банковское наблюдение",
+        "ru": "Указать результат перевода",
         "kk": "Банк бақылауын тіркеу",
         "be": "Запісаць банкаўскае назіранне",
         "uz": "Bank kuzatuvini qayd etish",
@@ -1536,3 +1536,70 @@ def test_admin_tax_requires_whole_rubles_and_reviews_net(page, platform):
     expect(page.locator("#admin-form")).to_be_empty()
     body = next(b for p, b in network.requests if p == "/payouts/admin/command")
     assert body["ndfl_minor"] == "1300"
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    "rub,minor",
+    [
+        ("87,01", "8701"),
+        ("1234.5", "123450"),
+        ("600", "60000"),
+        ("0,00", "0"),
+        ("-0.01", "-1"),
+        ("92233720368547758.07", "9223372036854775807"),
+    ],
+)
+def test_admin_ruble_observation_is_exact(page, platform, rub, minor):
+    network = AdminNetwork()
+    selected(page, network, platform)
+    expect(page.locator("#admin-detail-version")).to_be_hidden()
+    expect(page.locator("#admin-detail h2")).to_be_in_viewport()
+    observation(page, "unknown")
+    page.locator("#admin-use-rub").click()
+    amount = page.locator("#admin-observed-amount")
+    expect(amount).to_have_value("")
+    expect(amount).to_have_attribute("inputmode", "decimal")
+    amount.fill(rub)
+    page.locator("#admin-review").click()
+    expect(page.locator("#admin-confirmation")).to_contain_text("RUB")
+    page.locator("#admin-submit").click()
+    expect(page.locator("#admin-form")).to_be_empty()
+    (body,) = [b for p, b in network.requests if p == "/payouts/admin/result"]
+    assert body["amount_minor"] == minor
+    assert body["currency"] == "RUB"
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_admin_switch_units_cannot_reinterpret_evidence(page, platform):
+    network = AdminNetwork()
+    selected(page, network, platform)
+    observation(page, "paid")
+    page.locator("#admin-use-rub").click()
+    amount = page.locator("#admin-observed-amount")
+    for value in ("1,005", "1e2", "01", "-0", "92233720368547758.08"):
+        amount.fill(value)
+        page.locator("#admin-review").click()
+        expect(page.locator("#admin-submit")).to_have_count(0)
+    amount.fill("87,01")
+    page.locator("#admin-review").click()
+    expect(page.locator("#admin-confirmation")).to_contain_text("87,01")
+    page.locator("#admin-observed-currency").fill("USD")
+    expect(amount).to_have_value("")
+    expect(page.locator("#admin-submit")).to_have_count(0)
+    assert not any(p == "/payouts/admin/result" for p, _ in network.requests)
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_admin_other_currency_change_invalidates_amount(page, platform):
+    network = AdminNetwork()
+    selected(page, network, platform)
+    observation(page, "unknown", "8701", "USD")
+    page.locator("#admin-review").click()
+    expect(page.locator("#admin-submit")).to_be_enabled()
+    page.locator("#admin-observed-currency").fill("EUR")
+    expect(page.locator("#admin-observed-amount")).to_have_value(
+        "", timeout=1200
+    )
+    expect(page.locator("#admin-submit")).to_have_count(0)
+    assert not any(p == "/payouts/admin/result" for p, _ in network.requests)
