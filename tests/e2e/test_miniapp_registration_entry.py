@@ -37,13 +37,13 @@ class ExplicitConsentNetwork(MiniAppNetwork):
                     "explicit_registration": True,
                     "registration_consent_version": None
                     if self.accepted
-                    else "ru-consent-5",
+                    else "ru-consent-6",
                 }
             )
         elif path == "/legal/registration":
             body = route.request.post_data_json
             self.requests.append((path, body))
-            assert body["version"] == "ru-consent-5"
+            assert body["version"] == "ru-consent-6"
             self.accepted = True
             route.fulfill(json={"ok": True})
         else:

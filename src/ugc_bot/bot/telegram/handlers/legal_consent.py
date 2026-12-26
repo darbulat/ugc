@@ -81,8 +81,8 @@ async def prompt_for_consent(
             text="Пока не удалось открыть анкету. Попробуйте позже.",
         )
         return True
-    nonce = secrets.token_urlsafe(8)
-    await state.update_data(**{PENDING: {"nonce": nonce, "action": action}})
+    button = f"{PREFIX}{REGISTRATION_VERSION}:{secrets.token_urlsafe(8)}"
+    await state.update_data(**{PENDING: {"button": button, "action": action}})
     privacy, consent = registration_links(config)
     await messenger.send_text(
         chat_id=chat_id,
@@ -95,7 +95,7 @@ async def prompt_for_consent(
         ),
         keyboard=Keyboard(
             KeyboardKind.INLINE,
-            [[Button(text=CHOICE, callback_data=PREFIX + nonce)]],
+            [[Button(text=CHOICE, callback_data=button)]],
         ),
         parse_mode="HTML",
     )
@@ -182,12 +182,52 @@ async def _pending_action(callback, state):
         await callback.answer()
         return None
     pending = (await state.get_data()).get(PENDING) or {}
-    if (callback.data or "") != PREFIX + (
-        pending.get("nonce") or ""
-    ) or not pending.get("action"):
+    # Keep new buttons distinct from old workers’ nonce-only prompts.
+    expected = pending.get("button")
+    if not expected and pending.get("nonce"):
+        expected = PREFIX + pending["nonce"]
+    if not expected or callback.data != expected or not pending.get("action"):
         await callback.answer("Откройте анкету заново.")
         return None
     return await _continuation(pending["action"], state)
+
+
+async def _consenting_user(
+    callback,
+    state,
+    config,
+    user_role_service,
+    legal_evidence,
+    messenger_client,
+    action,
+    manager_applications,
+):
+    user = await user_role_service.get_user(
+        str(callback.from_user.id), MessengerType.TELEGRAM
+    )
+    if (
+        user is None
+        or user.status != UserStatus.ACTIVE
+        or legal_evidence is None
+        or not explicit_for(config, user.country)
+    ):
+        await callback.answer("Анкета сейчас недоступна.")
+        return None
+    # A pending nonce from an earlier release only authorizes a fresh prompt.
+    if not (callback.data or "").startswith(f"{PREFIX}{REGISTRATION_VERSION}:"):
+        await callback.answer("Документы обновились. Откройте новую редакцию.")
+        await prompt_for_consent(
+            str(callback.from_user.id),
+            state,
+            user,
+            config,
+            legal_evidence,
+            messenger_client,
+            action,
+            manager_applications,
+        )
+        return None
+    return user
 
 
 async def grant_registration_consent(
@@ -213,24 +253,25 @@ async def grant_registration_consent(
     if action is None or not isinstance(callback.message, Message):
         return
     message = callback.message
-    user = await user_role_service.get_user(
-        str(callback.from_user.id), MessengerType.TELEGRAM
+    messenger_client, event_adapter = resolve_messenger_dependencies(
+        callback, messenger_client, event_adapter
     )
-    if (
-        user is None
-        or user.status != UserStatus.ACTIVE
-        or legal_evidence is None
-        or not explicit_for(config, user.country)
-    ):
-        await callback.answer("Анкета сейчас недоступна.")
+    user = await _consenting_user(
+        callback,
+        state,
+        config,
+        user_role_service,
+        legal_evidence,
+        messenger_client,
+        action,
+        manager_applications,
+    )
+    if user is None:
         return
     await legal_evidence.record(
         user.user_id, "registration", REGISTRATION_VERSION, "telegram"
     )
     await state.update_data(**{PENDING: None})
-    messenger_client, event_adapter = resolve_messenger_dependencies(
-        callback, messenger_client, event_adapter
-    )
     if action == "resume_blogger":
         from ugc_bot.bot.telegram.handlers.blogger_registration import (
             resume_registration_callback,

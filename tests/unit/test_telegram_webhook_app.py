@@ -497,7 +497,7 @@ def _enable_miniapp_registration_consent(client, init_data, user_id):
     evidence.record.side_effect = record
     path = "/miniapp/api/legal/registration"
     base = {"init_data": init_data}
-    old = client.post(path, json=base | {"version": "old"})
+    old = client.post(path, json=base | {"version": "ru-consent-5"})
     assert old.status_code == 409
     evidence.record.assert_not_awaited()
     accepted = client.post(path, json=base | {"version": REGISTRATION_VERSION})

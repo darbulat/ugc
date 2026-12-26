@@ -9,8 +9,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ugc_bot.infrastructure.db.base import Base
 
-REGISTRATION_VERSION = "ru-consent-5"
-OFFER_VERSION = "ru-offer-6"
+REGISTRATION_VERSION = "ru-consent-6"
+OFFER_VERSION = "ru-offer-7"
 
 LEGAL_EVIDENCE = sa.Table(
     "legal_evidence",
