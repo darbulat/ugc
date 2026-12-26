@@ -83,7 +83,7 @@ def test_new_buyer_accepts_offer_before_native_checkout(page):
     network = CheckoutNetwork("ru")
     offer_url = "https://usemycontent.ru/offer"
     network.value.update(
-        offer_version_required="ru-offer-6", offer_url=offer_url
+        offer_version_required="ru-offer-7", offer_url=offer_url
     )
     open_selection(page, network)
     expect(
@@ -97,7 +97,7 @@ def test_new_buyer_accepts_offer_before_native_checkout(page):
     expect(payment).to_have_text("Принять оферту и перейти к оплате")
     payment.click()
     expect(payment).to_have_text("Оплатить в Telegram")
-    assert network.checkout_requests[-1][1]["offer_version"] == "ru-offer-6"
+    assert network.checkout_requests[-1][1]["offer_version"] == "ru-offer-7"
     expect(
         page.get_by_role("link", name="Договор публичной оферты")
     ).to_be_hidden()

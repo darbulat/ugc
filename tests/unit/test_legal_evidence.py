@@ -302,10 +302,11 @@ async def test_telegram_consent_restores_the_original_form(
     evidence = SimpleNamespace(record=AsyncMock())
     config = SimpleNamespace(docs=DocsConfig(DOCS_EXPLICIT_CONSENT=True))
     state = FakeFSMContext()
-    await state.update_data(**{PENDING: {"nonce": "choice", "action": action}})
+    button = f"{PREFIX}{REGISTRATION_VERSION}:choice"
+    await state.update_data(**{PENDING: {"button": button, "action": action}})
 
     await grant_registration_consent(
-        _private_callback(PREFIX + "choice"),
+        _private_callback(button),
         state,
         config,
         roles,
@@ -450,6 +451,14 @@ async def test_telegram_offer_is_saved_before_checkout(monkeypatch, entry):
     keyboard = messenger.sent_text[-1]["keyboard"]
     assert keyboard.rows[0][0].url.endswith("/offer")
     accept = keyboard.rows[1][0].callback_data
+    assert accept == f"offer:ru-offer-7:{order_id}"
+    answer = AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    old = _private_callback(f"offer:ru-offer-6:{order_id}")
+    await invoke(pay_order_callback, old)
+    assert answer.await_args.kwargs["show_alert"]
+    evidence.record.assert_not_awaited()
+    checkout.assert_not_awaited()
     await invoke(pay_order_callback, _private_callback(accept, chat_id=43))
     evidence.record.assert_not_awaited()
     await invoke(pay_order_callback, _private_callback(accept))
@@ -777,9 +786,27 @@ async def test_reminder_consent_reopens_documents_without_accepting_them(
     adapter = TelegramEventAdapter()
     if initial == "old_prompt":
         await state.update_data(
-            **{PENDING: {"action": "resume", "nonce": "old"}}
+            **{PENDING: {"action": "resume", "nonce": "old"}, "draft": "saved"}
         )
-        choice = PREFIX + "old"
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+            await grant_registration_consent(
+                _private_callback(PREFIX + "old"),
+                state,
+                config,
+                roles,
+                profiles,
+                None,
+                None,
+                None,
+                messenger,
+                adapter,
+                evidence,
+            )
+        evidence.record.assert_not_awaited()
+        assert (await state.get_data())["draft"] == "saved"
+        choice = messenger.sent_text[-1]["keyboard"].rows[0][0].callback_data
+        assert choice.startswith("legal_reg:ru-consent-6:")
     else:
         original = AsyncMock()
         with pytest.MonkeyPatch.context() as monkeypatch:
@@ -865,14 +892,16 @@ async def test_checkout_keeps_old_clients_and_requires_explicit_offer_for_new():
     )
     evidence.record.assert_not_called()
     evidence.has_registration_record.return_value = True
-    with pytest.raises(HTTPException, match="offer_acceptance_required"):
-        await _assert_offer(
-            request,
-            checkout,
-            order_id,
-            buyer,
-            SimpleNamespace(offer_version=None),
-        )
+    for stale in (None, "ru-offer-6"):
+        with pytest.raises(HTTPException, match="offer_acceptance_required"):
+            await _assert_offer(
+                request,
+                checkout,
+                order_id,
+                buyer,
+                SimpleNamespace(offer_version=stale),
+            )
+    evidence.record.assert_not_awaited()
     await _assert_offer(
         request,
         checkout,
@@ -925,7 +954,7 @@ async def test_website_evidence_requires_ledger_key_and_known_revision():
         assert (await client.post(path, json=body)).status_code == 403
         headers = {"Authorization": "Bearer local-test-key"}
         invalid = await client.post(
-            path, json=body | {"version": "old"}, headers=headers
+            path, json=body | {"version": "ru-consent-5"}, headers=headers
         )
         assert invalid.status_code == 409
         valid = await client.post(path, json=body, headers=headers)
@@ -933,3 +962,41 @@ async def test_website_evidence_requires_ledger_key_and_known_revision():
     recorder.assert_awaited_once_with(
         lead, "website_lead", REGISTRATION_VERSION, "website", "business_brief"
     )
+
+
+@pytest.mark.asyncio
+async def test_revisions_keep_original_evidence_and_withdrawals():
+    assert (REGISTRATION_VERSION, OFFER_VERSION) == (
+        "ru-consent-6",
+        "ru-offer-7",
+    )
+    database = create_async_engine("sqlite+aiosqlite://")
+    try:
+        async with database.begin() as connection:
+            await connection.run_sync(LEGAL_EVIDENCE.create)
+        store = LegalEvidence(
+            SessionTransactionManager(async_sessionmaker(database))
+        )
+        user, lead = uuid4(), uuid4()
+        await store.record(user, "registration", "ru-consent-5", "telegram")
+        await store.record(user, "offer", "ru-offer-6", "browser_payment")
+        await store.record(lead, "website_lead", "ru-consent-5", "website")
+        before = await store.history(user)
+        original = await store.history(lead, website=True)
+        assert not await registration_allowed(store, user)
+        assert not await store.has(user, "offer", OFFER_VERSION)
+        await store.record(
+            user, "registration", REGISTRATION_VERSION, "miniapp"
+        )
+        await store.record(user, "offer", OFFER_VERSION, "telegram")
+        assert await registration_allowed(store, user)
+        assert len(await store.history(user)) == 4
+        for row in before:
+            assert row in await store.history(user)
+        await store.withdraw_registration(user)
+        assert not await registration_allowed(store, user)
+        assert not await store.has(user, "registration", "ru-consent-5")
+        assert await store.has(user, "offer", "ru-offer-6")
+        assert await store.history(lead, website=True) == original
+    finally:
+        await database.dispose()

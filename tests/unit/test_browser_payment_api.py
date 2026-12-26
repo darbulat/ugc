@@ -139,8 +139,9 @@ def test_new_buyer_must_accept_offer_before_browser_payment():
     status = client.post(path + "/status", json=payload)
     assert status.json()["offer_version_required"] == OFFER_VERSION
     assert status.json()["offer_url"].endswith("/offer")
-    missing = client.post(path + "/start", json=payload)
-    assert missing.status_code == 409
+    for fields in ({}, {"offer_version": "ru-offer-6"}):
+        missing = client.post(path + "/start", json=payload | fields)
+        assert missing.status_code == 409
     evidence.record.assert_not_awaited()
     checkout.start.assert_not_awaited()
 

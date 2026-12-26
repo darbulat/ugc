@@ -32,7 +32,7 @@ def test_public_browser_payment_page(
     token = str(uuid4())
     posts = []
     service = {"service": "consultation"} if consultation else {}
-    offer_version = {"offer_version": "ru-offer-6"} if offer else {}
+    offer_version = {"offer_version": "ru-offer-7"} if offer else {}
     offer_url = "https://usemycontent.ru/offer"
 
     def response(route):
@@ -51,7 +51,7 @@ def test_public_browser_payment_page(
                     "state": state,
                     **(
                         {
-                            "offer_version_required": "ru-offer-6",
+                            "offer_version_required": "ru-offer-7",
                             "offer_url": offer_url,
                         }
                         if offer

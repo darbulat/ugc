@@ -449,7 +449,7 @@ async def pay_order(
 @router.callback_query(
     lambda c: (
         c.data is not None
-        and c.data.startswith((PAY_ORDER_CALLBACK_PREFIX, OFFER_PAYMENT_PREFIX))
+        and c.data.startswith((PAY_ORDER_CALLBACK_PREFIX, "offer:ru-offer-"))
     )
 )
 async def pay_order_callback(
@@ -467,6 +467,15 @@ async def pay_order_callback(
     legal_evidence=None,
 ) -> None:
     """Send Telegram invoice for an order from 'My orders' list button."""
+    data = callback.data or ""
+    if data.startswith("offer:ru-offer-") and not data.startswith(
+        OFFER_PAYMENT_PREFIX
+    ):
+        await callback.answer(
+            "Оферта обновилась. Откройте оплату заново в разделе «Мои заказы».",
+            show_alert=True,
+        )
+        return
     messenger_client, event_adapter = resolve_messenger_dependencies(
         callback, messenger_client, event_adapter
     )
