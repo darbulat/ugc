@@ -837,3 +837,36 @@ async def test_manager_can_report_two_creators_and_retry_same_issue(manager_pg):
         )
         assert {guard.user_id for guard in guards} == {manager, other_partner}
     assert notify.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_archive_rejects_manager_feedback_without_side_effects(
+    manager_pg,
+):
+    from sqlalchemy import update
+
+    factory, service, (manager, _, _, blogger, _, order) = manager_pg
+    await service.offer_dispatch_repo.set_in_offer(order, blogger, True)
+    async with factory.begin() as db:
+        await db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id == order)
+            .values(status=OrderStatus.CLOSED, legacy_referrals_archived=True)
+        )
+    request, deps, referral = _api_dependencies(factory, service)
+    endpoint, body = _operation("feedback")
+    with (
+        patch.object(
+            api, "_ensure_user_and_get_id", AsyncMock(return_value=manager)
+        ),
+        pytest.raises(HTTPException) as exc,
+    ):
+        await endpoint(request, order, blogger, body)
+    assert exc.value.status_code == 409
+    assert "архив" in exc.value.detail
+    referral.record_creator_referral_income.assert_not_awaited()
+    deps["messenger_client"].send_text.assert_not_awaited()
+    async with factory() as db:
+        assert not await db.scalar(
+            select(InteractionModel).where(InteractionModel.order_id == order)
+        )

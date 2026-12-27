@@ -20,11 +20,12 @@ from ugc_bot.application.services.financial_ledger_service import (
 )
 from ugc_bot.config import AppConfig
 from ugc_bot.container import Container
-from ugc_bot.domain.enums import MessengerType, UserStatus
+from ugc_bot.domain.enums import MessengerType, OrderStatus, UserStatus
 from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     FinancialWalletModel,
+    OrderModel,
     ReferralIncomeEntryModel,
     UserModel,
     UserReferralBindingModel,
@@ -274,12 +275,34 @@ async def test_overview_counts_managers_across_pages_and_reads_legacy_income(
             )
             for user_id in (approved, pending, data["manager"])
         )
+        # Legacy income predates the financial order used for the API session.
+        legacy = uuid4()
+        db.add(
+            OrderModel(
+                order_id=legacy,
+                advertiser_id=data["client"],
+                product_link="legacy",
+                offer_text="legacy",
+                price=1000,
+                bloggers_needed=2,
+                status=OrderStatus.CLOSED,
+                completed_at=clock.at,
+            )
+        )
+        db.add(
+            UserReferralBindingModel(
+                referrer_user_id=unrelated,
+                referred_user_id=other_creator,
+                created_at=registered_at,
+            )
+        )
+        await db.flush()
         db.add_all(
             ReferralIncomeEntryModel(
                 entry_id=uuid4(),
                 referrer_user_id=referrer_id,
                 referred_user_id=referred,
-                order_id=data["order"],
+                order_id=legacy,
                 income_type="creator",
                 currency=currency,
                 platform_revenue=Decimal("1000.00"),

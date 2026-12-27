@@ -43,7 +43,10 @@ from ugc_bot.application.services.blogger_registration_service import (
 )
 from ugc_bot.application.services.bot_texts_service import BotTextsService
 from ugc_bot.application.services.complaint_service import ComplaintService
-from ugc_bot.application.services.interaction_service import InteractionService
+from ugc_bot.application.services.interaction_service import (
+    ARCHIVED_FEEDBACK_TEXT,
+    InteractionService,
+)
 from ugc_bot.application.services.nps_service import NpsService
 from ugc_bot.application.services.order_service import OrderService
 from ugc_bot.application.services.user_role_service import UserRoleService
@@ -300,6 +303,22 @@ def _can_access_interaction(
     return interaction.blogger_id == user_id
 
 
+async def _feedback_denial(
+    kind: str,
+    interaction: "Interaction",
+    user_id: UUID,
+    order_service: OrderService,
+    texts: dict[str, str],
+) -> str | None:
+    """Recheck old reason buttons and in-progress dialogs on both hosts."""
+    if not _can_access_interaction(kind, interaction, user_id):
+        return texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
+    order = await order_service.get_order(interaction.order_id)
+    if getattr(order, "legacy_referrals_archived", False) is True:
+        return ARCHIVED_FEEDBACK_TEXT
+    return None
+
+
 async def _record_reason_feedback(
     kind: str,
     reason_key: str,
@@ -352,42 +371,9 @@ async def _handle_feedback_no_deal(
     callback: CallbackContext,
     kind: str,
     interaction_id: UUID,
-    user_role_service: UserRoleService,
-    interaction_service: InteractionService,
-    messenger_client: MessengerClient,
-    incoming: IncomingCallback,
-    allow_msgs: dict[str, str],
     texts: dict[str, str],
-) -> bool:
-    """Show no_deal reason keyboard. Returns True if handled."""
-    user = await get_user_and_ensure_allowed_callback(
-        incoming,
-        messenger_client,
-        user_role_service,
-        user_not_found_msg=allow_msgs.get("msg_user_not_found", ""),
-        blocked_msg=allow_msgs.get("msg_feedback_blocked", ""),
-        pause_msg=allow_msgs.get("msg_feedback_pause", ""),
-    )
-    if user is None:
-        return True
-    interaction = await interaction_service.get_interaction(interaction_id)
-    if interaction is None:
-        await callback.answer(
-            texts.get(
-                "msg_fb_interaction_not_found", "Взаимодействие не найдено."
-            )
-        )
-        return True
-    if kind == "adv" and interaction.advertiser_id != user.user_id:
-        await callback.answer(
-            texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
-        )
-        return True
-    if kind == "blog" and interaction.blogger_id != user.user_id:
-        await callback.answer(
-            texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
-        )
-        return True
+) -> None:
+    """Show reasons after the common permission and archive checks."""
     await _remove_inline_keyboard(callback)
     await callback.answer()
     if callback.message:
@@ -400,7 +386,6 @@ async def _handle_feedback_no_deal(
             question,
             reply_markup=_no_deal_reason_keyboard(kind, interaction_id, texts),
         )
-    return True
 
 
 async def _handle_feedback_issue(
@@ -623,12 +608,12 @@ async def handle_feedback_reason(
             )
         )
         return
-    if not _can_access_interaction(kind, interaction, user.user_id):
-        await callback_ctx.answer(
-            texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
-        )
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
+        await callback_ctx.answer(denial)
         return
-
     if reason_key == "other":
         await state.set_state(FeedbackStates.waiting_no_deal_other)
         await state.update_data(
@@ -750,12 +735,12 @@ async def handle_no_deal_other_text(
             )
         )
         return
-    if not _can_access_interaction(kind, interaction, user.user_id):
-        await message_ctx.answer(
-            texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
-        )
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
+        await message_ctx.answer(denial)
         return
-
     await _record_no_deal_other_feedback(
         kind, interaction_id, text, interaction, interaction_service
     )
@@ -812,11 +797,12 @@ async def _handle_issue_send_button(
             )
         )
         return True
-    if not _can_access_interaction(kind, interaction, user.user_id):
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
         await state.clear()
-        await message.answer(
-            texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
-        )
+        await message.answer(denial)
         return True
     await _create_complaint_from_issue(
         message,
@@ -1241,8 +1227,9 @@ async def _handle_feedback_status_flow(
     incoming: IncomingCallback,
     allow_msgs: dict[str, str],
     texts: dict[str, str],
+    results_enabled: bool,
 ) -> None:
-    """Get user, validate access, then handle ok/postpone/issue."""
+    """Validate access and route all outcome buttons."""
     user = await get_user_and_ensure_allowed_callback(
         incoming,
         messenger_client,
@@ -1265,6 +1252,15 @@ async def _handle_feedback_status_flow(
         if not _can_access_interaction(kind, interaction, user.user_id):
             await callback.answer(
                 texts.get("msg_fb_insufficient_rights", "Недостаточно прав.")
+            )
+            return
+        if await _redirect_unified_order_feedback(
+            interaction, order_service, callback, results_enabled
+        ):
+            return
+        if status_raw == "no_deal":
+            await _handle_feedback_no_deal(
+                callback, kind, interaction_id, texts
             )
             return
         await _handle_feedback_ok_postpone_issue(
@@ -1333,17 +1329,20 @@ async def _handle_feedback_ok_postpone_issue(
 
 
 async def _redirect_unified_order_feedback(
-    interaction_id_raw, interaction_service, order_service, callback_context
-):
-    try:
-        interaction_id = UUID(interaction_id_raw)
-    except ValueError:
-        return False
-    interaction = await interaction_service.get_interaction(interaction_id)
-    if interaction is None:
-        return False
+    interaction: "Interaction",
+    order_service: OrderService,
+    callback_context: CallbackContext,
+    results_enabled: bool,
+) -> bool:
     order = await order_service.get_order(interaction.order_id)
-    if order is None or order.work_results_enabled is not True:
+    if getattr(order, "legacy_referrals_archived", False) is True:
+        await callback_context.answer(ARCHIVED_FEEDBACK_TEXT)
+        return True
+    if (
+        not results_enabled
+        or order is None
+        or order.work_results_enabled is not True
+    ):
         return False
     await callback_context.answer(
         "Откройте «Мои заказы» → «Результаты работ», чтобы отметить итог."
@@ -1399,36 +1398,11 @@ async def handle_feedback(
 
     _, kind, interaction_id_raw, status_raw = parts
 
-    if (
-        order_work_results_service is not None
-        and await _redirect_unified_order_feedback(
-            interaction_id_raw, interaction_service, order_service, callback_ctx
-        )
-    ):
-        return
-
-    if status_raw == "no_deal":
-        try:
-            interaction_id = UUID(interaction_id_raw)
-        except ValueError:
-            await callback_ctx.answer(
-                texts.get("msg_fb_invalid_id", "Неверный идентификатор.")
-            )
-            return
-        await _handle_feedback_no_deal(
-            callback_ctx,
-            kind,
-            interaction_id,
-            user_role_service,
-            interaction_service,
-            messenger_client,
-            incoming,
-            allow_msgs,
-            texts,
-        )
-        return
-
-    feedback_text = _feedback_text_map(texts).get(status_raw)
+    feedback_text = (
+        ""
+        if status_raw == "no_deal"
+        else _feedback_text_map(texts).get(status_raw)
+    )
     if feedback_text is None:
         await callback_ctx.answer(
             texts.get("msg_fb_invalid_status", "Неверный статус.")
@@ -1458,4 +1432,5 @@ async def handle_feedback(
         incoming,
         allow_msgs,
         texts,
+        order_work_results_service is not None,
     )

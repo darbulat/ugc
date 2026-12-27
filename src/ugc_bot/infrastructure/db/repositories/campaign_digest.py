@@ -81,7 +81,9 @@ class SqlAlchemyCampaignDigestRepository:
         )
         return (OrderModel.status != "deleted") & or_(
             OrderModel.financial_version.is_not(None) & financial,
-            OrderModel.financial_version.is_(None) & legacy,
+            OrderModel.financial_version.is_(None)
+            & OrderModel.legacy_referrals_archived.is_(False)
+            & legacy,
         )
 
     async def due_scopes(self, at, limit, *, session):

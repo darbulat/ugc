@@ -1,5 +1,6 @@
 """Tests for ReferralIncomeService."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
@@ -1305,7 +1306,7 @@ async def test_record_creator_referral_income_creates_entry() -> None:
         UserReferralBinding(
             referrer_user_id=referrer_id,
             referred_user_id=creator_id,
-            created_at=now - timedelta(days=30),
+            created_at=now,
         )
     )
     pricing_repo = InMemoryContactPricingRepository()
@@ -1359,6 +1360,16 @@ async def test_record_creator_referral_income_creates_entry() -> None:
         referral_income_entry_repo=entry_repo,
         contact_pricing_repo=pricing_repo,
     )
+
+    for ineligible in (
+        replace(order, legacy_referrals_archived=True),
+        replace(order, completed_at=None),
+        replace(order, completed_at=now - timedelta(seconds=1)),
+    ):
+        await service.record_creator_referral_income(
+            ineligible, creator_id, "ru"
+        )
+        assert not entry_repo.entries
 
     await service.record_creator_referral_income(
         order=order,
@@ -1473,7 +1484,7 @@ async def test_record_advertiser_referral_income_creates_entry() -> None:
         UserReferralBinding(
             referrer_user_id=referrer_id,
             referred_user_id=advertiser_id,
-            created_at=now - timedelta(days=30),
+            created_at=now,
         )
     )
     pricing_repo = InMemoryContactPricingRepository()
@@ -1527,6 +1538,16 @@ async def test_record_advertiser_referral_income_creates_entry() -> None:
         referral_income_entry_repo=entry_repo,
         contact_pricing_repo=pricing_repo,
     )
+
+    for ineligible in (
+        replace(order, legacy_referrals_archived=True),
+        replace(order, completed_at=None),
+        replace(order, completed_at=now - timedelta(seconds=1)),
+    ):
+        await service.record_advertiser_referral_income(
+            ineligible, advertiser_id, "ru"
+        )
+        assert not entry_repo.entries
 
     await service.record_advertiser_referral_income(
         order=order,

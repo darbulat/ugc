@@ -110,6 +110,7 @@ async def seed_available_income(factory, *, recipient=None, currency="RUB"):
                 offer_text="Synthetic test",
                 price=500,
                 bloggers_needed=1,
+                completed_at=datetime.now(timezone.utc),
                 status=OrderStatus.CLOSED,
                 currency=currency,
             )

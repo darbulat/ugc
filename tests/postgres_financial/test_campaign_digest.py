@@ -425,8 +425,16 @@ async def test_two_workers_and_transaction_rollback_cannot_duplicate_send(
 
 
 @pytest.mark.asyncio
-async def test_deleted_order_does_not_starve_a_later_eligible_order(
+@pytest.mark.parametrize(
+    "excluded",
+    [
+        {"status": "deleted"},
+        {"status": "closed", "legacy_referrals_archived": True},
+    ],
+)
+async def test_ineligible_order_does_not_starve_a_later_eligible_order(
     capture_env,
+    excluded,
 ):
     env, clock = capture_env, Clock()
     deleted = legacy_order(env, clock)
@@ -437,7 +445,7 @@ async def test_deleted_order_does_not_starve_a_later_eligible_order(
         db.execute(
             update(OrderModel)
             .where(OrderModel.order_id == first)
-            .values(status="deleted")
+            .values(**excluded)
         )
     transport = RecordingTransport(env, second)
     await worker(env, clock, transport).run_once(limit=1)

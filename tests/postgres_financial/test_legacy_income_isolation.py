@@ -1,5 +1,6 @@
 """AC43: actual capture, synthetic later CLOSED lifecycle, real SQL worker."""
 
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -97,6 +98,7 @@ async def captured_closed(env):
                 offer_text="legacy",
                 price=2200,
                 bloggers_needed=2,
+                completed_at=datetime.now(timezone.utc),
                 status=OrderStatus.CLOSED,
             )
         )
@@ -170,7 +172,9 @@ async def add_creator(env, legacy):
         db.flush()
         db.add(
             UserReferralBindingModel(
-                referrer_user_id=referrer, referred_user_id=creator
+                referrer_user_id=referrer,
+                referred_user_id=creator,
+                created_at=db.get(OrderModel, legacy).completed_at,
             )
         )
         for order in [env["order"], legacy]:

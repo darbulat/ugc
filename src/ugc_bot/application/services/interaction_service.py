@@ -24,6 +24,11 @@ from ugc_bot.domain.entities import Interaction
 from ugc_bot.domain.enums import InteractionStatus, OrderStatus
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
+ARCHIVED_FEEDBACK_TEXT = (
+    "Заказ в архиве. Прежние ответы сохранены. "
+    "По спорным вопросам обратитесь в поддержку."
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -42,6 +47,14 @@ class InteractionService:
     order_repo: OrderRepository | None = None
     user_repo: UserRepository | None = None
     referral_income_service: Optional[Any] = None
+
+    async def _require_open_feedback(
+        self, order_id: UUID, session: object | None
+    ) -> None:
+        if self.order_repo is not None:
+            order = await self.order_repo.get_by_id(order_id, session=session)
+            if getattr(order, "legacy_referrals_archived", False) is True:
+                raise InteractionError(ARCHIVED_FEEDBACK_TEXT)
 
     async def _save(
         self, interaction: Interaction, *, session: object | None = None
@@ -118,6 +131,7 @@ class InteractionService:
         """Create interaction when contacts sent, with initial next_check_at."""
 
         now = datetime.now(timezone.utc)
+        await self._require_open_feedback(order_id, session)
         next_check = now + timedelta(minutes=self.postpone_delay_minutes)
 
         interaction = Interaction(
@@ -147,6 +161,7 @@ class InteractionService:
         """Reactivate contacts, retaining unresolved disputes and replies."""
 
         async def _run(session: object | None) -> Interaction:
+            await self._require_open_feedback(order_id, session)
             existing = await self.interaction_repo.get_by_participants(
                 order_id, blogger_id, advertiser_id, session=session
             )
@@ -211,6 +226,7 @@ class InteractionService:
         if existing is not None:
             return existing
 
+        await self._require_open_feedback(order_id, session)
         now = datetime.now(timezone.utc)
         interaction = Interaction(
             interaction_id=uuid4(),
@@ -262,6 +278,7 @@ class InteractionService:
             )
             if interaction is None:
                 raise InteractionError("Interaction not found")
+            await self._require_open_feedback(interaction.order_id, session)
             outcome = self._parse_feedback(feedback_text)
             if outcome == InteractionStatus.PENDING:
                 if interaction.status == InteractionStatus.ISSUE:
@@ -568,6 +585,7 @@ class InteractionService:
         """Cancel pending work without erasing disputes or final results."""
 
         async def _run(session: object | None) -> bool:
+            await self._require_open_feedback(order_id, session)
             existing = await self.interaction_repo.get_by_participants(
                 order_id, blogger_id, advertiser_id, session=session
             )

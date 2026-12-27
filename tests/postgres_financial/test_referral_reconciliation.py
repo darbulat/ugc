@@ -66,6 +66,7 @@ async def seed(factory):
                 offer_text="test",
                 price=1000,
                 bloggers_needed=2,
+                completed_at=now,
                 status=OrderStatus.CLOSED,
                 created_at=now,
             )
@@ -367,3 +368,159 @@ async def test_conflicting_legacy_partners_abort_migration_without_picking_one(
 
     async with engine.begin() as conn:
         await conn.run_sync(simulate_conflict)
+
+
+@pytest.mark.asyncio
+async def test_archive_snapshot_and_late_binding_guard(legacy_pg):
+    from datetime import timedelta
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import select, text, update
+
+    from ugc_bot.application.errors import InteractionError
+    from ugc_bot.application.services.interaction_service import (
+        InteractionService,
+    )
+    from ugc_bot.container.repository_factory import build_repos
+    from ugc_bot.infrastructure.db.session import SessionTransactionManager
+
+    engine, factory = legacy_pg
+    first, _, creator, client, archived = await seed(factory)
+    other, _, current_creator, current_client, active = await seed(factory)
+    *_, unified = await seed(factory)
+    repos = build_repos(factory)
+    repo = repos["referral_income_entry_repo"]
+    orders = repos["order_repo"]
+
+    def rollout(conn):
+        migration = import_module(
+            "ugc_bot.infrastructure.db.migrations.versions.0173_referral_archive"
+        )
+        conn.execute(
+            text("ALTER TABLE orders DROP COLUMN legacy_referrals_archived")
+        )
+        with Operations.context(MigrationContext.configure(conn)):
+            migration.upgrade()
+
+    async with factory.begin() as db:
+        await db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id != unified)
+            .values(work_results_enabled=False)
+        )
+        await db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id == active)
+            .values(status=OrderStatus.ACTIVE, completed_at=None)
+        )
+        await db.execute(
+            update(InteractionModel)
+            .where(InteractionModel.order_id == archived)
+            .values(status=InteractionStatus.PENDING, from_blogger="✅")
+        )
+        interaction = await db.scalar(
+            select(InteractionModel.interaction_id).where(
+                InteractionModel.order_id == archived
+            )
+        )
+        db.add(
+            UserReferralBindingModel(
+                referrer_user_id=first,
+                referred_user_id=client,
+                created_at=(await db.get(OrderModel, archived)).completed_at,
+            )
+        )
+    async with engine.begin() as conn:
+        await conn.run_sync(rollout)
+
+    assert (await orders.get_by_id(archived)).legacy_referrals_archived
+    assert not (await orders.get_by_id(active)).legacy_referrals_archived
+    assert not (await orders.get_by_id(unified)).legacy_referrals_archived
+    service = InteractionService(
+        repos["interaction_repo"],
+        order_repo=orders,
+        transaction_manager=SessionTransactionManager(factory),
+    )
+    with pytest.raises(InteractionError, match="архив"):
+        await service.record_advertiser_feedback(interaction, "✅")
+    saved = await service.get_interaction(interaction)
+    assert saved.status == InteractionStatus.PENDING
+    assert saved.from_blogger == "✅" and saved.from_advertiser is None
+    assert [r.order_id for r in await repo.find_missing_creator_income()] == [
+        unified
+    ]
+    assert not await repo.find_missing_advertiser_income()
+
+    async def replay(oid, partner, user, side):
+        row = income(oid, partner, user)
+        row.created_at = datetime.now(timezone.utc)
+        row.income_type = side
+        await repo.save(row)
+
+    await replay(archived, first, creator, "creator")
+    await replay(archived, first, client, "advertiser")
+    assert await repo.get_totals_by_currency(first) == {"RUB": Decimal(100)}
+
+    close = datetime.now(timezone.utc)
+    async with factory.begin() as db:
+        await db.execute(
+            update(OrderModel)
+            .where(OrderModel.order_id == active)
+            .values(status=OrderStatus.CLOSED, completed_at=close)
+        )
+        db.add(
+            UserReferralBindingModel(
+                referrer_user_id=other,
+                referred_user_id=current_client,
+                created_at=close + timedelta(seconds=1),
+            )
+        )
+    assert not await repo.find_missing_advertiser_income()
+    assert active in [
+        r.order_id for r in await repo.find_missing_creator_income()
+    ]
+    await replay(active, other, current_client, "advertiser")
+    await replay(active, other, current_creator, "creator")
+    await replay(active, other, current_creator, "creator")
+    assert await repo.has_accrual(active, current_creator, "creator")
+    assert not await repo.has_accrual(active, current_client, "advertiser")
+    assert await repo.get_totals_by_currency(other) == {"RUB": Decimal(200)}
+
+
+@pytest.mark.asyncio
+async def test_late_partner_correction_cannot_redirect_a_missing_credit(
+    legacy_pg,
+):
+    from sqlalchemy import update
+
+    from ugc_bot.infrastructure.db.partner_admin_models import (
+        BINDING_CORRECTIONS,
+    )
+
+    _, factory = legacy_pg
+    first, replacement, creator, client, order = await seed(factory)
+    async with factory.begin() as db:
+        await db.execute(
+            update(UserReferralBindingModel)
+            .where(UserReferralBindingModel.referred_user_id == creator)
+            .values(referrer_user_id=replacement)
+        )
+        await db.execute(
+            BINDING_CORRECTIONS.insert().values(
+                correction_id=uuid4(),
+                referred_id=creator,
+                previous_referrer_id=first,
+                referrer_id=replacement,
+                actor_id=client,
+                reason="synthetic",
+                corrected_at=datetime.now(timezone.utc),
+                operation_key="test",
+                payload_hash="0" * 64,
+                result={},
+            )
+        )
+    repo = SqlAlchemyReferralIncomeEntryRepository(factory)
+    assert not await repo.find_missing_creator_income()
+    assert not await repo.has_accrual(order, creator, "creator")

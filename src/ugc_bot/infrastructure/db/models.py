@@ -405,6 +405,10 @@ class OrderModel(Base):
 
     __tablename__ = "orders"
 
+    legacy_referrals_archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+
     work_results_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )

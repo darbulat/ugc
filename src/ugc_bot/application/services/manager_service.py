@@ -69,6 +69,10 @@ async def manager_creator_mutation(
             )
         ):
             raise PermissionError("Not assigned to this creator")
+        if getattr(order, "legacy_referrals_archived", False) is True:
+            raise ValueError(
+                "Заказ в архиве. Изменить состав или контакты нельзя."
+            )
         return order, dispatch
 
     if transaction_manager is None:

@@ -15,7 +15,7 @@ from ugc_bot.application.ports import (
 )
 from ugc_bot.application.services.referral_commission import resolve_rate
 from ugc_bot.domain.entities import Order, ReferralIncomeEntry
-from ugc_bot.domain.enums import PaymentStatus, ReferralIncomeType
+from ugc_bot.domain.enums import OrderStatus, PaymentStatus, ReferralIncomeType
 
 logger = logging.getLogger(__name__)
 
@@ -72,13 +72,19 @@ class ReferralIncomeRecorder:
         session: object | None,
     ) -> None:
         """Both legacy sides share eligibility, deduplication and rounding."""
-        if order.financial_version is not None:
+        if (
+            order.financial_version is not None
+            or order.legacy_referrals_archived
+            or order.status != OrderStatus.CLOSED
+            or order.completed_at is None
+        ):
             return
         binding = await self.user_referral_binding_repo.get_by_referred_user(
             referred_id, session=session
         )
         if (
             binding is None
+            or binding.created_at > order.completed_at
             or binding.referrer_user_id == binding.referred_user_id
         ):
             return

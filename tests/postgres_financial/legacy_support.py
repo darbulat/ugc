@@ -75,6 +75,11 @@ async def legacy_pg():
                             )
                         )
                 await conn.execute(CreateTable(model.__table__))
+            from ugc_bot.infrastructure.db.partner_admin_models import (
+                BINDING_CORRECTIONS,
+            )
+
+            await conn.execute(CreateTable(BINDING_CORRECTIONS))
         yield engine, async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()

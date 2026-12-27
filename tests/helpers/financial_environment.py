@@ -109,6 +109,8 @@ def isolated_financial_database(
                         "ADD COLUMN IF NOT EXISTS creator_offer_card jsonb, "
                         "ADD COLUMN IF NOT EXISTS offer_reserve_until "
                         "timestamptz, "
+                        "ADD COLUMN IF NOT EXISTS legacy_referrals_archived "
+                        "boolean NOT NULL DEFAULT false, "
                         "ADD COLUMN IF NOT EXISTS work_results_enabled "
                         "boolean NOT NULL DEFAULT false"
                     )
