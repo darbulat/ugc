@@ -46,7 +46,10 @@ def order_service(user_repo, advertiser_repo, order_repo, fake_tm):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_results_enabled", [None, False, True])
+@pytest.mark.parametrize(
+    ("work_results_enabled", "archived"),
+    [(None, False), (False, False), (True, False), (False, True)],
+)
 async def test_feedback_handler_advertiser_ok(
     user_repo,
     interaction_repo,
@@ -57,6 +60,7 @@ async def test_feedback_handler_advertiser_ok(
     config,
     bot_texts_service,
     work_results_enabled,
+    archived,
 ) -> None:
     """Old feedback buttons open unified results only for enabled orders."""
 
@@ -82,7 +86,11 @@ async def test_feedback_handler_advertiser_ok(
             order_repo, advertiser.user_id, order_id=interaction.order_id
         )
         await order_repo.save(
-            replace(order, work_results_enabled=work_results_enabled)
+            replace(
+                order,
+                work_results_enabled=work_results_enabled,
+                legacy_referrals_archived=archived,
+            )
         )
 
     callback = FakeCallback(
@@ -104,7 +112,10 @@ async def test_feedback_handler_advertiser_ok(
     assert callback.answers
     updated = await interaction_repo.get_by_id(interaction.interaction_id)
     assert updated is not None
-    if work_results_enabled:
+    if archived:
+        assert "архив" in callback.answers[-1]
+        assert updated == interaction
+    elif work_results_enabled:
         assert "Результаты работ" in callback.answers[-1]
         assert updated.from_advertiser is None
     else:

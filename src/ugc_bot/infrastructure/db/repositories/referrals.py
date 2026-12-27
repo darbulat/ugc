@@ -45,9 +45,25 @@ from ugc_bot.infrastructure.db.models import (
     UserReferralBindingModel,
     UserReferralPendingModel,
 )
+from ugc_bot.infrastructure.db.partner_admin_models import BINDING_CORRECTIONS
 from ugc_bot.infrastructure.db.repositories._shared import _resolve_session
 from ugc_bot.infrastructure.db.repositories.legacy_financial_guards import (
     SqlAlchemyLegacyFinancialGuardRepository,
+)
+
+# A correction preserves the original binding date, but changes the payee.
+_ELIGIBLE_LEGACY_ORDER = and_(
+    OrderModel.status == OrderStatus.CLOSED,
+    OrderModel.financial_version.is_(None),
+    OrderModel.legacy_referrals_archived.is_(False),
+    UserReferralBindingModel.created_at <= OrderModel.completed_at,
+    ~select(BINDING_CORRECTIONS.c.correction_id)
+    .where(
+        BINDING_CORRECTIONS.c.referred_id
+        == UserReferralBindingModel.referred_user_id,
+        BINDING_CORRECTIONS.c.corrected_at > OrderModel.completed_at,
+    )
+    .exists(),
 )
 
 _DIRECT_REFERRAL = (
@@ -756,9 +772,8 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     ),
                 )
                 .where(
-                    OrderModel.status == OrderStatus.CLOSED,
+                    _ELIGIBLE_LEGACY_ORDER,
                     PaymentModel.status == PaymentStatus.PAID,
-                    OrderModel.financial_version.is_(None),
                     InteractionModel.status == InteractionStatus.OK,
                     OrderModel.bloggers_needed > 0,
                     _DIRECT_REFERRAL,
@@ -815,8 +830,7 @@ class SqlAlchemyReferralIncomeEntryRepository(ReferralIncomeEntryRepository):
                     ),
                 )
                 .where(
-                    OrderModel.status == OrderStatus.CLOSED,
-                    OrderModel.financial_version.is_(None),
+                    _ELIGIBLE_LEGACY_ORDER,
                     PaymentModel.status == PaymentStatus.PAID,
                     _DIRECT_REFERRAL,
                     ReferralIncomeEntryModel.entry_id.is_(None),

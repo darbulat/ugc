@@ -19,7 +19,10 @@ from ugc_bot.application.services.blogger_registration_service import (
     BloggerRegistrationService,
 )
 from ugc_bot.application.services.complaint_service import ComplaintService
-from ugc_bot.application.services.interaction_service import InteractionService
+from ugc_bot.application.services.interaction_service import (
+    ARCHIVED_FEEDBACK_TEXT,
+    InteractionService,
+)
 from ugc_bot.application.services.nps_service import NpsService
 from ugc_bot.application.services.order_service import OrderService
 from ugc_bot.application.services.user_role_service import UserRoleService
@@ -29,6 +32,7 @@ from ugc_bot.bot.telegram.handlers.feedback import (
     FEEDBACK_TEXTS_KEYS,
     _advertiser_has_feedback_for_bloggers_needed,
     _can_access_interaction,
+    _feedback_denial,
     _feedback_text_map,
     _get_nps_comment_prompt,
     _get_reason_labels,
@@ -381,10 +385,17 @@ async def _resolve_interaction(
 async def _open_work_results(deps, incoming, order_id):
     from ugc_bot.bot.max.miniapp import app_keyboard
 
-    if deps.get("order_work_results_service") is None:
-        return False
     order = await deps["order_service"].get_order(order_id)
-    if not order or order.work_results_enabled is not True:
+    if getattr(order, "legacy_referrals_archived", False) is True:
+        await deps["messenger_client"].answer_callback(
+            callback_id=incoming.callback_id, text=ARCHIVED_FEEDBACK_TEXT
+        )
+        return True
+    if (
+        deps.get("order_work_results_service") is None
+        or not order
+        or order.work_results_enabled is not True
+    ):
         return False
     client = deps["messenger_client"]
     await client.answer_callback(callback_id=incoming.callback_id)
@@ -679,13 +690,14 @@ async def handle_feedback_reason(
             ),
         )
         return
-    if not _can_access_interaction(kind, interaction, user.user_id):
-        await messenger_client.answer_callback(
-            callback_id=incoming.callback_id,
-            text=texts.get("msg_fb_insufficient_rights", "Недостаточно прав."),
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
+        await deps["messenger_client"].answer_callback(
+            callback_id=incoming.callback_id, text=denial
         )
         return
-
     if reason_key == "other":
         await _handle_reason_other(
             incoming, kind, interaction_id, messenger_client, state_store, texts
@@ -777,13 +789,12 @@ async def handle_no_deal_other_text(
             ),
         )
         return
-    if not _can_access_interaction(kind, interaction, user.user_id):
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=texts.get("msg_fb_insufficient_rights", "Недостаточно прав."),
-        )
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
+        await messenger_client.send_text(chat_id=incoming.chat_id, text=denial)
         return
-
     await _record_no_deal_other_feedback(
         kind, interaction_id, text, interaction, interaction_service
     )
@@ -849,14 +860,13 @@ async def _handle_issue_submit(
             ),
         )
         return
-    if not _can_access_interaction(kind, interaction, user.user_id):
+    denial = await _feedback_denial(
+        kind, interaction, user.user_id, order_service, texts
+    )
+    if denial is not None:
         await state_store.clear()
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=texts.get("msg_fb_insufficient_rights", "Недостаточно прав."),
-        )
+        await messenger_client.send_text(chat_id=incoming.chat_id, text=denial)
         return
-
     parts_list = data.get("issue_description_parts") or []
     if not parts_list:
         await messenger_client.send_text(

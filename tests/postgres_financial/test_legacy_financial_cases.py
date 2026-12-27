@@ -1,6 +1,7 @@
 """Operational legacy cases on migrated, private PostgreSQL schemas."""
 
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
@@ -493,6 +494,7 @@ async def test_selective_release_preserves_paid_and_currency(
                 offer_text="Synthetic",
                 price=500,
                 bloggers_needed=1,
+                completed_at=datetime.now(timezone.utc),
                 status=OrderStatus.CLOSED,
                 currency="RUB",
             )

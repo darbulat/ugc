@@ -254,6 +254,7 @@ class Order:
     creator_offer_card: dict[str, str] | None = None
     offer_reserve_until: datetime | None = None
     work_results_enabled: bool = False
+    legacy_referrals_archived: bool = False
 
 
 @dataclass(frozen=True)

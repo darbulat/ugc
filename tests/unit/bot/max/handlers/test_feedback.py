@@ -1586,3 +1586,19 @@ async def test_maybe_send_nps_skipped_when_advertiser_feedback_not_needed():
         if m.get("keyboard") is not None
     ]
     assert len(nps_messages) == 0
+
+
+@pytest.mark.asyncio
+async def test_archived_callback_keeps_creator_feedback():
+    user = _make_user()
+    interaction = _make_interaction(blogger_id=user.user_id)
+    deps = _make_deps(user=user, interaction=interaction)
+    deps["order_work_results_service"] = object()
+    deps["order_service"].get_order.return_value = MagicMock(
+        legacy_referrals_archived=True
+    )
+    incoming = _make_callback(f"feedback:blog:{interaction.interaction_id}:ok")
+    await router.route_callback(incoming, deps)
+    assert "архив" in str(deps["messenger_client"].answered_callbacks)
+    deps["interaction_service"].record_blogger_feedback.assert_not_awaited()
+    assert not deps["messenger_client"].sent_text
