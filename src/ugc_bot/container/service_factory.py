@@ -334,7 +334,12 @@ def build_outbox_deps(config: AppConfig, repos, transaction_manager):
             repos["outbox_repo"].events, repos["outbox_repo"]._claimed_at
         )
     if financial_repo is not None:
-        handlers: dict[str, FinancialEventHandler] = {}
+        from ugc_bot.application.payout_ports import PAYOUT_NOTICE
+        from ugc_bot.payout_delivery import PayoutDelivery
+
+        handlers: dict[str, FinancialEventHandler] = {
+            PAYOUT_NOTICE: PayoutDelivery(config)
+        }
         work_repo = repos.get("work_entitlement_repo")
         work_guard = (
             WorkFinancialGuard(work_repo) if work_repo is not None else None

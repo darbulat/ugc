@@ -13,6 +13,8 @@ from ugc_bot.application.payout_contract_ports import (
     TermsDocumentInput,
 )
 
+PAYOUT_NOTICE = "financial.payout.notice"
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PublishPayoutRequirements:

@@ -9,7 +9,10 @@ from sqlalchemy import Table, and_, bindparam, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
-from ugc_bot.application.payout_ports import PayoutApplicationRefused
+from ugc_bot.application.payout_ports import (
+    PAYOUT_NOTICE,
+    PayoutApplicationRefused,
+)
 from ugc_bot.application.physical_proof_ports import (
     PhysicalProofOwner,
     PhysicalProofUnavailable,
@@ -19,7 +22,11 @@ from ugc_bot.application.services.financial_reconciliation_service import (
     validate_issuance,
 )
 from ugc_bot.infrastructure.db.base import Base
-from ugc_bot.infrastructure.db.models import PayoutRequestModel, UserModel
+from ugc_bot.infrastructure.db.models import (
+    OutboxEventModel,
+    PayoutRequestModel,
+    UserModel,
+)
 from ugc_bot.infrastructure.db.payout_models import TABLE_MAP
 from ugc_bot.infrastructure.db.repositories.financial_ledger import (
     SqlAlchemyFinancialLedgerRepository,
@@ -406,6 +413,20 @@ class SqlAlchemyPayoutRepository:
                 index_elements=[table.c.request_id], set_=values
             )
         )
+        # Commit delivery with the first transition only. A late observation
+        # can leave an already paid request paid again.
+        if (state == "reserved" and previous is None) or (
+            state == "paid" and previous and previous["state"] != "paid"
+        ):
+            await _session(session).execute(
+                insert(OutboxEventModel).values(
+                    event_type=PAYOUT_NOTICE,
+                    aggregate_id=str(request_id),
+                    aggregate_type="payout",
+                    payload={"state": state},
+                    created_at=at,
+                )
+            )
         return await self.view(request_id, session=session)
 
     async def state_authority(self, identity, *, session):
@@ -497,6 +518,23 @@ class SqlAlchemyPayoutRepository:
         if recipient_id is not None:
             query = query.where(table.c.recipient_id == recipient_id)
         return tuple(await _session(session).scalars(query))
+
+    async def check_receipt(self, digest, *, session):
+        # Serialize confirmations of identical files, even across recipients.
+        db = _session(session)
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": "ugc:payout-receipt:" + digest},
+        )
+        outcomes = TABLE_MAP["outcomes"]
+        if await db.scalar(
+            select(outcomes.c.outcome_id)
+            .where(
+                outcomes.c.evidence_hash == digest, outcomes.c.status == "paid"
+            )
+            .limit(1)
+        ):
+            raise ValueError("payout_receipt_reused")
 
     async def bank_reference_lock(self, account, reference, *, session):
         identity = self._physical_identity(account, reference)
