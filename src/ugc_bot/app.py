@@ -36,6 +36,9 @@ from ugc_bot.bot.telegram.handlers.instagram_verification import (
 from ugc_bot.bot.telegram.handlers.manager_application import (
     router as manager_application_router,
 )
+from ugc_bot.bot.telegram.handlers.manual_payout import (
+    router as manual_payout_router,
+)
 from ugc_bot.bot.telegram.handlers.messenger_linking import (
     router as messenger_linking_router,
 )
@@ -211,6 +214,7 @@ def build_dispatcher(
         dispatcher.include_router(offer_preview_router)
         dispatcher.include_router(blogger_rating_router)
         dispatcher.include_router(messenger_linking_router)
+        dispatcher.include_router(manual_payout_router)
         dispatcher.include_router(support_chat_router)
         dispatcher.include_router(creator_invites_router)
         dispatcher.include_router(navigation_router)
