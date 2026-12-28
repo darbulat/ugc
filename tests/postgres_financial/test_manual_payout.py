@@ -14,6 +14,7 @@ from tests.postgres_financial.test_payout_runtime import (
     capture_env,
     payout_env,
     request_command,
+    review_command,
     rows,
     wallet,
 )
@@ -103,6 +104,13 @@ async def test_manual_single_execution_and_receipt(payout_env, physical):
         async with tx() as db:
             return await func(service, principal, *args, session=db, **kwargs)
 
+    with pytest.raises(ValueError, match="payout_not_found"):
+        await perform(
+            manual_payout.prepare,
+            ref,
+            None,
+            principal=replace(actor, user_id=owner),
+        )
     with pytest.raises(ValueError, match="financial_principal_changed"):
         await perform(
             manual_payout.prepare,
@@ -137,6 +145,14 @@ async def test_manual_single_execution_and_receipt(payout_env, physical):
         reference=str(uuid4()),
         settled=clock.at,
     )
+    with pytest.raises(ValueError, match="stale_execution"):
+        await perform(manual_payout.attach, uuid4(), **proof)
+    with pytest.raises(ValueError, match="settlement_proof_incomplete"):
+        await perform(
+            manual_payout.attach,
+            execution,
+            **(proof | {"settled": clock.at - timedelta(minutes=2)}),
+        )
     with pytest.raises(ValueError, match="amount_or_currency"):
         await perform(
             manual_payout.attach, execution, **(proof | {"amount": 1})
@@ -145,6 +161,22 @@ async def test_manual_single_execution_and_receipt(payout_env, physical):
     assert (receipt, current) == await perform(
         manual_payout.attach, execution, **proof
     )
+    with pytest.raises(ValueError, match="idempotency_payload_conflict"):
+        await perform(
+            manual_payout.attach,
+            execution,
+            **(proof | {"reference": "changed"}),
+        )
+    if physical:
+        # A later review invalidates the first button. Reattach evidence
+        # without sending money again.
+        clock.at += timedelta(hours=72)
+        await env["execute"](review_command(env, current, "escalate"))
+        with pytest.raises(ValueError, match="stale_execution"):
+            await perform(manual_payout.confirm, receipt)
+        receipt, _ = await perform(
+            manual_payout.attach, execution, **(proof | {"message_id": 16})
+        )
     assert wallet(env, owner)["reserved_minor"] == 60000
     assert len(notices()) == 1
     config.financial.manual_bank_account_id = "another-account"
@@ -179,6 +211,12 @@ async def test_manual_single_execution_and_receipt(payout_env, physical):
             await service.repository.check_receipt(proof["digest"], session=db)
     assert len(notices()) == 2
     (paid,) = [e for e in notices() if e.payload["state"] == "paid"]
+    if physical:
+        config.max_bot = None
+        with pytest.raises(RuntimeError, match="payout_notice_unavailable"):
+            async with tx() as db:
+                await delivery.handle(paid, session=db)
+        config.max_bot = MaxBotConfig(MAX_BOT_TOKEN="test-only")
     with (
         patch("ugc_bot.payout_delivery.Bot"),
         patch.object(
