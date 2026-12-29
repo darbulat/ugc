@@ -173,13 +173,15 @@
     <section class="order-editor__panel" id="creator-offer-card" aria-labelledby="creator-offer-card-title">
       <h2 id="creator-offer-card-title">Что увидит креатор</h2>
       <p class="form-hint">До отклика креатор видит эту карточку. Текст оффера в брифе сохраняется отдельно. Уберите из публичного текста бренд, ссылки и контакты. Проверьте обложку перед показом.</p>
-      {% if card and obj.status != 'deleted' %}
+      {% if order_preview_command %}
       <div class="order-editor__preview">
         <button type="button" class="btn btn-outline-primary" id="order-preview-copy">Скопировать команду предпросмотра в Telegram</button>
         <span class="form-hint">Отправьте команду боту в личном чате с аккаунта администратора. Бот покажет сохранённую версию без рассылки.</span>
-        <input hidden readonly class="form-control" id="order-preview-command" aria-label="Команда предпросмотра" value="/preview_offer {{ obj.order_id }}">
+        <input hidden readonly class="form-control" id="order-preview-command" aria-label="Команда предпросмотра" value="{{ order_preview_command }}">
         <span role="status" id="order-preview-feedback"></span>
       </div>
+      {% elif order_preview_error %}
+      <p class="form-hint">Предпросмотр пока недоступен. {{ order_preview_error }} Сохраните изменения и повторите попытку.</p>
       {% elif obj.status != 'deleted' %}
       <p class="form-hint">Чтобы получить команду предпросмотра в Telegram, заполните и сохраните карточку.</p>
       {% endif %}

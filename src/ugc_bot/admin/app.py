@@ -134,6 +134,7 @@ from ugc_bot.application.creator_offer_cards import (
     validate_creator_card_activation,
     validate_public_offer,
 )
+from ugc_bot.application.creator_offer_preview import render_offer_preview
 from ugc_bot.application.errors import OrderGeographyUnavailableError
 from ugc_bot.application.geography import (
     get_geometry_queries_from_spec,
@@ -4175,6 +4176,16 @@ async def _inject_order_editor_context(context, request, model_view, model):
     if not isinstance(model_view, OrderAdmin):
         return
     _configure_order_editor_fields(context["form"])
+    if model.creator_offer_card and model.status != OrderStatus.DELETED:
+        # Use the saved card and the same read-only renderer as /preview_offer.
+        try:
+            render_offer_preview(model, "ru")
+        except ValueError as exc:
+            context["order_preview_error"] = str(exc)
+        else:
+            context["order_preview_command"] = (
+                f"/preview_offer {model.order_id}"
+            )
     await _inject_order_managers(context, model_view, model)
     await _inject_order_quote_details(context, model_view, model)
     details = await model_view.worklist_details([model])

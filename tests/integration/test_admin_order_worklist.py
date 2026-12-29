@@ -1557,6 +1557,41 @@ def test_archive_paid_order_preserves_status_payment_and_audit(worklist):
         ]
 
 
+def test_order_editor_preview_requires_renderable_saved_card(worklist):
+    client, engine, ids = worklist
+    _login(client)
+    oid = ids["Draft example"]
+    edit = f"/admin/order-model/edit/{oid}"
+    card = {"photo": "approved", "deadline": "7 дней"}
+    with Session(engine) as session, session.begin():
+        session.get(OrderModel, oid).creator_offer_card = card
+
+    partial = client.get(edit)
+    assert partial.status_code == 200
+    assert "Заполните заголовок, задачу" in partial.text
+    assert "order-preview-copy" not in partial.text
+    assert "/preview_offer " not in partial.text
+
+    with Session(engine) as session, session.begin():
+        order = session.get(OrderModel, oid)
+        order.creator_offer_card = dict(
+            card, title="Видео", task="Снять ролик", usage="Сайт бренда"
+        )
+        order.price = 0
+    barter = client.get(edit)
+    assert "order-preview-copy" not in barter.text
+    assert "Для бартера укажите его условия" in barter.text
+
+    with Session(engine) as session, session.begin():
+        order = session.get(OrderModel, oid)
+        order.creator_offer_card = dict(
+            order.creator_offer_card, barter="Товар"
+        )
+    complete = client.get(edit)
+    assert "order-preview-copy" in complete.text
+    assert f"/preview_offer {oid}" in complete.text
+
+
 def test_order_editor_rejects_new_overflow_and_preserves_legacy_text(worklist):
     client, engine, ids = worklist
     _login(client)
