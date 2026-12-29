@@ -41,7 +41,9 @@ def financial_pg_engine():
     if not url:
         pytest.skip("Explicit isolated PostgreSQL test database is required")
     with isolated_financial_database(
-        url, target_revision="0110_commercial_completion"
+        url,
+        target_revision="0110_commercial_completion",
+        current_user_model=True,
     ) as engine:
         yield engine
 

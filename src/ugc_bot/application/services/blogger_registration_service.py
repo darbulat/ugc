@@ -25,6 +25,11 @@ from ugc_bot.domain.enums import AudienceGender, BloggerGender, WorkFormat
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
 
+def creator_price_options(max_price: float) -> list[int]:
+    """Optional entry shortcuts in the profile currency, never a default."""
+    return [amount for amount in (500, 1000, 2000) if amount <= max_price]
+
+
 def _validate_blogger_input(
     instagram_url: str,
     city: str,

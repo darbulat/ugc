@@ -279,21 +279,19 @@ def _profile_registration_keyboard(
         rows.append(
             [Button(text=texts["btn_fill_profile_app"], web_app_url=url)]
         )
-    rows.append(
-        [
-            Button(
-                text=texts["btn_fill_profile_chat"],
-                callback_data=callback_data,
-            )
-        ]
+    # MAX supplies one start action. Its consent check selects app or chat.
+    start_key = (
+        "btn_create_profile" if role == "blogger" else "btn_advertiser_start"
     )
+    label = texts.get("btn_fill_profile_chat") or texts[start_key]
+    rows.append([Button(text=label, callback_data=callback_data)])
     return Keyboard(kind=KeyboardKind.INLINE, rows=rows)
 
 
 def creator_start_keyboard(
     texts: dict[str, str], *, miniapp_base_url: str = ""
 ) -> Keyboard:
-    """Creator profile entry. Needs: btn_fill_profile_app/chat."""
+    """Creator profile entry for Telegram and MAX."""
     return _profile_registration_keyboard(
         texts,
         role="blogger",
@@ -375,7 +373,7 @@ def creator_filled_profile_inline_keyboard(
 def advertiser_start_keyboard(
     texts: dict[str, str], *, miniapp_base_url: str = ""
 ) -> Keyboard:
-    """Advertiser profile entry. Needs: btn_fill_profile_app/chat."""
+    """Advertiser profile entry for Telegram and MAX."""
     return _profile_registration_keyboard(
         texts,
         role="advertiser",

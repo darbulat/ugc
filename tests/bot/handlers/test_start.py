@@ -127,6 +127,50 @@ async def test_start_command_with_referral_code_saves_pending(
     )
     assert len(referral_service.save_calls) == 1
     assert referral_service.save_calls[0][1] == "ref_123"
+    user = await service.get_user("1", MessengerType.TELEGRAM)
+    assert user.registration_source == "telegram:referral"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ("src_creator_jobs", "src_creator_jobs"),
+        ("src_unlisted_private_value", "other"),
+        ("", "bot"),
+        ("oi_" + "a" * 32, "invite"),
+        ("oi_invalid", "other"),
+        ("blogger", "blogger"),
+        ("business", "business"),
+        ("manager", "manager"),
+        ("partner", "partner"),
+    ],
+)
+async def test_first_start_keeps_only_the_source(
+    user_repo,
+    messenger_client,
+    event_adapter,
+    config,
+    bot_texts_service,
+    payload,
+    expected,
+):
+    service = UserRoleService(user_repo=user_repo)
+    for arg in (payload, "src_site"):
+        await start_command(
+            FakeMessage(
+                text=f"/start {arg}".strip(), user=FakeUser(1, "test", "Alice")
+            ),
+            state=FakeFSMContext(state=None),
+            user_role_service=service,
+            referral_service=FakeReferralService(),
+            config=config,
+            bot_texts_service=bot_texts_service,
+            messenger_client=messenger_client,
+            event_adapter=event_adapter,
+        )
+        user = await service.get_user("1", MessengerType.TELEGRAM)
+        assert user.registration_source == f"telegram:{expected}"
 
 
 @pytest.mark.asyncio

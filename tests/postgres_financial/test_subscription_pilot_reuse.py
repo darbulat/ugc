@@ -29,6 +29,7 @@ def financial_pg_engine():
     with isolated_financial_database(
         os.environ["FINANCIAL_TEST_DATABASE_URL"],
         target_revision="0110_commercial_completion",
+        current_user_model=True,
     ) as engine:
         yield engine
 

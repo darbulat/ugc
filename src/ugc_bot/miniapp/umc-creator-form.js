@@ -81,12 +81,61 @@
     var generation = 0;
     var pending = false;
 
+    var audience = byId('blg-audience-geo');
+    var addCity = byId('blg-add-city');
+    function refreshCityChoice() {
+      if (!addCity) return;
+      var name = city.value.trim();
+      var places = audience.value.split(',').map(function (part) { return part.trim().toLowerCase(); }).filter(Boolean);
+      addCity.hidden = !name || pending || !!candidate || places.length >= 3 || places.includes(name.toLowerCase());
+      addCity.textContent = addCity.hidden ? '' : '+ ' + name;
+    }
+    if (addCity) {
+      addCity.onclick = function () {
+        refreshCityChoice();
+        if (addCity.hidden) return;
+        var current = audience.value.trim().replace(/,+$/, '');
+        audience.value = (current ? current + ', ' : '') + city.value.trim();
+        audience.dispatchEvent(new Event('input', {bubbles:true}));
+      };
+      audience.addEventListener('input', refreshCityChoice);
+    }
+
+    var price = byId('blg-price');
+    var options = byId('blg-price-options');
+    function refreshPrice() {
+      if (!options) return;
+      Array.from(options.children).forEach(function (button) {
+        button.setAttribute('aria-pressed', String(price.value === button.value));
+      });
+    }
+    function priceOptions(amounts, currency) {
+      if (!options || !Array.isArray(amounts)) return;
+      options.replaceChildren();
+      amounts.forEach(function (amount) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary';
+        button.value = String(amount);
+        button.textContent = amount + ' ' + currency;
+        button.onclick = function () {
+          price.value = button.value;
+          price.dispatchEvent(new Event('input', {bubbles:true}));
+        };
+        options.append(button);
+      });
+      refreshPrice();
+    }
+    if (options) price.addEventListener('input', refreshPrice);
+    function refreshChoices() { refreshCityChoice(); refreshPrice(); }
+
     function setMapStatus(message) {
       if (mapStatus) mapStatus.textContent = message ? text(message) : '';
     }
 
     function begin() {
       pending = true;
+      refreshCityChoice();
       confirm.disabled = true;
       return ++generation;
     }
@@ -94,6 +143,7 @@
     function finish(id) {
       if (id !== generation) return;
       pending = false;
+      refreshCityChoice();
       confirm.disabled = false;
       if (error.textContent === text('loading')) error.textContent = '';
     }
@@ -191,6 +241,7 @@
       candidate = null;
       confirm.hidden = true;
       finish(++generation);
+      refreshPrice();
       [region, country, latitude, longitude, search].forEach(function (field) {
         field.value = '';
       });
@@ -298,6 +349,7 @@
       longitude.value = String(candidate.lon);
       candidate = null;
       confirm.hidden = true;
+      refreshCityChoice();
       if (error.textContent === text('city_confirm_required')) error.textContent = '';
       showMap(false);
       toggle.focus();
@@ -306,6 +358,8 @@
 
     return {
       reset: reset,
+      priceOptions: priceOptions,
+      refreshChoices: refreshChoices,
       workCities: workCities, travelReady: travelReady, refreshTravel: refreshTravel,
       get pending() { return pending; },
       get needsConfirmation() { return !!candidate; }

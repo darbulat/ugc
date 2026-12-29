@@ -27,6 +27,7 @@ from ugc_bot.bot.telegram.handlers.advertiser_registration import (
     _choose_advertiser_role_impl,
 )
 from ugc_bot.bot.telegram.handlers.blogger_registration import (
+    BloggerRegistrationStates,
     _choose_creator_role_impl,
 )
 from ugc_bot.bot.telegram.handlers.keyboards import (
@@ -45,17 +46,25 @@ from ugc_bot.bot.telegram.handlers.keyboards import (
     role_inline_keyboard,
 )
 from ugc_bot.bot.telegram.handlers.manager_application import show_manager_entry
-from ugc_bot.bot.telegram.handlers.utils import resolve_messenger_dependencies
+from ugc_bot.bot.telegram.handlers.navigation import confirm_exit
+from ugc_bot.bot.telegram.handlers.utils import (
+    parse_user_id_from_state,
+    resolve_messenger_dependencies,
+)
 from ugc_bot.bot.telegram.navigation import NavigationClient
 from ugc_bot.bot.telegram.partner_entry import send_telegram_partner_entry
 from ugc_bot.config import AppConfig
 from ugc_bot.domain.entities import User
 from ugc_bot.domain.enums import UserStatus
+from ugc_bot.domain.registration_source import (
+    CAMPAIGNS,
+    START_DESTINATIONS,
+    start_source,
+)
 from ugc_bot.infrastructure.messenger.telegram.state import AiogramStateStore
 from ugc_bot.metrics.traffic import signal
 
 router = Router()
-START_DESTINATIONS = frozenset({"business", "blogger", "manager", "partner"})
 
 
 @router.message(Command("partner"))
@@ -161,6 +170,26 @@ async def app_miniapp_command(
     )
 
 
+async def _can_resume_creator(
+    incoming: IncomingMessage,
+    state: FSMContext,
+    roles: UserRoleService,
+    profiles: ProfileService,
+) -> bool:
+    """Only resume the current account's unsaved chat form."""
+    data = await state.get_data()
+    owner = await roles.get_user(
+        incoming.user.external_id, incoming.user.messenger_type
+    )
+    return (
+        owner is not None
+        and owner.status == UserStatus.ACTIVE
+        and parse_user_id_from_state(data) == owner.user_id
+        and data.get("user_country") == owner.country
+        and await profiles.get_blogger_profile(owner.user_id) is None
+    )
+
+
 @router.message(CommandStart())
 async def start_command(
     message: Message,
@@ -180,6 +209,7 @@ async def start_command(
     profile_service: ProfileService | None = None,
     partner_view_service=None,
     transaction_manager=None,
+    raw_state: str | None = None,
 ) -> None:
     """Open a website destination or the standard /start menu."""
     signal("telegram", "bot", "entry")
@@ -243,6 +273,26 @@ async def start_command(
     if (invite or destination) and (
         message.from_user is None or message.chat.id != message.from_user.id
     ):
+        return
+    # Register offer visits first. Keep other destinations on their own path.
+    if (
+        (not argument or destination == "blogger" or argument in CAMPAIGNS)
+        and raw_state in BloggerRegistrationStates
+        and raw_state != BloggerRegistrationStates.agreements.state
+        and incoming.chat_id == incoming.user.external_id
+        and profile_service is not None
+        and await _can_resume_creator(
+            incoming, state, user_role_service, profile_service
+        )
+    ):
+        await confirm_exit(
+            incoming,
+            state,
+            messenger_client,
+            bot_texts_service,
+            locale,
+            prompt="msg_resume_creator_form",
+        )
         return
     role_kb = role_inline_keyboard(
         texts, include_manager=manager_applications is not None
@@ -852,6 +902,7 @@ async def _start_command(
     )
     username = user.username if user else ""
 
+    referral_code = referral_service.parse_referral_code(incoming.text)
     user = await user_role_service.set_user(
         external_id=incoming.user.external_id,
         messenger_type=incoming.user.messenger_type,
@@ -859,13 +910,15 @@ async def _start_command(
         role_chosen=False,
         telegram_username=incoming.user.username,
         max_chat_id=max_chat_id,
+        registration_source=start_source(
+            incoming.text, referral=bool(referral_code)
+        ),
     )
     # Restore user who previously blocked and re-opened the bot
     if user.status == UserStatus.BOT_BLOCKED:
         user = await user_role_service.update_status(
             user.user_id, UserStatus.ACTIVE
         )
-    referral_code = referral_service.parse_referral_code(incoming.text)
     if referral_code:
         await referral_service.save_pending_referral(
             user.user_id, referral_code

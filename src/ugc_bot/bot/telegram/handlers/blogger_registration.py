@@ -4,7 +4,7 @@ import json
 import logging
 from datetime import date
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -29,7 +29,12 @@ from ugc_bot.application.services.geocoder import wkt_multipoint_from_lat_lon
 from ugc_bot.application.services.profile_service import ProfileService
 from ugc_bot.application.services.user_role_service import UserRoleService
 from ugc_bot.bot.creator_registration import (
+    GEO_PICK,
+    PRICE_PICK,
+    ask_audience_geo,
     resume_creator_registration,
+    save_audience_geo,
+    save_video_price,
     show_creator_agreements,
 )
 from ugc_bot.bot.telegram.filters import TextEqualsKey
@@ -76,12 +81,10 @@ from ugc_bot.bot.telegram.validators import (
     INSTAGRAM_URL_REGEX,
     VALIDATOR_ERR_KEYS,
     normalize_instagram_url,
-    validate_audience_geo,
     validate_birth_date,
     validate_city,
     validate_nickname,
     validate_phone,
-    validate_price,
     validate_topics,
 )
 from ugc_bot.config import AppConfig
@@ -1364,13 +1367,14 @@ async def handle_age(
     await state_store.update_data(
         audience_age_min=min_age, audience_age_max=max_age
     )
-    step_geo = await bot_texts_service.get("msg_step_ask_audience_geo", locale)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_geo,
-        keyboard=flow_keyboard_remove(),
+    await ask_audience_geo(
+        incoming.chat_id,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        BloggerRegistrationStates.audience_geo.state,
     )
-    await state_store.set_state(BloggerRegistrationStates.audience_geo.state)
 
 
 @router.callback_query(
@@ -1405,7 +1409,6 @@ async def handle_audience_age_callback(
     locale = user_locale
     btn_key = _AGE_CALLBACK_TO_BTN.get(data)
     label = await bot_texts_service.get(btn_key, locale) if btn_key else None
-    step_geo = await bot_texts_service.get("msg_step_ask_audience_geo", locale)
     await messenger_client.answer_callback(callback_id=incoming.callback_id)
     await _remove_inline_keyboard_from_callback(
         incoming, messenger_client, selected_label=label
@@ -1413,17 +1416,22 @@ async def handle_audience_age_callback(
     await state_store.update_data(
         audience_age_min=min_age, audience_age_max=max_age
     )
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_geo,
-        keyboard=flow_keyboard_remove(),
+    await ask_audience_geo(
+        incoming.chat_id,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        BloggerRegistrationStates.audience_geo.state,
     )
-    await state_store.set_state(BloggerRegistrationStates.audience_geo.state)
 
 
+@router.callback_query(
+    BloggerRegistrationStates.audience_geo, F.data.startswith(GEO_PICK)
+)
 @router.message(BloggerRegistrationStates.audience_geo)
 async def handle_geo(
-    message: Message,
+    message: Message | CallbackQuery,
     state: FSMContext,
     config: AppConfig,
     bot_texts_service: BotTextsService,
@@ -1431,52 +1439,39 @@ async def handle_geo(
     user_locale: str = "ru",
     messenger_client: MessengerClient | None = None,
     event_adapter: MessengerEventAdapter | None = None,
+    max_order_price: float | None = None,
 ) -> None:
     """Store audience geography (up to 3 cities)."""
     messenger_client, event_adapter = resolve_messenger_dependencies(
         message, messenger_client, event_adapter
     )
-    incoming = event_adapter.from_message(message)
+    incoming = (
+        event_adapter.from_callback(message)
+        if isinstance(message, CallbackQuery)
+        else event_adapter.from_message(message)
+    )
     state_store = AiogramStateStore(state)
     locale = user_locale
-    validator_texts = await bot_texts_service.get_many(
-        list(VALIDATOR_ERR_KEYS), locale
+    await save_audience_geo(
+        incoming,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        currency_symbol,
+        config.order.max_order_price
+        if max_order_price is None
+        else max_order_price,
+        BloggerRegistrationStates.price.state,
     )
-    err_geo = await bot_texts_service.get("err_geo_max_cities", locale)
-    step_price = (
-        await bot_texts_service.get("msg_step_ask_price", locale)
-    ).format(currency=currency_symbol)
-    geo = (incoming.text or "").strip()
-    err = validate_audience_geo(geo, texts=validator_texts)
-    if err is not None:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    cities = [c.strip() for c in geo.split(",") if c.strip()]
-    if len(cities) > 3:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err_geo,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    await state_store.update_data(audience_geo=geo)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_price,
-        keyboard=flow_keyboard_remove(),
-    )
-    await state_store.set_state(BloggerRegistrationStates.price.state)
 
 
+@router.callback_query(
+    BloggerRegistrationStates.price, F.data.startswith(PRICE_PICK)
+)
 @router.message(BloggerRegistrationStates.price)
 async def handle_price(
-    message: Message,
+    message: Message | CallbackQuery,
     state: FSMContext,
     config: AppConfig,
     bot_texts_service: BotTextsService,
@@ -1492,7 +1487,11 @@ async def handle_price(
     messenger_client, event_adapter = resolve_messenger_dependencies(
         message, messenger_client, event_adapter
     )
-    incoming = event_adapter.from_message(message)
+    incoming = (
+        event_adapter.from_callback(message)
+        if isinstance(message, CallbackQuery)
+        else event_adapter.from_message(message)
+    )
     state_store = AiogramStateStore(state)
     locale = user_locale
     if incoming.user and user_role_service:
@@ -1503,57 +1502,16 @@ async def handle_price(
         currency_symbol = await resolve_currency_symbol(
             user_obj, country_repo, currency_symbol
         )
-    validator_texts = await bot_texts_service.get_many(
-        list(VALIDATOR_ERR_KEYS), locale
+    await save_video_price(
+        incoming,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        currency_symbol,
+        max_order_price,
+        BloggerRegistrationStates.barter.state,
     )
-    err_price = await bot_texts_service.get("err_price_number", locale)
-    step_barter = await bot_texts_service.get("msg_step_ask_barter", locale)
-    barter_texts = await bot_texts_service.get_many(
-        ["btn_barter_yes", "btn_barter_no"], locale
-    )
-    raw = (incoming.text or "").replace(",", ".").strip()
-    try:
-        price = float(raw)
-    except ValueError:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err_price,
-        )
-        return
-
-    err = validate_price(
-        price, max_order_price, currency_symbol, texts=validator_texts
-    )
-    if err is not None:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    await state_store.update_data(price=price)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_barter,
-        keyboard=flow_inline_keyboard(
-            rows=[
-                [
-                    Button(
-                        text=barter_texts["btn_barter_yes"],
-                        callback_data=CALLBACK_BLOGGER_BARTER_Y,
-                    )
-                ],
-                [
-                    Button(
-                        text=barter_texts["btn_barter_no"],
-                        callback_data=CALLBACK_BLOGGER_BARTER_N,
-                    )
-                ],
-            ],
-        ),
-    )
-    await state_store.set_state(BloggerRegistrationStates.barter.state)
 
 
 @router.callback_query(

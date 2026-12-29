@@ -64,7 +64,7 @@
   <script src="/miniapp/umc-payout-state.js" defer></script>
   <script src="/miniapp/umc-shell.js" defer></script>
   <script src="/miniapp/umc-instagram-verification.js" defer></script>
-  <script src="/miniapp/umc-profile-drafts.js?v=work-cities" defer></script>
+  <script src="/miniapp/umc-profile-drafts.js?v=creator-options" defer></script>
   <script src="/miniapp/umc-payout-admin.js" defer></script>
   <script src="/miniapp/umc-payouts.js" defer></script>
   <script src="/miniapp/umc-collaborations.js" defer></script>
@@ -187,6 +187,7 @@
       </div>
       <label id="lbl-blg-audience-geo" for="blg-audience-geo">География аудитории *</label>
       <input type="text" id="blg-audience-geo" name="audience_geo" required placeholder="Например, Россия, Казань" aria-describedby="blg-geo-hint">
+      <button type="button" class="btn btn-secondary" id="blg-add-city" aria-controls="blg-audience-geo" hidden></button>
       <p id="blg-geo-hint" class="hint umc-field-hint"></p>
       <label id="lbl-blg-age-min" for="blg-age-min">Возраст аудитории (от)</label>
       <input type="number" id="blg-age-min" name="audience_age_min" value="18" min="1" aria-describedby="blg-age-hint">
@@ -199,8 +200,9 @@
         <option value="m">Мужская</option>
         <option value="f">Женская</option>
       </select>
-      <label id="lbl-blg-price" for="blg-price">Ориентир за 1 Reels (₽) *</label>
-      <input type="number" id="blg-price" name="price" required min="1" step="1" aria-describedby="blg-price-hint">
+      <label id="lbl-blg-price" for="blg-price">Цена за одно видео (₽) *</label>
+      <input type="number" id="blg-price" name="price" required min="1" step="0.01" aria-describedby="blg-price-hint">
+      <div id="blg-price-options" role="group" aria-labelledby="lbl-blg-price"></div>
       <p id="blg-price-hint" class="hint umc-field-hint"></p>
       <label id="lbl-blg-barter" for="blg-barter">Готов к бартеру</label>
       <select id="blg-barter" name="barter">
@@ -712,7 +714,7 @@
     <button type="button" class="btn btn-secondary" id="btn-publication-results-back" data-umc-back>Назад</button>
   </div>
   </main>
-  <script src="/miniapp/umc-creator-form.js?v=work-cities"></script>
+  <script src="/miniapp/umc-creator-form.js?v=creator-options"></script>
   <script>
     (function() {
       function _getWebApp() {
@@ -954,6 +956,7 @@
         set('blg-age-max', profile.audience_age_max);
         set('blg-audience-gender', profile.audience_gender);
         set('blg-price', profile.price);
+        bloggerLocation.refreshChoices?.();
         set('blg-barter', profile.barter ? 'true' : 'false');
         set('blg-work-format', profile.work_format);
         set('blg-blogger-gender', profile.blogger_gender);
@@ -1139,7 +1142,7 @@
           agree_checkbox_label: 'Я подтверждаю согласие с документами платформы',
           btn_map_pick: 'Выбрать на карте',
           btn_search: 'Найти',
-          price_label: "Ориентир за 1 Reels ({s}) *",
+          price_label: "Цена за одно видео ({s}) *",
           budget_label: 'Бюджет ({s}) *',
           months: ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'],
           // Advertiser form labels
@@ -1151,9 +1154,9 @@
           lbl_adv_activity: 'Чем занимается компания',
           ph_adv_name: 'Иван',
           // Blogger form labels
-          blg_geo_hint: "Укажите страну и город, где больше всего подписчиков. Если город не выделяется, достаточно страны.",
+          blg_geo_hint: "Где живёт большинство подписчиков? Можно указать только страну или несколько городов через запятую.",
           blg_age_hint: "Укажите основной возрастной диапазон по статистике всего аккаунта.",
-          blg_price_hint: "Стоимость создания одного короткого ролика. Размещение и итоговую цену согласуете в заказе.",
+          blg_price_hint: "Выберите сумму или введите свою. Укажите цену за съёмку без размещения.",
           blg_instagram_error: "Введите @ник или ссылку на профиль Instagram.",
           city_confirm: "Подтвердить город",
           city_confirm_required: "Подтвердите найденный город.",
@@ -1293,7 +1296,7 @@
           agree_checkbox_label: 'I confirm agreement with platform documents',
           btn_map_pick: 'Pick on map',
           btn_search: 'Search',
-          price_label: "Estimated rate for 1 Reel ({s}) *",
+          price_label: "Price per video ({s}) *",
           budget_label: 'Budget ({s}) *',
           months: ['January','February','March','April','May','June','July','August','September','October','November','December'],
           // Advertiser form labels
@@ -1307,7 +1310,7 @@
           // Blogger form labels
           blg_geo_hint: "Enter the country and city where most followers live. The country is enough if no city stands out.",
           blg_age_hint: "Enter the main age range from the statistics for your whole account.",
-          blg_price_hint: "The cost of creating one short video. Agree on posting and the final price for each order.",
+          blg_price_hint: "Choose an amount or enter your own rate for creating one video without posting.",
           blg_instagram_error: "Enter an @username or an Instagram profile link.",
           city_confirm: "Confirm city",
           city_confirm_required: "Confirm the city found.",
@@ -1447,7 +1450,7 @@
           agree_checkbox_label: 'Платформа құжаттарымен келісімді растаймын',
           btn_map_pick: 'Картадан таңдау',
           btn_search: 'Іздеу',
-          price_label: "1 Reels үшін шамамен баға ({s}) *",
+          price_label: "Бір видеоның бағасы ({s}) *",
           budget_label: 'Бюджет ({s}) *',
           months: ['Қаңтар','Ақпан','Наурыз','Сәуір','Мамыр','Маусым','Шілде','Тамыз','Қыркүйек','Қазан','Қараша','Желтоқсан'],
           lbl_adv_name: 'Аты-жөні / сізге қалай жүгіну керек',
@@ -1459,7 +1462,7 @@
           ph_adv_name: 'Иван',
           blg_geo_hint: "Жазылушылар ең көп ел мен қаланы көрсетіңіз. Бір қала ерекшеленбесе, елді көрсету жеткілікті.",
           blg_age_hint: "Бүкіл аккаунт статистикасындағы негізгі жас аралығын көрсетіңіз.",
-          blg_price_hint: "Бір қысқа бейне жасау құны. Жариялау мен соңғы бағаны тапсырыс бойынша келісесіз.",
+          blg_price_hint: "Бір видеоны жарияламай түсіру бағасын таңдаңыз немесе өз бағаңызды енгізіңіз.",
           blg_instagram_error: "@атты немесе Instagram профиліне сілтемені енгізіңіз.",
           city_confirm: "Қаланы растау",
           city_confirm_required: "Табылған қаланы растаңыз.",
@@ -1594,7 +1597,7 @@
           agree_checkbox_label: 'Я пацвярджаю згоду з дакументамі платформы',
           btn_map_pick: 'Выбраць на карце',
           btn_search: 'Знайсці',
-          price_label: "Арыенцір за 1 Reels ({s}) *",
+          price_label: "Цана за адно відэа ({s}) *",
           budget_label: 'Бюджэт ({s}) *',
           months: ['Студзень','Люты','Сакавік','Красавік','Май','Чэрвень','Ліпень','Жнівень','Верасень','Кастрычнік','Лістапад','Снежань'],
           lbl_adv_name: 'Імя / як да вас зварочвацца',
@@ -1606,7 +1609,7 @@
           ph_adv_name: 'Іван',
           blg_geo_hint: "Укажыце краіну і горад, дзе найбольш падпісчыкаў. Калі горад не вылучаецца, дастаткова краіны.",
           blg_age_hint: "Укажыце асноўны ўзроставы дыяпазон са статыстыкі ўсяго акаўнта.",
-          blg_price_hint: "Кошт стварэння аднаго кароткага відэа. Размяшчэнне і канчатковую цану ўзгадніце па заказе.",
+          blg_price_hint: "Выберыце суму або ўвядзіце сваю цану за стварэнне відэа без публікацыі.",
           blg_instagram_error: "Увядзіце @нік або спасылку на профіль Instagram.",
           city_confirm: "Пацвердзіць горад",
           city_confirm_required: "Пацвердзіце знойдзены горад.",
@@ -1741,7 +1744,7 @@
           agree_checkbox_label: 'Platforma hujjatlariga rozi ekanligimni tasdiqlayman',
           btn_map_pick: 'Xaritadan tanlash',
           btn_search: 'Qidirish',
-          price_label: "1 Reels uchun taxminiy narx ({s}) *",
+          price_label: "Bitta video narxi ({s}) *",
           budget_label: 'Byudjet ({s}) *',
           months: ['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentabr','Oktabr','Noyabr','Dekabr'],
           lbl_adv_name: 'Ism / sizga qanday murojaat qilish',
@@ -1753,7 +1756,7 @@
           ph_adv_name: 'Ivan',
           blg_geo_hint: "Obunachilar eng ko‘p bo‘lgan mamlakat va shaharni kiriting. Shahar ajralib turmasa, mamlakat yetarli.",
           blg_age_hint: "Butun akkaunt statistikasidagi asosiy yosh oralig‘ini kiriting.",
-          blg_price_hint: "Bitta qisqa video yaratish narxi. Joylashtirish va yakuniy narxni buyurtma bo‘yicha kelishasiz.",
+          blg_price_hint: "Bitta videoni joylashtirmasdan tayyorlash narxini tanlang yoki o‘z narxingizni kiriting.",
           blg_instagram_error: "@nomni yoki Instagram profiliga havolani kiriting.",
           city_confirm: "Shaharni tasdiqlash",
           city_confirm_required: "Topilgan shaharni tasdiqlang.",
@@ -3545,6 +3548,7 @@
           if (el) el.textContent = tx(l.key).replace('{s}', s);
         });
         window._currencySymbol = rawSymbol;
+        bloggerLocation.priceOptions?.((window._config || {}).creator_price_options, rawSymbol);
       }
 
       function fmtPrice(price, symbol) {
@@ -3661,6 +3665,7 @@
         });
       }
       var profileForms = {
+        refreshChoices: bloggerLocation.refreshChoices,
         isVerified: function() { try { assertVerifiedMe(); return !!(window._me || {}).user_id; } catch (_) { return false; } },
         clear: function(role) {
           document.getElementById('form-' + role).reset();

@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import Session
 
 from ugc_bot.admin.dashboard_service import (
     AdminDashboardService,
@@ -22,8 +23,11 @@ from ugc_bot.domain.enums import (
     OrderStatus,
     UserStatus,
 )
+from ugc_bot.infrastructure.db.admin_markers import set_service_account
+from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.messenger_attribution import OFFER_CHANNELS
 from ugc_bot.infrastructure.db.models import (
+    AdvertiserProfileModel,
     AuditLogModel,
     BloggerProfileModel,
     InteractionModel,
@@ -58,6 +62,13 @@ async def test_creator_base_counts_follow_the_same_segments_as_directory(
                 dict(
                     user_id=uid,
                     username=f"Creator {index}",
+                    registration_source=(
+                        None
+                        if uid == advertiser
+                        else "max:src_site"
+                        if uid == max_only
+                        else "telegram:src_creator_jobs"
+                    ),
                     telegram_id=tg,
                     max_id=mx,
                     status=status,
@@ -83,6 +94,28 @@ async def test_creator_base_counts_follow_the_same_segments_as_directory(
                         (deleted, "1006", None, UserStatus.DELETED),
                     )
                 )
+            ],
+        )
+        db.execute(
+            insert(AdvertiserProfileModel).values(user_id=both, contact="demo")
+        )
+        db.execute(
+            insert(APPLICATIONS),
+            [
+                dict(
+                    user_id=both,
+                    state="submitted",
+                    answers={},
+                    updated_at=now,
+                    submitted_at=now,
+                ),
+                dict(
+                    user_id=pending,
+                    state="draft",
+                    answers={},
+                    updated_at=now,
+                    submitted_at=None,
+                ),
             ],
         )
         db.execute(
@@ -248,6 +281,33 @@ async def test_creator_base_counts_follow_the_same_segments_as_directory(
             max_only, MessengerType.TELEGRAM, now, session=None
         )
         counts = await service.get_creator_base("30d")
+        sources = counts.pop("sources")
+        assert sources == [
+            dict(
+                label="Telegram · src_creator_jobs",
+                accounts=3,
+                profiles=3,
+                registered=1,
+                advertisers=1,
+                managers=1,
+            ),
+            dict(
+                label="MAX · src_site",
+                accounts=1,
+                profiles=1,
+                registered=1,
+                advertisers=0,
+                managers=0,
+            ),
+            dict(
+                label="Источник неизвестен",
+                accounts=1,
+                profiles=0,
+                registered=0,
+                advertisers=0,
+                managers=0,
+            ),
+        ]
         assert counts == {
             "profiles": 5,
             "registered": 3,
@@ -393,5 +453,15 @@ async def test_creator_base_counts_follow_the_same_segments_as_directory(
                 )
             )
         assert repeated == saved
+        with Session(financial_pg_engine) as session, session.begin():
+            assert set_service_account(session, pending, True)
+        marked = await service.get_creator_base("30d")
+        assert marked["funnel_accounts"] == 5
+        assert {row["label"]: row["accounts"] for row in marked["sources"]} == {
+            "Telegram · src_creator_jobs": 2,
+            "MAX · src_site": 1,
+            "Служебные аккаунты": 1,
+            "Источник неизвестен": 1,
+        }
     finally:
         await engine.dispose()

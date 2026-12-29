@@ -307,6 +307,53 @@ def test_profile_can_be_submitted_from_registration(
 
 
 @pytest.mark.parametrize("platform", ["telegram", "max"])
+def test_creator_quick_choices_are_optional_and_resume(page, platform):
+    page.set_viewport_size({"width": 360, "height": 760})
+    network = MiniAppNetwork()
+    errors = open_registration(page, network, platform, "blogger")
+    add = page.locator("#blg-add-city")
+    audience = page.locator("#blg-audience-geo")
+    price = page.locator("#blg-price")
+    options = page.locator("#blg-price-options button")
+    expect(add).to_be_hidden()
+    expect(options).to_have_text(["500 ₽", "1000 ₽", "2000 ₽"])
+    expect(price).to_have_value("")
+    page.locator("#btn-blogger-city-map").click()
+    page.locator("#blg-city-search").fill("Synthetic city")
+    page.locator("#blg-city-search").press("Enter")
+    expect(page.locator("#blg-city")).to_have_value("Synthetic city")
+    expect(add).to_be_hidden()
+    page.locator("#btn-blogger-city-confirm").click()
+    expect(audience).to_have_value("")
+    audience.fill("Россия")
+    add.click()
+    expect(audience).to_have_value("Россия, Synthetic city")
+    expect(add).to_be_hidden()
+    options.nth(1).click()
+    expect(price).to_have_value("1000")
+    expect(options.nth(1)).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate("document.body.scrollWidth <= window.innerWidth")
+    page.reload()
+    if platform == "max":
+        page.locator('[data-role="blogger"]').click()
+    page.locator('[data-profile-draft="blogger"]').get_by_role(
+        "button", name="Продолжить заполнение", exact=True
+    ).click()
+    expect(options.nth(1)).to_have_attribute("aria-pressed", "true")
+    expect(audience).to_have_value("Россия, Synthetic city")
+    audience.fill("Омск, Томск, Казань")
+    expect(add).to_be_hidden()
+    price.fill("1735.50")
+    expect(options.nth(1)).to_have_attribute("aria-pressed", "false")
+    expect(price).to_have_value("1735.50")
+    assert price.evaluate("field => field.checkValidity()")
+    assert not any(
+        path.startswith("/register/") for path, _ in network.requests
+    )
+    assert not errors
+
+
+@pytest.mark.parametrize("platform", ["telegram", "max"])
 def test_map_loads_only_on_open_and_waits_for_css(page, platform):
     network = MapNetwork()
     network.hold_css = True

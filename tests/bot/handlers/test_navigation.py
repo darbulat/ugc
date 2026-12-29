@@ -162,6 +162,147 @@ def action(message, prefix):
     )
 
 
+async def start_creator_chat(chat):
+    await chat.send("/start")
+    await chat.send(callback="role:creator")
+    await chat.send(callback="creator:create")
+    assert await chat.state.get_state() == "BloggerRegistrationStates:phone"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/start",
+        "/start blogger",
+        "/start src_site",
+        "/start offer_test",
+        "/start author_test",
+    ],
+)
+async def test_restart_continues_creator_chat_draft(chat, command, monkeypatch):
+    open_link = AsyncMock(return_value=True)
+    monkeypatch.setattr("ugc_bot.bot.offer_links.open_link", open_link)
+    await start_creator_chat(chat)
+    await chat.send("+12025550123")
+    assert await chat.state.get_state() == "BloggerRegistrationStates:name"
+    before = await chat.state.get_data()
+    prompt = (await chat.send(command))[-1]
+    assert open_link.await_count == int(command.endswith("_test"))
+    assert action(prompt, "nav:exit:")
+    assert prompt.text == DEFAULT_TEXTS["ru"]["msg_resume_creator_form"]
+    assert before["phone"] not in prompt.text
+    await chat.send(callback=action(prompt, "nav:continue:"))
+    assert await chat.state.get_state() == "BloggerRegistrationStates:name"
+    assert (await chat.state.get_data())["phone"] == before["phone"]
+    await chat.send("Анна")
+    assert await chat.state.get_state() == "BloggerRegistrationStates:instagram"
+    assert (await chat.state.get_data())["nickname"] == "Анна"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("manual", [False, True])
+async def test_creator_geo_and_price_choices(chat, manual):
+    await start_creator_chat(chat)
+    await chat.state.update_data(city="Казань")
+    await chat.state.set_state("BloggerRegistrationStates:audience_age")
+    geo = (await chat.send(callback="blogger:age:18_24"))[-1]
+    assert buttons(geo)[0].text == "Казань"
+    assert "audience_geo" not in await chat.state.get_data()
+    if manual:
+        await chat.send(", ,")
+        assert "audience_geo" not in await chat.state.get_data()
+        await chat.send("Москва, Омск, Сочи, Казань")
+        assert (
+            await chat.state.get_state()
+            == "BloggerRegistrationStates:audience_geo"
+        )
+        price = (await chat.send("Москва, Уфа"))[-1]
+    else:
+        price = (await chat.send(callback=action(geo, "blogger:geo:")))[-1]
+    data = await chat.state.get_data()
+    assert data["audience_geo"] == ("Москва, Уфа" if manual else "Казань")
+    assert data["city"] == "Казань" and "price" not in data
+    amounts = buttons(price)[:3]
+    assert [b.text for b in amounts] == ["500 ₽", "1000 ₽", "2000 ₽"]
+    await chat.send(callback="blogger:price:expired:500")
+    await chat.send(callback=amounts[0].callback_data.replace(":500", ":999"))
+    assert "price" not in await chat.state.get_data()
+    if manual:
+        await chat.send("NaN")
+        assert await chat.state.get_state() == "BloggerRegistrationStates:price"
+        await chat.send("1 750,50")
+    else:
+        prompt = (await chat.send("/start"))[-1]
+        await chat.send(callback=action(prompt, "nav:continue:"))
+        await chat.send(callback=amounts[1].callback_data)
+    await chat.send(callback=amounts[0].callback_data)
+    assert await chat.state.get_state() == "BloggerRegistrationStates:barter"
+    assert (await chat.state.get_data())["price"] == (
+        1750.5 if manual else 1000
+    )
+
+
+@pytest.mark.asyncio
+async def test_restart_keeps_original_inline_question_usable(chat):
+    await start_creator_chat(chat)
+    await chat.state.set_state("BloggerRegistrationStates:price")
+    question = (await chat.send("1500"))[-1]
+    prompt = (await chat.send("/start"))[-1]
+    await chat.send(callback=action(prompt, "nav:continue:"))
+    await chat.send(callback=action(question, "blogger:barter:Y"))
+    await chat.send(callback=action(prompt, "nav:exit:"))
+    assert (
+        await chat.state.get_state() == "BloggerRegistrationStates:work_format"
+    )
+    data = await chat.state.get_data()
+    assert data["price"] == 1500 and data["barter"] is True
+
+
+@pytest.mark.asyncio
+async def test_restart_confirm_exit_and_ignore_stale_exit(chat):
+    await start_creator_chat(chat)
+    first = (await chat.send("/start"))[-1]
+    second = (await chat.send("/start"))[-1]
+    await chat.send(callback=action(first, "nav:exit:"))
+    assert await chat.state.get_state() == "BloggerRegistrationStates:phone"
+    main = (await chat.send(callback=action(second, "nav:exit:")))[-1]
+    assert await chat.state.get_state() is None
+    assert await chat.state.get_data() == {}
+    assert action(main, "role:advertiser")
+    assert action(main, "mgr:open")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["saved", "different_user", "changed_country", "business"]
+)
+async def test_restart_skips_unusable_or_unrelated_draft(
+    chat, blogger_repo, reason
+):
+    await start_creator_chat(chat)
+    if reason == "saved":
+        await create_test_blogger_profile(
+            blogger_repo, (await chat.state.get_data())["user_id"]
+        )
+    elif reason == "different_user":
+        await chat.state.update_data(
+            user_id="00000000-0000-0000-0000-000000000001"
+        )
+    elif reason == "changed_country":
+        await chat.state.update_data(user_country="kz")
+    command = "/start business" if reason == "business" else "/start"
+    message = (await chat.send(command))[-1]
+    assert await chat.state.get_state() is None
+    if reason == "business":
+        assert any(
+            b.web_app and b.web_app.url.endswith("view=register-advertiser")
+            for b in buttons(message)
+        )
+    else:
+        assert action(message, "role:creator")
+
+
 @pytest.mark.asyncio
 async def test_visible_home_from_chat_form_preserves_answers_until_exit(chat):
     main = (await chat.send("/start"))[-1]

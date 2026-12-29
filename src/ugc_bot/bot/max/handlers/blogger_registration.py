@@ -25,7 +25,12 @@ from ugc_bot.application.services.user_role_service import (
     _extract_instagram_username,
 )
 from ugc_bot.bot.creator_registration import (
+    GEO_PICK,
+    PRICE_PICK,
+    ask_audience_geo,
     resume_creator_registration,
+    save_audience_geo,
+    save_video_price,
     show_creator_agreements,
 )
 from ugc_bot.bot.max.miniapp import open_registration_if_needed
@@ -72,11 +77,9 @@ from ugc_bot.bot.telegram.validators import (
     INSTAGRAM_URL_REGEX,
     VALIDATOR_ERR_KEYS,
     normalize_instagram_url,
-    validate_audience_geo,
     validate_birth_date,
     validate_city,
     validate_phone,
-    validate_price,
     validate_topics,
 )
 from ugc_bot.config import AppConfig
@@ -940,118 +943,62 @@ async def handle_audience_age_callback(
     await state_store.update_data(
         audience_age_min=min_age, audience_age_max=max_age
     )
-    step_geo = await bot_texts_service.get("msg_step_ask_audience_geo", locale)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_geo,
-        keyboard=flow_keyboard_remove(),
+    await ask_audience_geo(
+        incoming.chat_id,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        STATE_BLOG_AUDIENCE_GEO,
     )
-    await state_store.set_state(STATE_BLOG_AUDIENCE_GEO)
 
 
-@router.message_in_state(STATE_BLOG_AUDIENCE_GEO)
-async def handle_audience_geo(incoming: IncomingMessage, deps: dict) -> None:
+async def handle_audience_geo(
+    incoming: IncomingMessage | IncomingCallback, deps: dict
+) -> None:
     """Store audience geography (up to 3 cities) and ask for price."""
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )
-    validator_texts = await bot_texts_service.get_many(
-        list(VALIDATOR_ERR_KEYS), locale
+    await save_audience_geo(
+        incoming,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        deps.get("currency_symbol", ""),
+        deps.get("max_order_price", 999999.0),
+        STATE_BLOG_PRICE,
     )
-    err_geo = await bot_texts_service.get("err_geo_max_cities", locale)
-    currency_symbol: str = deps.get("currency_symbol", "")
-    step_price = (
-        await bot_texts_service.get("msg_step_ask_price", locale)
-    ).format(currency=currency_symbol)
-
-    geo = (incoming.text or "").strip()
-    err = validate_audience_geo(geo, texts=validator_texts)
-    if err is not None:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    cities = [c.strip() for c in geo.split(",") if c.strip()]
-    if len(cities) > 3:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err_geo,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    await state_store.update_data(audience_geo=geo)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_price,
-        keyboard=flow_keyboard_remove(),
-    )
-    await state_store.set_state(STATE_BLOG_PRICE)
 
 
-@router.message_in_state(STATE_BLOG_PRICE)
-async def handle_price(incoming: IncomingMessage, deps: dict) -> None:
+async def handle_price(
+    incoming: IncomingMessage | IncomingCallback, deps: dict
+) -> None:
     """Store price and ask for barter preference."""
     messenger_client, state_store, bot_texts_service, locale = _get_services(
         deps
     )
-    max_order_price: float = deps.get("max_order_price", 999999.0)
-    currency_symbol: str = deps.get("currency_symbol", "")
-    validator_texts = await bot_texts_service.get_many(
-        list(VALIDATOR_ERR_KEYS), locale
-    )
-    err_price = await bot_texts_service.get("err_price_number", locale)
-    step_barter = await bot_texts_service.get("msg_step_ask_barter", locale)
-    barter_texts = await bot_texts_service.get_many(
-        ["btn_barter_yes", "btn_barter_no"], locale
+    await save_video_price(
+        incoming,
+        state_store,
+        messenger_client,
+        bot_texts_service,
+        locale,
+        deps.get("currency_symbol", ""),
+        deps.get("max_order_price", 999999.0),
+        STATE_BLOG_BARTER,
     )
 
-    raw = (incoming.text or "").replace(",", ".").strip()
-    try:
-        price = float(raw)
-    except ValueError:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err_price,
-        )
-        return
 
-    err = validate_price(
-        price, max_order_price, currency_symbol, texts=validator_texts
-    )
-    if err is not None:
-        await messenger_client.send_text(
-            chat_id=incoming.chat_id,
-            text=err,
-            keyboard=flow_keyboard_remove(),
-        )
-        return
-
-    await state_store.update_data(price=price)
-    await messenger_client.send_text(
-        chat_id=incoming.chat_id,
-        text=step_barter,
-        keyboard=flow_inline_keyboard(
-            rows=[
-                [
-                    Button(
-                        text=barter_texts["btn_barter_yes"],
-                        callback_data=CALLBACK_BLOGGER_BARTER_Y,
-                    )
-                ],
-                [
-                    Button(
-                        text=barter_texts["btn_barter_no"],
-                        callback_data=CALLBACK_BLOGGER_BARTER_N,
-                    )
-                ],
-            ],
-        ),
-    )
-    await state_store.set_state(STATE_BLOG_BARTER)
+router.message_in_state(STATE_BLOG_AUDIENCE_GEO)(handle_audience_geo)
+router.callback_in_state(
+    STATE_BLOG_AUDIENCE_GEO, lambda c: (c.data or "").startswith(GEO_PICK)
+)(handle_audience_geo)
+router.message_in_state(STATE_BLOG_PRICE)(handle_price)
+router.callback_in_state(
+    STATE_BLOG_PRICE, lambda c: (c.data or "").startswith(PRICE_PICK)
+)(handle_price)
 
 
 @router.callback_in_state(

@@ -196,6 +196,7 @@ async def test_parent_payout_hashes_receipts_and_ciphertext_are_preserved(
     with isolated_financial_database(
         os.environ["FINANCIAL_TEST_DATABASE_URL"],
         target_revision="campaign_drafts_v1",
+        current_user_model=True,
     ) as engine:
         with Session(engine) as db, db.begin():
             db.add_all(

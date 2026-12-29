@@ -118,6 +118,25 @@ async def test_start_handler_sends_welcome():
     """/start sends welcome message."""
     deps = _deps()
     await router.route_message(_incoming_msg("/start"), deps)
+    assert (
+        deps["user_role_service"].set_user.await_args.kwargs[
+            "registration_source"
+        ]
+        == "bot"
+    )
+    deps["messenger_client"].send_text.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_start_handler_records_campaign():
+    deps = _deps()
+    await router.route_message(_incoming_msg("/start src_bloggers_ru"), deps)
+    assert (
+        deps["user_role_service"].set_user.await_args.kwargs[
+            "registration_source"
+        ]
+        == "src_bloggers_ru"
+    )
     deps["messenger_client"].send_text.assert_called()
 
 

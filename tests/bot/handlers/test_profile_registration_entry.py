@@ -32,6 +32,17 @@ ROLES = [
 
 
 @pytest.mark.parametrize("locale", DEFAULT_TEXTS)
+def test_creator_intro_sets_expectations_before_signup(locale):
+    texts = DEFAULT_TEXTS[locale]
+    intro = texts["msg_creator_intro"]
+    assert "Instagram" in intro
+    assert "3" in intro
+    app = texts["btn_fill_profile_app"].strip()
+    chat = texts["btn_fill_profile_chat"].strip()
+    assert app and chat and app != chat
+
+
+@pytest.mark.parametrize("locale", DEFAULT_TEXTS)
 @pytest.mark.parametrize("role,builder,chat_callback", ROLES)
 def test_role_buttons_open_app_form_or_existing_chat_flow(
     locale, role, builder, chat_callback
@@ -114,7 +125,10 @@ async def test_role_handler_offers_app_and_chat_still_starts_registration(
         messenger_client=messenger_client,
         event_adapter=event_adapter,
     )
-    keyboard = messenger_client.sent_text[-1]["keyboard"]
+    entry = messenger_client.sent_text[-1]
+    key = "msg_creator_intro" if role == "blogger" else "msg_advertiser_intro"
+    assert entry["text"] == DEFAULT_TEXTS["ru"][key]
+    keyboard = entry["keyboard"]
     assert len(keyboard.rows) == 2
     assert keyboard.rows[0][0].web_app_url.endswith(f"?view=register-{role}")
     chat = keyboard.rows[1][0]

@@ -115,6 +115,10 @@ async def test_migration_protects_old_drafts_and_saved_history_limits_sends(
                     "ugc_bot.infrastructure.db.migrations.versions.0162_offer_links"
                 )
                 links.upgrade()
+                # Current funnel also groups accounts by their first entry.
+                import_module(
+                    "ugc_bot.infrastructure.db.migrations.versions.0174_registration_source"
+                ).upgrade()
             assert set(db.scalars(sa.select(REMINDERS.c.user_id))) == {
                 one,
                 two,

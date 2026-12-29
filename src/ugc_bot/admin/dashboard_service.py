@@ -682,7 +682,9 @@ class AdminDashboardService:
             for row in rows
         ]
 
-    async def get_creator_base(self, period: str) -> dict[str, int]:
+    async def get_creator_base(
+        self, period: str
+    ) -> dict[str, int | list[dict]]:
         async with self._session_factory() as session:
             return await creator_base_counts(session, period, self._timezone)
 

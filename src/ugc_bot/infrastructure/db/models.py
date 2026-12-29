@@ -209,6 +209,9 @@ class UserModel(Base):
     language: Mapped[Optional[str]] = mapped_column(
         String(10), nullable=True, default=None
     )
+    registration_source: Mapped[Optional[str]] = mapped_column(
+        String(48), nullable=True
+    )
 
 
 class BloggerProfileModel(Base):

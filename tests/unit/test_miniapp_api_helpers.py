@@ -1,6 +1,6 @@
 """Tests for miniapp API helper functions."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from ugc_bot.miniapp.api import (
     RegisterAdvertiserRequest,
     RegisterBloggerRequest,
+    _ensure_user_and_get_id,
     _get_external_id,
     _get_username_from_init_data,
     _parse_birth_date_optional,
@@ -23,6 +24,30 @@ def _make_request(bot_token: str = "test_token") -> MagicMock:
     request = MagicMock()
     request.app.state.config = config
     return request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [("src_vk", "src_vk"), ("work-private", "miniapp"), ("", "miniapp")],
+)
+async def test_new_miniapp_account_uses_only_known_init_data_tags(
+    platform, tag, expected
+):
+    request = _make_request()
+    roles = AsyncMock()
+    request.app.state.dispatcher = {"user_role_service": roles}
+    roles.get_user.side_effect = [
+        None,
+        MagicMock(user_id="created", country="ru"),
+    ]
+    with patch("ugc_bot.miniapp.api._get_external_id", return_value="42"):
+        result = await _ensure_user_and_get_id(
+            request, f"start_param={tag}", platform=platform
+        )
+    assert result == "created"
+    assert roles.set_user.await_args.kwargs["registration_source"] == expected
 
 
 class TestGetExternalIdHelper:
@@ -460,6 +485,7 @@ class TestConfigEndpointCountries:
 
         order_cfg = MagicMock()
         order_cfg.get_allowed_blogger_counts_set.return_value = {1, 3, 5}
+        order_cfg.max_order_price = 1500
 
         cfg = MagicMock()
         cfg.order = order_cfg
@@ -488,6 +514,7 @@ class TestConfigEndpointCountries:
             new=AsyncMock(return_value=uuid4()),
         ):
             result = await config_endpoint(request, body)
+        assert result.creator_price_options == [500, 1000]
 
         assert len(result.countries) == 1
         assert result.countries[0]["code"] == "ru"

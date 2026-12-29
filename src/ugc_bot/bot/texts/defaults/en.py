@@ -28,8 +28,8 @@ EN: dict[str, str] = {
     "btn_my_orders": "📂 My orders",
     "btn_change_role": "Change role",
     "btn_create_profile": "Create profile",
-    "btn_fill_profile_app": "Fill out profile in app",
-    "btn_fill_profile_chat": "Fill out profile in chat",
+    "btn_fill_profile_app": "Fill out in the app",
+    "btn_fill_profile_chat": "Fill out in chat",
     "btn_partner_program": "Partner program",
     "btn_advertiser_start": "Start",
     "btn_create_order": "➕ Create order",
@@ -461,9 +461,8 @@ EN: dict[str, str] = {
         "Let's create your profile so you can place orders."
     ),
     "msg_creator_intro": (
-        "You're a UGC creator. Brands look for creators here — a complete "
-        "profile helps you get matched and receive relevant orders.\n\n"
-        "Fill in your profile in a few minutes and you're in."
+        "To receive offers from brands, fill out the form and verify your "
+        "Instagram account.\n\nThe form takes about 3 minutes."
     ),
     "msg_step_ask_name": "What's your name?\n\nStep 1 of 12",
     "msg_step_ask_instagram": "Send link in format instagram.com/name\n\nStep 2 of 12",
@@ -486,11 +485,12 @@ EN: dict[str, str] = {
     ),
     "msg_step_ask_audience_age": "Main age of your audience?\n\nStep 8 of 12",
     "msg_step_ask_audience_geo": (
-        "Which cities is your audience in? Up to 3 cities, comma-separated\n\nStep 9 of 12"
+        "Where does your audience live? "
+        "Choose a city or enter up to three cities separated by commas.\n\nStep 9 of 12"
     ),
     "msg_step_ask_price": (
-        "Brands filter by budget — your price speeds up deals. "
-        "Price for one UGC video ({currency})? E.g. 500, 1000, 2000\n\nStep 10 of 12"
+        "How much do you charge for one video without posting? "
+        "Choose an amount or enter your own ({currency}).\n\nStep 10 of 12"
     ),
     "msg_step_ask_barter": (
         "Many orders are barter — «Yes» increases offers. "

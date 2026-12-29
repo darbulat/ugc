@@ -167,6 +167,16 @@ input[readonly] { cursor: pointer; }
 .btn-secondary { margin-top: var(--space-8); background: var(--card); color: var(--ink); border-color: var(--line-strong); }
 .btn-secondary:hover { background: var(--card); border-color: var(--ink); }
 form .btn-secondary { background: var(--bg); }
+#blg-price-options { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+#blg-price-options .btn, #blg-add-city {
+  width: auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  overflow-wrap: anywhere;
+}
+#blg-price-options .btn { flex: 1 1 auto; }
+#blg-price-options .btn[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); }
 .btn[aria-busy="true"]::after { content: ""; width: 12px; height: 12px; margin-left: 10px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: umc-spin 900ms linear infinite; }
 .umc-native-action, .umc-native-back { display: none !important; }
 .error, .success { margin-top: var(--space-12); font-size: 14px; line-height: 1.5; }

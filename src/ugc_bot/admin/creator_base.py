@@ -20,16 +20,20 @@ from ugc_bot.domain.enums import (
     OrderStatus,
     UserStatus,
 )
+from ugc_bot.domain.registration_source import source_label
+from ugc_bot.infrastructure.db.admin_markers import is_service_account
 from ugc_bot.infrastructure.db.collaboration_models import CollaborationModel
 from ugc_bot.infrastructure.db.creator_reminders import (
     REMINDERS,
     archived_registration,
 )
+from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.messenger_attribution import (
     OFFER_CHANNELS,
     REGISTRATION_CHANNELS,
 )
 from ugc_bot.infrastructure.db.models import (
+    AdvertiserProfileModel,
     BloggerProfileModel,
     InteractionModel,
     OfferDispatchModel,
@@ -427,7 +431,7 @@ def _new_accounts(
 
 async def creator_base_counts(
     db: AsyncSession, period: str, timezone: ZoneInfo
-) -> dict[str, int]:
+) -> dict[str, int | list[dict]]:
     normalized = normalize_creator_period(period)
     # Availability is shared by six counters. Materialize its two values once
     # per creator instead of repeating the correlated history lookups.
@@ -473,12 +477,22 @@ async def creator_base_counts(
         .join(availability, availability.c.user_id == UserModel.user_id)
         .where(UserModel.status != UserStatus.DELETED)
     )
+    # All three joins are one-to-one on user_id. Keep service accounts in
+    # the existing totals, but separate them from real acquisition channels.
+    source = case(
+        (is_service_account(UserModel.user_id), "service"),
+        else_=UserModel.registration_source,
+    ).label("source")
+    stages = _registration_stages()
     funnel = await db.execute(
         select(
+            source,
+            func.count(AdvertiserProfileModel.user_id).label("advertisers"),
+            func.count(APPLICATIONS.c.submitted_at).label("managers"),
             func.count().label("funnel_accounts"),
             *(
                 func.count().filter(condition).label(name)
-                for name, condition in _registration_stages().items()
+                for name, condition in stages.items()
             ),
         )
         .select_from(UserModel)
@@ -486,9 +500,33 @@ async def creator_base_counts(
             BloggerProfileModel,
             BloggerProfileModel.user_id == UserModel.user_id,
         )
+        .outerjoin(
+            AdvertiserProfileModel,
+            AdvertiserProfileModel.user_id == UserModel.user_id,
+        )
+        .outerjoin(APPLICATIONS, APPLICATIONS.c.user_id == UserModel.user_id)
         .where(
             UserModel.status != UserStatus.DELETED,
             _new_accounts(normalized, timezone),
         )
+        .group_by(source)
+        .order_by(func.count().desc(), source)
     )
-    return {**result.one()._mapping, **funnel.one()._mapping}
+    totals = dict.fromkeys(("funnel_accounts", *stages), 0)
+    sources = []
+    for row in funnel.mappings():
+        for key in totals:
+            totals[key] += row[key]
+        sources.append(
+            {
+                "label": "Служебные аккаунты"
+                if row["source"] == "service"
+                else source_label(row["source"]),
+                "accounts": row["funnel_accounts"],
+                "profiles": row["funnel_profiles"],
+                "registered": row["funnel_registered"],
+                "advertisers": row["advertisers"],
+                "managers": row["managers"],
+            }
+        )
+    return {**result.one()._mapping, **totals, "sources": sources}

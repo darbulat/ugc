@@ -53,17 +53,19 @@ async def _fingerprint(state):
     ).hexdigest()
 
 
-async def _confirm_exit(incoming, state, client, texts, locale):
+async def confirm_exit(
+    incoming, state, client, texts, locale, *, prompt="msg_exit_form"
+):
     token = token_hex(8)
     await state.update_data(
         **{_MARKER: {"token": token, "fingerprint": await _fingerprint(state)}}
     )
     words = await texts.get_many(
-        ["msg_exit_form", "btn_continue_form", "btn_exit_to_menu"], locale
+        [prompt, "btn_continue_form", "btn_exit_to_menu"], locale
     )
     await client.send_text(
         chat_id=incoming.chat_id,
-        text=words["msg_exit_form"],
+        text=words[prompt],
         keyboard=Keyboard(
             kind=KeyboardKind.INLINE,
             rows=[
@@ -118,7 +120,7 @@ async def main_menu_message(
     )
     incoming = adapter.from_message(message)
     if _form_active(await state.get_state()):
-        await _confirm_exit(
+        await confirm_exit(
             incoming, state, client, bot_texts_service, user_locale
         )
     else:
@@ -152,7 +154,7 @@ async def main_menu_callback(
     incoming = adapter.from_callback(callback)
     await client.answer_callback(callback_id=incoming.callback_id)
     if _form_active(await state.get_state()):
-        await _confirm_exit(
+        await confirm_exit(
             incoming, state, client, bot_texts_service, user_locale
         )
     else:
@@ -199,7 +201,7 @@ async def resolve_exit_callback(
         )
     elif marker.get("fingerprint") != await _fingerprint(state):
         # An old confirmation must never discard answers entered afterwards.
-        await _confirm_exit(
+        await confirm_exit(
             incoming, state, client, bot_texts_service, user_locale
         )
     else:
