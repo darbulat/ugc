@@ -132,6 +132,9 @@ from ugc_bot.infrastructure.db.payout_models import TABLE_MAP as PAYOUT_TABLES
 from ugc_bot.infrastructure.db.repositories.creator_invites import (
     staff_consent_available,
 )
+from ugc_bot.infrastructure.db.repositories.instagram_metrics import (
+    instagram_metrics,
+)
 from ugc_bot.infrastructure.db.repositories.order_review import (
     position_review_count_query,
 )
@@ -223,6 +226,7 @@ class AdminDashboardService:
         thresholds: DelayThresholds,
         referral_income_service: "ReferralIncomeService | None" = None,
         offer_dispatch_service: "OfferDispatchService | None" = None,
+        metrics_context: str = "",
     ) -> None:
         """Initialize dashboard service dependencies."""
         self._session_factory = session_factory
@@ -230,6 +234,9 @@ class AdminDashboardService:
         self._thresholds = thresholds
         self._referral_income_service = referral_income_service
         self._offer_dispatch_service = offer_dispatch_service
+        self._instagram = (
+            instagram_metrics(metrics_context) if metrics_context else None
+        )
 
     async def get_dashboard_goals(self) -> dict[str, int]:
         """Read the all-time goals shown at the top of every period."""
@@ -722,6 +729,7 @@ class AdminDashboardService:
             platform,
             platform_followers_min=platform_followers_min,
             platform_followers_unknown=platform_followers_unknown,
+            metrics=self._instagram,
         )
         if base_segment:
             filters.append(
@@ -1416,11 +1424,15 @@ class AdminDashboardService:
             )
             .where(UserModel.user_id == user_id)
         )
+        if self._instagram is not None:
+            query = self._with_instagram(query).add_columns(
+                self._instagram.c.followers
+            )
         result = await session.execute(query)
         row = result.one_or_none()
         if row is None:
             return None
-        user, blogger, advertiser, directory_status, service = row
+        user, blogger, advertiser, directory_status, service = row[:5]
         display_name = user.username
         if not (display_name or "").strip():
             display_name = await session.scalar(
@@ -1482,7 +1494,9 @@ class AdminDashboardService:
                 "social_links": socials,
                 "instagram_url": blogger.instagram_url,
                 "confirmed": blogger.confirmed,
-                "followers": blogger.instagram_followers_count,
+                "followers": row.followers
+                if self._instagram is not None
+                else blogger.instagram_followers_count,
                 "city": blogger.city,
                 "blogger_gender": getattr(
                     blogger.blogger_gender,
@@ -1811,6 +1825,14 @@ class AdminDashboardService:
             reverse=reverse,
         )
 
+    def _with_instagram(self, query):
+        if self._instagram is None:
+            return query
+        return query.outerjoin(
+            self._instagram,
+            self._instagram.c.user_id == BloggerProfileModel.user_id,
+        )
+
     async def _count_creators(
         self, session: AsyncSession, filters: list[ColumnElement[bool]]
     ) -> int:
@@ -1820,7 +1842,7 @@ class AdminDashboardService:
             .join(BloggerProfileModel)
             .where(*filters)
         )
-        result = await session.execute(query)
+        result = await session.execute(self._with_instagram(query))
         return int(result.scalar() or 0)
 
     async def _list_creators(
@@ -1857,7 +1879,7 @@ class AdminDashboardService:
                 admin_creator_directory_status().label("directory_status"),
                 BloggerProfileModel.instagram_url,
                 BloggerProfileModel.city,
-                BloggerProfileModel.instagram_followers_count,
+                instagram_audience_count(self._instagram),
                 func.coalesce(responses.c.responses, 0).label("responses"),
                 func.coalesce(complaints.c.complaints, 0).label("complaints"),
             )
@@ -1868,15 +1890,18 @@ class AdminDashboardService:
             .outerjoin(responses, responses.c.user_id == UserModel.user_id)
             .outerjoin(complaints, complaints.c.user_id == UserModel.user_id)
         )
+        query = self._with_instagram(query)
         follower_column: SQLColumnExpression[int | None] = (
-            BloggerProfileModel.instagram_followers_count
+            instagram_audience_count(self._instagram)
         )
         if platform is not None:
-            observed_at = BloggerProfileModel.instagram_stats_fetched_at
+            observed_at = (
+                self._instagram.c.observed_at
+                if self._instagram is not None
+                else BloggerProfileModel.instagram_stats_fetched_at
+            )
             metrics_source: SQLColumnExpression[str | None] = null()
-            if platform == SocialPlatform.INSTAGRAM:
-                follower_column = instagram_audience_count()
-            else:
+            if platform != SocialPlatform.INSTAGRAM:
                 audience = aliased(SocialAccountModel)
                 query = query.join(
                     audience,

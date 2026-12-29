@@ -798,6 +798,9 @@ def build_bot_services(
             blogger_repo=repos["blogger_repo"],
             transaction_manager=transaction_manager,
             editor_repository=repos["social_account_repo"],
+            instagram_stats_repo=repos.get("instagram_stats_repo")
+            if config.instagram.metrics_context
+            else None,
         )
         if repos.get("social_account_repo") is not None
         else None,

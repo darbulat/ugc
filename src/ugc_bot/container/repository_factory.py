@@ -103,7 +103,7 @@ def build_repos(
     session_factory: async_sessionmaker[AsyncSession],
     redis_url: str | None = None,
     *,
-    discovery_metrics_enabled: bool = False,
+    discovery_metrics_enabled: bool = True,
     instagram_identity_context: str = "",
 ) -> dict[str, object]:
     """Build all repositories for the application.
@@ -115,6 +115,7 @@ def build_repos(
     Returns:
         Dict of repository name to repository instance.
     """
+    instagram_identity_context = instagram_identity_context.strip()
     history_repo = SqlAlchemyCreatorIdentityHistoryRepository(session_factory)
     campaign_repo = SqlAlchemyCampaignRepository()
     return {
@@ -129,7 +130,9 @@ def build_repos(
         "campaign_review_repo": SqlAlchemyCampaignReviewRepository(
             campaign_repo
         ),
-        "partner_view_repo": SqlAlchemyPartnerViewRepository(),
+        "partner_view_repo": SqlAlchemyPartnerViewRepository(
+            instagram_identity_context if discovery_metrics_enabled else ""
+        ),
         "financial_item_repo": SqlAlchemyFinancialItemRepository(),
         "paid_selection_repo": SqlAlchemyPaidSelectionRepository(),
         "selection_view_repo": SqlAlchemySelectionViewRepository(),

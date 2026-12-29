@@ -681,6 +681,7 @@ def _build_dashboard_service(
         session_factory=container.session_factory,
         timezone_name=config.admin.admin_dashboard_timezone,
         thresholds=_admin_delay_thresholds(config),
+        metrics_context=config.instagram.metrics_context,
         referral_income_service=referral_income_service,
         offer_dispatch_service=offer_dispatch_service,
     )

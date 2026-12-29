@@ -29,7 +29,6 @@ from ugc_bot.domain.entities import (
 )
 from ugc_bot.domain.enums import MessengerType
 from ugc_bot.domain.instagram_discovery import freshest_count, utc
-from ugc_bot.infrastructure.db.instagram_discovery_models import DISCOVERY
 from ugc_bot.infrastructure.db.instagram_maintenance_models import HEALTH
 from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
@@ -38,6 +37,9 @@ from ugc_bot.infrastructure.db.models import (
     UserModel,
 )
 from ugc_bot.infrastructure.db.repositories._shared import _resolve_session
+from ugc_bot.infrastructure.db.repositories.instagram_metrics import (
+    instagram_metrics,
+)
 
 
 @dataclass(slots=True)
@@ -149,7 +151,7 @@ class SqlAlchemyInstagramVerificationRepository(
 
 @dataclass(slots=True)
 class SqlAlchemyInstagramStatsRepository(InstagramStatsRepository):
-    """SQLAlchemy-backed Instagram stats repository (Rapid API results)."""
+    """Read current Instagram metrics and retain historical provider results."""
 
     session_factory: async_sessionmaker[AsyncSession]
     include_discovery_metrics: bool = False
@@ -198,6 +200,29 @@ class SqlAlchemyInstagramStatsRepository(InstagramStatsRepository):
         if not user_ids:
             return {}
         async with _resolve_session(self.session_factory, session) as db:
+            if self.include_discovery_metrics and self.identity_context:
+                metrics = instagram_metrics(self.identity_context).c
+                rows = await db.execute(
+                    select(
+                        metrics.user_id,
+                        metrics.followers,
+                        metrics.media,
+                        metrics.observed_at,
+                        metrics.source,
+                        metrics.meta_id,
+                    ).where(metrics.user_id.in_(user_ids))
+                )
+                return {
+                    row.user_id: InstagramAudienceCounts(
+                        row.followers,
+                        row.media,
+                        row.observed_at,
+                        row.source,
+                        row.meta_id,
+                    )
+                    for row in rows
+                    if row.followers is not None or row.media is not None
+                }
             query = (
                 select(
                     UserModel.user_id,
@@ -234,23 +259,6 @@ class SqlAlchemyInstagramStatsRepository(InstagramStatsRepository):
                 )
                 .where(UserModel.user_id.in_(user_ids))
             )
-            if self.include_discovery_metrics and self.identity_context:
-                query = query.add_columns(
-                    DISCOVERY.c.followers_count.label("discovery_followers"),
-                    DISCOVERY.c.followers_observed_at,
-                    DISCOVERY.c.media_count.label("discovery_media"),
-                    DISCOVERY.c.media_observed_at,
-                ).outerjoin(
-                    DISCOVERY,
-                    and_(
-                        DISCOVERY.c.user_id == UserModel.user_id,
-                        DISCOVERY.c.observed_meta_id
-                        == BloggerProfileModel.instagram_user_id,
-                        DISCOVERY.c.identity_context == self.identity_context,
-                        func.lower(DISCOVERY.c.username)
-                        == func.lower(BloggerProfileModel.instagram_username),
-                    ),
-                )
             rows = await db.execute(query)
             return _resolve_audience_rows(rows.mappings())
 

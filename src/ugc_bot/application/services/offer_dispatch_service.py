@@ -288,7 +288,9 @@ def _extract_followers_and_media(
     if criteria.need_instagram_stats and stats is not None:
         followers_count = stats.followers_count
         media_count = stats.media_count
-    if profile is not None and followers_count is None:
+    # The repository already checked the profile against the current identity.
+    # A missing result must not reintroduce a previous account's count.
+    if profile is not None and not criteria.need_instagram_stats:
         followers_count = profile.instagram_followers_count
     return followers_count, media_count
 

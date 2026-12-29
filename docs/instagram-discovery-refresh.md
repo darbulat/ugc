@@ -111,8 +111,10 @@ HTTP-статус, временная ошибка или отсутствие �
    `INSTAGRAM_DISCOVERY_METRICS_ENABLED=true`, одинаковым действующим
    `INSTAGRAM_IDENTITY_CONTEXT`. Telegram app/app_2 — по очереди с живым peer.
    Перед выпуском сверить реальные вызовы `get_audience_counts` и состав
-   читателей (Telegram/MAX, админка, Kafka, scheduler). Флаг по умолчанию false;
-   исправление свежих основных Meta-подписчиков работает и без него.
+   читателей (Telegram/MAX, админка, Kafka, scheduler). При заданном контексте
+   чтение Discovery включено по умолчанию. Явное значение `false` возвращает
+   прежнее чтение без Discovery. При откате переключить все читатели вместе.
+   Расписание и запись метрик от этого флага не зависят.
 6. Запустить только новый Discovery worker, проверить здоровье, будущий
    `next_run_at`, отсутствие исходящих запросов до слота. Не пересоздавать
    instagram_webhook, instagram_stats_scheduler или ScrapeCreators worker.

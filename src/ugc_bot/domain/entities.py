@@ -135,6 +135,9 @@ class InstagramAudienceCounts:
 
     followers_count: Optional[int]
     media_count: Optional[int]
+    followers_observed_at: Optional[datetime] = None
+    followers_source: Optional[str] = None
+    meta_id: Optional[str] = None
 
 
 @dataclass(frozen=True)

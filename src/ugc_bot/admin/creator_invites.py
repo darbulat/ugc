@@ -133,7 +133,8 @@ def register_creator_invites(  # noqa: C901
     config,
     transactions=None,
 ):
-    register_invite_directory(app, auth, engine)
+    context = getattr(getattr(config, "instagram", None), "metrics_context", "")
+    register_invite_directory(app, auth, engine, context)
     bot = config.bot.bot_username.strip().lstrip("@")
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", bot):
         bot = ""
@@ -266,10 +267,10 @@ def register_creator_invites(  # noqa: C901
                 needed=order.bloggers_needed,
                 handoff=handoff,
                 items=items,
-                manager=selected_person(db, manager_id),
+                manager=selected_person(db, manager_id, context),
                 partners_enabled=partners_installed(db),
                 selected_referrer=selected_person(
-                    db, referrer.user_id if referrer else referrer_id
+                    db, referrer.user_id if referrer else referrer_id, context
                 ),
                 referrer=referrer,
                 referrer_id=referrer.user_id if referrer else referrer_id,
