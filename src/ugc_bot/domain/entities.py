@@ -79,6 +79,7 @@ class User:
     updated_at: Optional[datetime] = None
     country: Optional[str] = None
     language: Optional[str] = None
+    registration_source: Optional[str] = None
 
 
 @dataclass(frozen=True)

@@ -141,12 +141,32 @@ def _deps(user=None, *, state=None, state_data=None, advertiser=None):
 
 
 @pytest.mark.asyncio
-async def test_advertiser_command_sends_message():
-    """The /advertiser command should send a response."""
-    user = _user()
-    deps = _deps(user=user)
-    await router.route_message(_incoming_msg("/advertiser"), deps)
-    deps["messenger_client"].send_text.assert_called()
+@pytest.mark.parametrize("inline", [False, True])
+async def test_advertiser_entry_opens_registration(inline, bot_texts_service):
+    deps = _deps(user=_user())
+    deps["bot_texts_service"] = bot_texts_service
+    deps["config"].docs.explicit_consent = True
+    deps["config"].docs.explicit_consent_from = None
+    deps["config"].referral.max_referral_bot_username = "example_bot"
+    client = deps["messenger_client"]
+    if inline:
+        await router.route_callback(
+            _incoming_cb(CALLBACK_ROLE_ADVERTISER), deps
+        )
+        client.answer_callback.assert_awaited()
+    else:
+        await router.route_message(_incoming_msg("/advertiser"), deps)
+    entry = client.send_text.await_args.kwargs
+    assert entry["text"] == await bot_texts_service.get(
+        "msg_advertiser_intro", "ru"
+    )
+    [[button]] = entry["keyboard"].rows
+    assert button.text == "Начать"
+    assert button.callback_data == CALLBACK_ADV_START
+    await router.route_callback(_incoming_cb(button.callback_data), deps)
+    [[app]] = client.send_text.await_args.kwargs["keyboard"].rows
+    assert app.max_app_payload == "register-advertiser"
+    deps["state_store"].set_state.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -158,16 +178,6 @@ async def test_advertiser_command_no_user_still_sends():
 
 
 # ── CALLBACK_ROLE_ADVERTISER callback ─────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_role_advertiser_callback_sends_response():
-    """role:advertiser callback sends a response message."""
-    user = _user()
-    deps = _deps(user=user)
-    await router.route_callback(_incoming_cb(CALLBACK_ROLE_ADVERTISER), deps)
-    deps["messenger_client"].answer_callback.assert_called()
-    deps["messenger_client"].send_text.assert_called()
 
 
 @pytest.mark.asyncio

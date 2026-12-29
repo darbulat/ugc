@@ -32,6 +32,30 @@
     </div>
     {{ metric('funnel_archived', 'Архив незавершённых анкет') }}
     <p class="muted creator-base-note">Новые аккаунты за выбранный период и их этап на момент просмотра. Роль креатора видна после сохранения профиля.</p>
+    {% if creator_base.get('sources') %}
+      <details>
+        <summary>Источники регистраций · {{ period_labels[period] }}</summary>
+        <p class="muted">Учитываем первый вход. Метка указывает на ссылку, в том числе пересланную. У одного аккаунта может быть несколько ролей.</p>
+        <div class="admin-table-scroll" role="region" aria-label="Источники регистраций" tabindex="0">
+          <table class="table">
+            <thead><tr>
+              <th scope="col">Источник</th><th scope="col">Аккаунты</th>
+              <th scope="col">Профили креаторов</th><th scope="col">Завершили регистрацию креатора</th>
+              <th scope="col">Профили заказчиков</th><th scope="col">Заявки менеджеров</th>
+            </tr></thead>
+            <tbody>
+              {% for row in creator_base.sources %}
+                <tr>
+                  <th scope="row">{{ row.label }}</th><td>{{ row.accounts }}</td>
+                  <td>{{ row.profiles }}</td><td>{{ row.registered }}</td>
+                  <td>{{ row.advertisers }}</td><td>{{ row.managers }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {% endif %}
   </article>
   <div class="grid dashboard-metrics">
     {% for title, items in creator_base_cards %}

@@ -421,8 +421,11 @@ async def test_panel_and_new_signup(campaign):
     )
     assert await links.open_link(*args)
     user = await c.roles.get_user(ident, MessengerType.TELEGRAM)
+    assert user.registration_source == "telegram:offer"
     await c.roles.update_status(user.user_id, UserStatus.BOT_BLOCKED)
     assert await links.open_link(*args)
+    reopened = await c.roles.get_user(ident, MessengerType.TELEGRAM)
+    assert reopened.registration_source == "telegram:offer"
     async with c.tm.transaction() as db:
         assert (
             await db.scalar(

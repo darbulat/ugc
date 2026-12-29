@@ -23,6 +23,7 @@ from ugc_bot.application.ports import (
 )
 from ugc_bot.domain.entities import User
 from ugc_bot.domain.enums import MessengerType, UserStatus
+from ugc_bot.domain.registration_source import source_key
 from ugc_bot.infrastructure.db.session import with_optional_tx
 
 logger = logging.getLogger(__name__)
@@ -122,6 +123,7 @@ class UserRoleService:
         role_chosen: bool = False,
         telegram_username: str | None = None,
         max_chat_id: str | None = None,
+        registration_source: str = "bot",
     ) -> User:
         """Create or update a user.
 
@@ -193,6 +195,9 @@ class UserRoleService:
                 telegram=telegram_username,
                 admin=False,
                 referral_code=referral_code,
+                registration_source=source_key(
+                    messenger_type, registration_source
+                ),
             )
             try:
                 await self.user_repo.save(new_user, session=session)

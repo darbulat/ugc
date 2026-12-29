@@ -41,6 +41,7 @@ async def test_actual_prior_p01_hash_and_ciphertext_survive_companion(config):
     with isolated_financial_database(
         os.environ["FINANCIAL_TEST_DATABASE_URL"],
         target_revision="financial_payout_v1",
+        current_user_model=True,
     ) as engine:
         assert (
             "financial_payout_terms_documents"

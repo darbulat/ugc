@@ -390,6 +390,7 @@ def _to_user_entity(model: UserModel) -> User:
         updated_at=model.updated_at,
         country=model.country,
         language=model.language,
+        registration_source=model.registration_source,
     )
 
 
@@ -416,4 +417,5 @@ def _to_user_model(user: User) -> UserModel:
         updated_at=user.updated_at or datetime.now(timezone.utc),
         country=user.country,
         language=user.language,
+        registration_source=user.registration_source,
     )

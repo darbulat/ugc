@@ -40,14 +40,15 @@ def isolated_financial_database(
     *,
     target_revision: str = "head",
     current_order_model: bool = False,
+    current_user_model: bool = False,
 ):
     """Migrate a fresh UUID schema; teardown only that schema, never public.
 
     PostGIS types/functions live in public; application tables and Alembic's
     version table use the private first search_path entry. A worker/CI migration
     invocation always gets its own schema, including on migration failure.
-    Historical scenarios that run the current order ORM can supply its newer
-    order columns separately when testing migrations that predate them.
+    Historical scenarios using current user or order models can supply the
+    newer columns separately when testing migrations that predate them.
     """
     value = require_test_database(value)
     schema = "financial_test_" + uuid4().hex
@@ -97,6 +98,15 @@ def isolated_financial_database(
             max_overflow=0,
             connect_args={"connect_timeout": 5},
         )
+        # Some historical ledger tests seed accounts with today's ORM.
+        if current_user_model or current_order_model:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                        "registration_source varchar(48)"
+                    )
+                )
         if current_order_model:
             with engine.begin() as conn:
                 conn.execute(

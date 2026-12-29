@@ -37,6 +37,7 @@ from ugc_bot.application.services.admin_notification_service import (
 )
 from ugc_bot.application.services.blogger_registration_service import (
     BloggerRegistrationService,
+    creator_price_options,
     preserve_saved_blogger_location,
 )
 from ugc_bot.application.services.geocoder import wkt_multipoint_from_lat_lon
@@ -77,6 +78,7 @@ from ugc_bot.domain.enums import (
     RaterRole,
     WorkFormat,
 )
+from ugc_bot.domain.registration_source import CAMPAIGNS
 from ugc_bot.miniapp.accompaniment_refund_api import (
     create_accompaniment_refund_router,
 )
@@ -204,6 +206,7 @@ class ConfigResponse(BaseModel):
     """Miniapp config: blogger counts, content usage, bot username, doc URLs."""
 
     allowed_blogger_counts: list[int]
+    creator_price_options: list[int] = Field(default_factory=list)
     content_usage_options: list[
         dict[str, str]
     ]  # [{"value": "...", "label": "..."}]
@@ -642,6 +645,9 @@ async def _ensure_user_and_get_id(
         external_id=external_id, messenger_type=messenger_type
     )
     if user is None:
+        tag = dict(parse_qsl(init_data, keep_blank_values=True)).get(
+            "start_param", ""
+        )
         try:
             await user_role_service.set_user(
                 external_id=external_id,
@@ -649,6 +655,7 @@ async def _ensure_user_and_get_id(
                 username=f"user_{external_id}",
                 role_chosen=False,
                 telegram_username=username,
+                registration_source=tag if tag in CAMPAIGNS else "miniapp",
             )
         except Exception:
             logger.debug(
@@ -1068,6 +1075,7 @@ async def config(request: Request, body: InitDataBody) -> ConfigResponse:
         ]
     return ConfigResponse(
         allowed_blogger_counts=counts,
+        creator_price_options=creator_price_options(cfg.order.max_order_price),
         content_usage_options=options,
         bot_username=bot_username,
         manager_application_enabled=(

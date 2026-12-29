@@ -266,6 +266,7 @@ async def open_link(payload, incoming, roles, service, messenger, token):
             **who,
             username="",
             role_chosen=False,
+            registration_source="author" if private else "offer",
             telegram_username=incoming.user.username,
         )
     if user.status == UserStatus.BOT_BLOCKED:

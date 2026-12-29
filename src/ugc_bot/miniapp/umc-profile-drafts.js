@@ -132,6 +132,7 @@
         if (!validPoint && !(c.mode === 'edit' && city.value === canonical.city)) {
           ['blg-city', 'blg-region', 'blg-country', 'blg-lat', 'blg-lon'].forEach(function (id) { document.getElementById(id).value = ''; });
         }
+        bridge.profileForms.refreshChoices?.();
       }
       c.ownKey = entry.key; c.lastValues = JSON.stringify(values(c));
       c.form.hidden = false; c.resume.hidden = true; c.restart.hidden = false; c.status.textContent = words()[3]; sync();

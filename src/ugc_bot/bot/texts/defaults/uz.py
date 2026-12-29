@@ -21,8 +21,8 @@ UZ: dict[str, str] = {
     "btn_my_orders": "📂 Mening buyurtmalarim",
     "btn_change_role": "Rolni o'zgartirish",
     "btn_create_profile": "Profil yaratish",
-    "btn_fill_profile_app": "Profilni ilovada to‘ldirish",
-    "btn_fill_profile_chat": "Profilni chatda to‘ldirish",
+    "btn_fill_profile_app": "Ilovada to‘ldirish",
+    "btn_fill_profile_chat": "Chatda to‘ldirish",
     "btn_partner_program": "Hamkorlik dasturi",
     "btn_advertiser_start": "Boshlash",
     "btn_create_order": "➕ Buyurtma yaratish",
@@ -481,9 +481,8 @@ UZ: dict[str, str] = {
         "Buyurtma joylashtirish uchun profil yaratamiz."
     ),
     "msg_creator_intro": (
-        "Siz UGC-kreatorsiz. Brendlar kreatorlarni shu yerda qidiradi — to'liq profil "
-        "tanlovga tushishga va mos buyurtmalar olishga yordam beradi.\n\n"
-        "Bir necha daqiqada profilni to'ldiramiz — va siz tanlovda bo'lasiz."
+        "Brendlardan takliflar olish uchun anketani to‘ldiring va Instagram "
+        "hisobingizni tasdiqlang.\n\nAnketani to‘ldirish taxminan 3 daqiqa oladi."
     ),
     # Creator registration: step prompts
     "msg_step_ask_name": "Ismingiz nima?\n\nQadam 1 dan 12",
@@ -509,12 +508,12 @@ UZ: dict[str, str] = {
     ),
     "msg_step_ask_audience_age": "Auditoriyangizning asosiy yoshi?\n\nQadam 8 dan 12",
     "msg_step_ask_audience_geo": (
-        "Auditoriyangiz asosan qaysi shaharlarda? 3 tagacha shaharni vergul bilan, "
-        "masalan: Toshkent, Samarqand, Buxoro\n\nQadam 9 dan 12"
+        "Auditoriyangiz qaysi shaharlarda yashaydi? "
+        "Shaharni tanlang yoki uchtagacha shaharni vergul bilan ajratib yozing.\n\n12 qadamdan 9-qadam"
     ),
     "msg_step_ask_price": (
-        "Buyurtmachilar byudjet bo'yicha kreatorlarni tanlaydi — narxingiz bitimni tezlashtiradi. "
-        "Bitta UGC-video qancha turadi? Narx ({currency}), masalan: 500, 1000, 2000\n\nQadam 10 dan 12"
+        "Bitta videoni joylashtirmasdan tayyorlash qancha turadi? "
+        "Summani tanlang yoki o‘z narxingizni kiriting ({currency}).\n\n12 qadamdan 10-qadam"
     ),
     "msg_step_ask_barter": (
         "Ko'plab buyurtmalar barter asosida — «Ha» javobi offerlar sonini oshiradi. "

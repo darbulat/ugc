@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.helpers.fakes import FakeFSMContext
 from ugc_bot.application.messenger.dto import (
     IncomingCallback,
     IncomingMessage,
@@ -197,12 +198,30 @@ def _deps(user=None, *, state_data: dict | None = None):
 
 
 @pytest.mark.asyncio
-async def test_creator_command_sends_message():
-    """/creator command should send a response."""
-    user = _user()
-    deps = _deps(user)
-    await router.route_message(_incoming_msg("/creator"), deps)
-    deps["messenger_client"].send_text.assert_called()
+@pytest.mark.parametrize("inline", [False, True])
+async def test_creator_entry_opens_registration(inline, bot_texts_service):
+    deps = _deps(_user())
+    deps["bot_texts_service"] = bot_texts_service
+    deps["config"].docs.explicit_consent = True
+    deps["config"].docs.explicit_consent_from = None
+    deps["config"].referral.max_referral_bot_username = "example_bot"
+    client = deps["messenger_client"]
+    if inline:
+        await router.route_callback(_incoming_cb(CALLBACK_ROLE_CREATOR), deps)
+        client.answer_callback.assert_awaited()
+    else:
+        await router.route_message(_incoming_msg("/creator"), deps)
+    entry = client.send_text.await_args.kwargs
+    assert entry["text"] == await bot_texts_service.get(
+        "msg_creator_intro", "ru"
+    )
+    [[button]] = entry["keyboard"].rows
+    assert button.text == "Создать профиль"
+    assert button.callback_data == CALLBACK_CREATOR_CREATE
+    await router.route_callback(_incoming_cb(button.callback_data), deps)
+    [[app]] = client.send_text.await_args.kwargs["keyboard"].rows
+    assert app.max_app_payload == "register-blogger"
+    deps["state_store"].set_state.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -218,16 +237,6 @@ async def test_creator_command_with_existing_profile():
 
 
 # ---- CALLBACK_ROLE_CREATOR callback ----
-
-
-@pytest.mark.asyncio
-async def test_role_creator_callback_sends_message():
-    """CALLBACK_ROLE_CREATOR should send a response."""
-    user = _user()
-    deps = _deps(user)
-    await router.route_callback(_incoming_cb(CALLBACK_ROLE_CREATOR), deps)
-    deps["messenger_client"].send_text.assert_called()
-    deps["messenger_client"].answer_callback.assert_called()
 
 
 @pytest.mark.asyncio
@@ -1221,6 +1230,30 @@ async def test_handle_barter_yes_with_message_text():
     )
     await router.route_callback(cb, deps)
     deps["messenger_client"].edit_text.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_max_creator_quick_choices_respect_limit(bot_texts_service):
+    deps = _deps(_user())
+    deps["bot_texts_service"] = bot_texts_service
+    deps["max_order_price"] = 1500
+    state = deps["state_store"] = FakeFSMContext(STATE_BLOG_AUDIENCE_AGE)
+    await state.update_data(city="Тула")
+    send = deps["messenger_client"].send_text
+    await router.route_callback(_incoming_cb(CALLBACK_BLOGGER_AGE_18_24), deps)
+    [[city]] = send.await_args.kwargs["keyboard"].rows
+    assert city.text == "Тула"
+    await router.route_callback(_incoming_cb(city.callback_data), deps)
+    assert state.state == STATE_BLOG_PRICE
+    assert (await state.get_data())["audience_geo"] == "Тула"
+    [prices] = send.await_args.kwargs["keyboard"].rows
+    assert [b.text for b in prices] == ["500 ₽", "1000 ₽"]
+    deps["max_order_price"] = 750
+    await router.route_callback(_incoming_cb(prices[1].callback_data), deps)
+    assert state.state == STATE_BLOG_PRICE
+    await router.route_callback(_incoming_cb(prices[0].callback_data), deps)
+    assert state.state == STATE_BLOG_BARTER
+    assert (await state.get_data())["price"] == 500
 
 
 @pytest.mark.asyncio

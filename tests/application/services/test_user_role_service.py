@@ -82,6 +82,7 @@ async def test_set_user_recovers_identity_conflict_raised_by_commit() -> None:
     )
 
     assert result.user_id == winner.user_id
+    assert result.registration_source is None
     assert result.username == "updated"
     assert manager.attempts == 2
     assert repo.save.await_count == 2
@@ -308,6 +309,21 @@ async def test_set_user_updates_existing_user() -> None:
     assert updated.user_id == existing.user_id
     assert updated.username == "alice-updated"
     assert updated.max_chat_id == "max-chat-99"
+    assert updated.registration_source is None
+
+
+@pytest.mark.asyncio
+async def test_first_max_source_survives_role_selection():
+    service = UserRoleService(user_repo=InMemoryUserRepository())
+    for tag in ("src_instagram", "src_site"):
+        user = await service.set_user(
+            "123",
+            MessengerType.MAX,
+            "Alice",
+            role_chosen=tag == "src_site",
+            registration_source=tag,
+        )
+        assert user.registration_source == "max:src_instagram"
 
 
 @pytest.mark.asyncio

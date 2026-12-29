@@ -95,6 +95,16 @@ def _build_admin_client(
             return_value={
                 "registered": 1817,
                 "funnel_accounts": 44,
+                "sources": [
+                    dict(
+                        label="Telegram · src_creator_jobs",
+                        accounts=44,
+                        profiles=23,
+                        registered=15,
+                        advertisers=7,
+                        managers=2,
+                    )
+                ],
                 "funnel_no_agreement": 3,
                 "reminded": 8,
                 "reminded_twice": 3,
@@ -588,6 +598,9 @@ def test_admin_dashboard_html(monkeypatch) -> None:
     assert "base_segment=worked&amp;work_period=today" in response.text
     assert "work_period=90d" not in response.text
     assert "Воронка регистрации · Сегодня" in response.text
+    assert "Источники регистраций · Сегодня" in response.text
+    assert "Telegram · src_creator_jobs" in response.text
+    assert "Заявки менеджеров" in response.text
     assert (
         "base_segment=funnel_no_agreement&amp;work_period=today"
         in response.text

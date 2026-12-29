@@ -69,6 +69,7 @@ class MiniAppNetwork:
             elif path == "/config":
                 data = {
                     "allowed_blogger_counts": [1, 5],
+                    "creator_price_options": [500, 1000, 2000],
                     "content_usage_options": [],
                     "docs_offer_url": "https://example.test/offer",
                     "docs_privacy_url": "https://example.test/privacy",
