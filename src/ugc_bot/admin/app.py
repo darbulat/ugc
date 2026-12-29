@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from typing import Any, Optional, TypeVar, cast
@@ -20,6 +21,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from aiogram.utils.token import TokenValidationError
+from aiohttp import ClientError
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import ValidationError
 from sqladmin import Admin, BaseView, ModelView, action, expose
@@ -3982,7 +3984,7 @@ async def _inject_order_quote_details(context, model_view, model) -> None:
         return
     context["order_quote_details"] = None
     context["order_image_preview"] = None
-    if (model.product_photo_file_id or "").startswith("order-image:"):
+    if (model.product_photo_file_id or "").strip():
         context["order_image_preview"] = f"/admin/order-images/{model.order_id}"
     container = _get_admin_container()
     if container is None:
@@ -4017,8 +4019,28 @@ async def _inject_order_quote_details(context, model_view, model) -> None:
         )
 
 
-async def _handle_order_image_preview(request, auth, container, order_id):
-    """Only authenticated admin sessions may read bound private images."""
+async def _telegram_order_preview(reference: str, config: AppConfig) -> bytes:
+    """Fetch the saved Telegram photo without exposing a bot URL."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", reference):
+        raise ValueError("Invalid photo reference")
+    limit = 10 * 1024 * 1024
+    async with asyncio.timeout(8):
+        async with Bot(token=config.bot.bot_token).context() as bot:
+            info = await bot.get_file(reference)
+            if not info.file_path or not 0 < (info.file_size or 0) <= limit:
+                raise ValueError("Invalid photo metadata")
+            buffer = BytesIO()
+            await bot.download_file(info.file_path, buffer)
+    content = buffer.getvalue()
+    if len(content) > limit or not content.startswith(b"\xff\xd8\xff"):
+        raise ValueError("Invalid Telegram photo")
+    return content
+
+
+async def _handle_order_image_preview(
+    request, auth, container, order_id, config
+):
+    """Only authenticated admin sessions may read saved order images."""
     headers = {
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
@@ -4029,22 +4051,33 @@ async def _handle_order_image_preview(request, auth, container, order_id):
             status_code=401,
             headers=headers,
         )
-    service = container.build_order_image_service()
-    if service is None:
-        return JSONResponse(
-            {"error": "Изображение недоступно"},
-            status_code=503,
-            headers=headers,
-        )
     order = await container.build_repos()["order_repo"].get_by_id(order_id)
-    if order is None:
+    if order is None or not order.product_photo_file_id:
         return JSONResponse(
             {"error": "Изображение не найдено"},
             status_code=404,
             headers=headers,
         )
     try:
-        content = await service.attached_content(order)
+        if order.product_photo_file_id.startswith("order-image:"):
+            service = container.build_order_image_service()
+            if service is None:
+                return JSONResponse(
+                    {"error": "Изображение недоступно"},
+                    status_code=503,
+                    headers=headers,
+                )
+            content = await service.attached_content(order)
+        else:
+            content = await _telegram_order_preview(
+                order.product_photo_file_id, config
+            )
+    except (TelegramAPIError, TokenValidationError, ClientError, TimeoutError):
+        return JSONResponse(
+            {"error": "Фото Telegram недоступно"},
+            status_code=503,
+            headers=headers,
+        )
     except (LookupError, ValueError, OSError):
         return JSONResponse(
             {"error": "Изображение не найдено"},
@@ -4124,12 +4157,24 @@ async def _prepare_order_edit_values(
         model.status in _ACTIVATABLE_ORDER_STATUSES
         and values.get("status") == OrderStatus.ACTIVE
     ):
-        raise HTTPException(422, "Для запуска нажмите «Активировать заказ».")
+        raise HTTPException(422, "Для запуска нажмите «Запустить рассылку».")
+
+
+def _configure_order_editor_fields(form):
+    """Keep these labels and counters local to order editing."""
+    form.min_age.label.text = "Возраст креатора от, лет"
+    form.max_age.label.text = "Возраст креатора до, лет"
+    form.required_blogger_gender.label.text = "Пол креатора"
+    form.content_usage.label.text = "Где и как используют контент"
+    for name in ORDER_EDITOR_LIMITS:
+        if hasattr(form[name], "show_chars_count"):
+            form[name].show_chars_count = False
 
 
 async def _inject_order_editor_context(context, request, model_view, model):
     if not isinstance(model_view, OrderAdmin):
         return
+    _configure_order_editor_fields(context["form"])
     await _inject_order_managers(context, model_view, model)
     await _inject_order_quote_details(context, model_view, model)
     details = await model_view.worklist_details([model])
@@ -4284,6 +4329,7 @@ class EnumAwareAdmin(Admin):
                 form_data,
                 context.get("locked_order_fields", frozenset()),
             )
+            _configure_order_editor_fields(form)
         else:
             form = Form(form_data_post)
             valid = form.validate()
@@ -4765,7 +4811,7 @@ def create_admin_app() -> FastAPI:
     @app.get("/admin/order-images/{order_id}")
     async def order_image_preview(request: Request, order_id: UUID) -> Response:
         return await _handle_order_image_preview(
-            request, auth, container, order_id
+            request, auth, container, order_id, config
         )
 
     instagram_offer_check = (

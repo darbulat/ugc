@@ -1,5 +1,6 @@
 """Saved quote context and authenticated bound-image preview remain private."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -87,7 +88,10 @@ async def test_quote_injection_has_safe_legacy_fallback(monkeypatch, kind):
     await module._inject_order_quote_details(
         context, module.OrderAdmin(), current
     )
-    assert context == {"order_quote_details": None, "order_image_preview": None}
+    assert context == {
+        "order_quote_details": None,
+        "order_image_preview": f"/admin/order-images/{current.order_id}",
+    }
 
 
 @pytest.mark.asyncio
@@ -127,7 +131,7 @@ async def test_preview_handler_authenticates_before_access_and_never_caches(
         build_repos=Mock(return_value={"order_repo": repository}),
     )
     response = await module._handle_order_image_preview(
-        object(), auth, container, current.order_id
+        object(), auth, container, current.order_id, NS()
     )
     assert response.status_code == {
         "ok": 200,
@@ -142,6 +146,60 @@ async def test_preview_handler_authenticates_before_access_and_never_caches(
     if result == "unauthenticated":
         container.build_order_image_service.assert_not_called()
         container.build_repos.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case, status",
+    [
+        ("jpeg", 200),
+        ("not-authorized", 401),
+        ("missing", 404),
+        ("invalid-reference", 404),
+        ("too-large", 404),
+        ("invalid-image", 404),
+        ("timeout", 503),
+    ],
+)
+async def test_telegram_preview_only_reads_saved_photo(
+    monkeypatch, case, status
+):
+    current = order()
+    current.product_photo_file_id = {
+        "missing": None,
+        "invalid-reference": "https://example.com/image.jpg",
+    }.get(case, "saved_photo")
+    auth = NS(authenticate=AsyncMock(return_value=case != "not-authorized"))
+    repo = NS(get_by_id=AsyncMock(return_value=current))
+    container = NS(build_repos=lambda: {"order_repo": repo})
+    content = b"html" if case == "invalid-image" else b"\xff\xd8\xffimage"
+    size = 11 * 1024**2 if case == "too-large" else len(content)
+    bot = NS(
+        get_file=AsyncMock(return_value=NS(file_path="photo", file_size=size)),
+        download_file=AsyncMock(side_effect=lambda _, buf: buf.write(content)),
+    )
+    if case == "timeout":
+        bot.get_file.side_effect = TimeoutError
+    factory = Mock()
+    factory.return_value.context.return_value = nullcontext(bot)
+    monkeypatch.setattr(module, "Bot", factory)
+    response = await module._handle_order_image_preview(
+        object(),
+        auth,
+        container,
+        current.order_id,
+        NS(bot=NS(bot_token="test")),
+    )
+    assert response.status_code == status
+    assert response.headers["cache-control"] == "private, no-store"
+    if case == "jpeg":
+        bot.get_file.assert_awaited_once_with("saved_photo")
+        assert response.body == content
+        assert response.media_type == "image/jpeg"
+    if case in {"not-authorized", "missing", "invalid-reference"}:
+        factory.assert_not_called()
+    if case != "jpeg" and case != "invalid-image":
+        bot.download_file.assert_not_awaited()
 
 
 def test_preview_route_requires_real_admin_login_session(monkeypatch):

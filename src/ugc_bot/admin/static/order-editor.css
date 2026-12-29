@@ -38,6 +38,12 @@
 }
 
 .order-editor__heading h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  height: auto;
+  line-height: 1.22;
   margin: .45rem 0 .2rem;
   font-size: clamp(1.2rem, 2.8vw, 1.8rem);
   overflow-wrap: anywhere;
@@ -63,8 +69,10 @@
 
 .order-editor__links {
   display: flex;
+  flex: 1 1 30rem;
   flex-wrap: wrap;
-  gap: .45rem 1rem;
+  gap: .45rem .75rem;
+  font-size: .8125rem;
 }
 
 .order-editor__audience-summary {
@@ -124,6 +132,31 @@
 .order-editor__panel h2 {
   margin-bottom: .9rem;
   font-size: 1.1rem;
+}
+
+.order-editor__preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem 1rem;
+  margin-bottom: 1rem;
+  padding: .85rem;
+  background: #f3f7fd;
+  border-radius: .45rem;
+}
+
+.order-editor__preview .btn {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.order-editor__preview .form-hint {
+  flex: 1 1 18rem;
+}
+
+#order-preview-feedback:empty,
+.order-editor__photo[hidden] {
+  display: none;
 }
 
 .order-editor__fields {

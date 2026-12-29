@@ -49,6 +49,7 @@
 {% block content %}
 {% set back_url = order_return_url(request) %}
 {% set order_url = request.url_for('admin_order_detail', order_id=obj.order_id).include_query_params(return_to=back_url) %}
+{% set show_card = obj.creator_offer_card is defined and (obj.creator_offer_card is not none or obj.status in ('new', 'pending_moderation')) %}
 <article class="order-editor">
   <div class="order-editor__top">
     <nav class="d-flex flex-wrap gap-2" aria-label="Навигация по заказу">
@@ -69,7 +70,7 @@
       <div class="d-flex flex-wrap gap-2">
         <button type="submit" form="order-edit-form" name="save" value="Save and continue editing" class="btn btn-primary">Сохранить изменения</button>
         {% if can_activate_order %}
-        <button type="submit" form="order-edit-form" name="save" value="Activate order" class="btn btn-outline-primary">Активировать заказ</button>
+        <button type="submit" form="order-edit-form" name="save" value="Activate order" class="btn btn-outline-primary">Запустить рассылку</button>
         {% endif %}
       </div>
     </div>
@@ -79,6 +80,7 @@
       <a href="#order-edit-brief">Бриф</a>
       <a href="#order-edit-terms">Условия</a>
       <a href="#order-edit-audience">Подбор креаторов</a>
+      {% if show_card %}<a href="#creator-offer-card">Что увидит креатор</a>{% endif %}
       {% if obj.financial_version is not none %}
       <a href="#order-dispatch-terms">География и бартер</a>
       {% endif %}
@@ -166,11 +168,21 @@
       {% endif %}
     </section>
     {% endfor %}
-    {% if obj.creator_offer_card is defined and (obj.creator_offer_card is not none or obj.status in ('new', 'pending_moderation')) %}
+    {% if show_card %}
     {% set card = obj.creator_offer_card or {} %}
     <section class="order-editor__panel" id="creator-offer-card" aria-labelledby="creator-offer-card-title">
-      <h2 id="creator-offer-card-title">Карточка креатора до отклика</h2>
-      <p class="form-hint">Уберите упоминания бренда и ссылки из публичного текста. Проверьте картинку внизу, прежде чем разрешить её показывать.</p>
+      <h2 id="creator-offer-card-title">Что увидит креатор</h2>
+      <p class="form-hint">До отклика креатор видит эту карточку. Текст оффера в брифе сохраняется отдельно. Уберите из публичного текста бренд, ссылки и контакты. Проверьте обложку перед показом.</p>
+      {% if card and obj.status != 'deleted' %}
+      <div class="order-editor__preview">
+        <button type="button" class="btn btn-outline-primary" id="order-preview-copy">Скопировать команду предпросмотра в Telegram</button>
+        <span class="form-hint">Отправьте команду боту в личном чате с аккаунта администратора. Бот покажет сохранённую версию без рассылки.</span>
+        <input hidden readonly class="form-control" id="order-preview-command" aria-label="Команда предпросмотра" value="/preview_offer {{ obj.order_id }}">
+        <span role="status" id="order-preview-feedback"></span>
+      </div>
+      {% elif obj.status != 'deleted' %}
+      <p class="form-hint">Чтобы получить команду предпросмотра в Telegram, заполните и сохраните карточку.</p>
+      {% endif %}
       {% if obj.creator_offer_card is none %}
       <label class="form-check">
         <input class="form-check-input" type="checkbox" name="creator_card_enable" value="yes">
@@ -227,6 +239,7 @@
       <h2 id="order-edit-files-title">Фото и менеджеры</h2>
       {% if order_image_preview %}
         <img src="{{ order_image_preview }}" alt="Изображение товара из сохранённого заказа" class="order-editor__photo" loading="lazy">
+        <p hidden class="form-hint" id="order-photo-unavailable">Не удалось показать сохранённое фото. Обновите страницу, чтобы повторить загрузку.</p>
       {% endif %}
       <div class="order-editor__photo-prompt mb-3">
         <div class="order-editor__photo-prompt-heading">

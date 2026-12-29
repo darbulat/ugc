@@ -121,10 +121,34 @@ function readValue(field) {
 
 editor.addEventListener("submit", (event) => {
   if (event.submitter?.value === "Activate order" &&
-      !window.confirm("Активировать заказ? Подходящим креаторам будет отправлено предложение.")) {
+      !window.confirm("Запустить рассылку? Подходящим креаторам будет отправлено предложение.")) {
     event.preventDefault();
   }
 });
+
+document.getElementById("order-preview-copy")?.addEventListener("click", async () => {
+  const command = document.getElementById("order-preview-command");
+  const feedback = document.getElementById("order-preview-feedback");
+  try {
+    await navigator.clipboard.writeText(command.value);
+    command.hidden = true;
+    feedback.textContent = "Команда скопирована.";
+  } catch {
+    command.hidden = false;
+    command.select();
+    feedback.textContent = "Скопируйте выделенную команду.";
+  }
+});
+
+const savedPhoto = editor.querySelector(".order-editor__photo");
+if (savedPhoto) {
+  const showPhotoError = () => {
+    savedPhoto.hidden = true;
+    document.getElementById("order-photo-unavailable").hidden = false;
+  };
+  savedPhoto.addEventListener("error", showPhotoError);
+  if (savedPhoto.complete && !savedPhoto.naturalWidth) showPhotoError();
+}
 
 const briefLink = editor.elements.namedItem("brief_link");
 const offerText = editor.elements.namedItem("offer_text");
