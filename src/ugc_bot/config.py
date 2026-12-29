@@ -447,7 +447,7 @@ class InstagramConfig(BaseSettings):
     model_config = _ENV
 
     instagram_discovery_metrics_enabled: bool = Field(
-        default=False, alias="INSTAGRAM_DISCOVERY_METRICS_ENABLED"
+        default=True, alias="INSTAGRAM_DISCOVERY_METRICS_ENABLED"
     )
 
     instagram_profile_maintenance_enabled: bool = Field(
@@ -456,6 +456,13 @@ class InstagramConfig(BaseSettings):
     instagram_identity_context: str = Field(
         default="", alias="INSTAGRAM_IDENTITY_CONTEXT", max_length=200
     )
+
+    @property
+    def metrics_context(self) -> str:
+        """Only enable Discovery reads with an explicit identity context."""
+        if not self.instagram_discovery_metrics_enabled:
+            return ""
+        return self.instagram_identity_context.strip()
 
     instagram_webhook_verify_token: str = Field(
         default="", alias="INSTAGRAM_WEBHOOK_VERIFY_TOKEN"

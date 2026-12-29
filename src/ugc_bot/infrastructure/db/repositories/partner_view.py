@@ -21,6 +21,9 @@ from ugc_bot.infrastructure.db import models as m
 from ugc_bot.infrastructure.db.collaboration_models import CollaborationModel
 from ugc_bot.infrastructure.db.manager_application_models import APPLICATIONS
 from ugc_bot.infrastructure.db.repositories.financial_items import _session
+from ugc_bot.infrastructure.db.repositories.instagram_metrics import (
+    instagram_metrics,
+)
 from ugc_bot.infrastructure.db.repositories.partner_pending import (
     network_work_counts,
     public_identity,
@@ -102,21 +105,22 @@ def _network(actor_id, at, *, has_manager_applications):
     )
 
 
-async def _members(db, rows):
-    ids = [r["user_id"] for r in rows]
-    counts = await _work_counts(db, ids)
-    socials = {}
-    if ids and await _installed(db, ("creator_social_accounts",)):
-        for social in (
-            await db.execute(
-                select(SocialAccountModel.__table__)
-                .where(SocialAccountModel.user_id.in_(ids))
-                .order_by(SocialAccountModel.platform)
-            )
-        ).mappings():
-            socials.setdefault(social["user_id"], []).append(social)
+async def _instagram_stats(db, ids, context):
     stats = {}
-    if ids and await _installed(db, ("instagram_stats",)):
+    if ids and context:
+        metrics = instagram_metrics(context).c
+        result = await db.execute(
+            select(
+                metrics.user_id,
+                metrics.meta_id.label("instagram_id"),
+                metrics.followers.label("followers_count"),
+                metrics.source.label("provider"),
+                metrics.observed_at.label("fetched_at"),
+                metrics.legacy_id_matches,
+            ).where(metrics.user_id.in_(ids))
+        )
+        stats = {r["user_id"]: r for r in result.mappings()}
+    elif ids and await _installed(db, ("instagram_stats",)):
         stats = {
             r["user_id"]: r
             for r in (
@@ -131,6 +135,23 @@ async def _members(db, rows):
                 )
             ).mappings()
         }
+    return stats
+
+
+async def _members(db, rows, context=""):
+    ids = [r["user_id"] for r in rows]
+    counts = await _work_counts(db, ids)
+    socials = {}
+    if ids and await _installed(db, ("creator_social_accounts",)):
+        for social in (
+            await db.execute(
+                select(SocialAccountModel.__table__)
+                .where(SocialAccountModel.user_id.in_(ids))
+                .order_by(SocialAccountModel.platform)
+            )
+        ).mappings():
+            socials.setdefault(social["user_id"], []).append(social)
+    stats = await _instagram_stats(db, ids, context)
     members = []
     for row in rows:
         uid = row["user_id"]
@@ -146,7 +167,9 @@ async def _members(db, rows):
                 and metric["instagram_id"] == row["instagram_user_id"]
                 and metric["followers_count"] is not None
                 and metric["provider"]
-                and metric["fetched_at"]
+                # A matching historical ID can establish the count even
+                # when the actual observation date was never recorded.
+                and (metric["fetched_at"] or metric.get("legacy_id_matches"))
             )
             accounts.append(
                 {
@@ -177,7 +200,8 @@ async def _members(db, rows):
                         "verification_source"
                     ]
                     if (
-                        account["followers_count"] is None
+                        context
+                        or account["followers_count"] is None
                         or not account["metrics_source"]
                         or account["metrics_fetched_at"] is None
                         or (
@@ -454,6 +478,9 @@ async def _assignments(db, actor_id, page):
 
 
 class SqlAlchemyPartnerViewRepository:
+    def __init__(self, metrics_context: str = ""):
+        self.metrics_context = metrics_context
+
     async def read(
         self,
         actor_id,
@@ -529,7 +556,7 @@ class SqlAlchemyPartnerViewRepository:
             .mappings()
             .all()
         )
-        members = await _members(db, rows)
+        members = await _members(db, rows, self.metrics_context)
         financial = await _financial(db, actor_id, at)
         legacy_income = await _legacy_referral_income(db, actor_id, at)
         overrides = await _overrides(db, actor_id, at)

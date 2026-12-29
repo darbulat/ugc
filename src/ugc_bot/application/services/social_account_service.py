@@ -11,6 +11,7 @@ from ugc_bot.application.native_principal_ports import (
 )
 from ugc_bot.application.ports import (
     BloggerProfileRepository,
+    InstagramStatsRepository,
     TransactionManager,
 )
 from ugc_bot.application.social_ports import (
@@ -102,6 +103,40 @@ class SocialAccountService:
     blogger_repo: BloggerProfileRepository
     transaction_manager: TransactionManager | None = None
     editor_repository: SocialEditorRepository | None = None
+    instagram_stats_repo: InstagramStatsRepository | None = None
+
+    async def _with_metrics(
+        self, accounts: tuple[SocialAccount, ...], session: object | None
+    ) -> tuple[SocialAccount, ...]:
+        """Only decorate the Instagram card returned by a read."""
+        if not self.instagram_stats_repo or not accounts:
+            return accounts
+        account = accounts[0]
+        if not account.verified or not account.external_id:
+            return accounts
+        counts = await self.instagram_stats_repo.get_audience_counts(
+            [account.user_id], session=session
+        )
+        metric = counts.get(account.user_id)
+        if metric is None or metric.meta_id != account.external_id:
+            return (
+                replace(
+                    account,
+                    followers_count=None,
+                    metrics_source=None,
+                    metrics_fetched_at=None,
+                ),
+                *accounts[1:],
+            )
+        return (
+            replace(
+                account,
+                followers_count=metric.followers_count,
+                metrics_source=metric.followers_source,
+                metrics_fetched_at=metric.followers_observed_at,
+            ),
+            *accounts[1:],
+        )
 
     def _editor(
         self,
@@ -210,7 +245,9 @@ class SocialAccountService:
             facts = await repository.read_editor(
                 user_id, principal=principal, session=session
             )
-            accounts = self._project(facts, user_id)
+            accounts = await self._with_metrics(
+                self._project(facts, user_id), session
+            )
             return SocialEditorState(
                 accounts,
                 self._next(accounts, skipped=skipped, include_vk=include_vk),
@@ -374,7 +411,11 @@ class SocialAccountService:
             extra = await self.account_repo.list_accounts(
                 user_id, session=db_session
             )
-            return list(self._accounts(profile, extra))
+            return list(
+                await self._with_metrics(
+                    self._accounts(profile, extra), db_session
+                )
+            )
 
         return await self._run(run, session)
 

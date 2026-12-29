@@ -59,9 +59,13 @@ class CreatorSocialSummary(TypedDict):
     without_followers: int
 
 
-def instagram_audience_count() -> ColumnElement[int | None]:
-    """Only nonnegative counts are usable in legacy Instagram profiles."""
-    count = BloggerProfileModel.instagram_followers_count
+def instagram_audience_count(metrics=None) -> ColumnElement[int | None]:
+    """Only nonnegative audience counts can be displayed or filtered."""
+    count = (
+        metrics.c.followers
+        if metrics is not None
+        else BloggerProfileModel.instagram_followers_count
+    )
     return case((count >= 0, count))
 
 
@@ -170,6 +174,7 @@ def creator_directory_filters(
     *,
     platform_followers_min: int | None = None,
     platform_followers_unknown: bool = False,
+    metrics=None,
 ) -> list[ColumnElement[bool]]:
     filters = _person_search(q, BloggerProfileModel.instagram_url)
     filters.extend(_complaint_filter(with_complaints))
@@ -191,14 +196,12 @@ def creator_directory_filters(
             )
         )
     if followers_min is not None and followers_min >= 0:
-        filters.append(
-            BloggerProfileModel.instagram_followers_count >= followers_min
-        )
+        filters.append(instagram_audience_count(metrics) >= followers_min)
     if platform == SocialPlatform.INSTAGRAM:
         filters.append(func.trim(BloggerProfileModel.instagram_url) != "")
         filters.extend(
             _audience_conditions(
-                instagram_audience_count(),
+                instagram_audience_count(metrics),
                 platform_followers_min,
                 platform_followers_unknown,
             )

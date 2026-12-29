@@ -21,6 +21,9 @@ from ugc_bot.infrastructure.db.repositories.creator_invites import (
     creator_availability,
     order_for_invite,
 )
+from ugc_bot.infrastructure.db.repositories.instagram_metrics import (
+    instagram_metrics,
+)
 from ugc_bot.infrastructure.db.repositories.invite_partners import (
     admin_managers,
     profile_referrer,
@@ -30,7 +33,15 @@ from ugc_bot.infrastructure.db.repositories.invite_partners import (
 LIMIT = 8
 
 
-def _rows():
+def _rows(context=""):
+    metrics = instagram_metrics(context) if context else None
+    names = metrics if metrics is not None else InstagramStatsModel.__table__
+    legacy = metrics.c.legacy_name if metrics is not None else names.c.full_name
+    name = (
+        func.coalesce(metrics.c.meta_name, legacy)
+        if metrics is not None
+        else legacy
+    )
     return (
         select(
             UserModel.user_id,
@@ -39,7 +50,8 @@ def _rows():
             UserModel.telegram_id,
             APPLICATIONS.c.answers["name"].as_string().label("manager_name"),
             APPLICATIONS.c.instagram.label("manager_instagram"),
-            InstagramStatsModel.full_name,
+            name.label("full_name"),
+            legacy.label("legacy_name"),
             BloggerProfileModel.instagram_url,
         )
         .outerjoin(APPLICATIONS, APPLICATIONS.c.user_id == UserModel.user_id)
@@ -48,8 +60,8 @@ def _rows():
             BloggerProfileModel.user_id == UserModel.user_id,
         )
         .outerjoin(
-            InstagramStatsModel,
-            InstagramStatsModel.user_id == UserModel.user_id,
+            names,
+            names.c.user_id == UserModel.user_id,
         )
     )
 
@@ -106,11 +118,11 @@ def person(row):
     )
 
 
-def selected_person(db, identity):
+def selected_person(db, identity, context=""):
     if identity is None:
         return None
     return person(
-        db.execute(_rows().where(UserModel.user_id == identity))
+        db.execute(_rows(context).where(UserModel.user_id == identity))
         .mappings()
         .one_or_none()
     )
@@ -132,11 +144,11 @@ def _query_words(query):
     ]
 
 
-def search_people(db, order, kind, query):
+def search_people(db, order, kind, query, context=""):
     words = _query_words(query)
     if not words:
         return dict(results=[], more=False)
-    statement = _rows()
+    statement = _rows(context)
     if kind == "manager":
         statement = statement.where(
             UserModel.user_id.in_(
@@ -160,7 +172,8 @@ def search_people(db, order, kind, query):
         UserModel.telegram,
         APPLICATIONS.c.answers["name"].as_string(),
         APPLICATIONS.c.instagram,
-        InstagramStatsModel.full_name,
+        statement.selected_columns.full_name,
+        statement.selected_columns.legacy_name,
         BloggerProfileModel.instagram_url,
     )
     for word in words:
@@ -194,7 +207,7 @@ def _read(engine, order_id, callback):
         return callback(db, order)
 
 
-def register_invite_directory(app, auth, engine):
+def register_invite_directory(app, auth, engine, context=""):
 
     @app.get("/admin/orders/{order_id}/creator-invites/search")
     async def admin_invite_search(request: Request, order_id: UUID):
@@ -208,7 +221,7 @@ def register_invite_directory(app, auth, engine):
             _read,
             engine,
             order_id,
-            lambda db, order: search_people(db, order, kind, query),
+            lambda db, order: search_people(db, order, kind, query, context),
         )
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
@@ -227,7 +240,7 @@ def register_invite_directory(app, auth, engine):
             referrer = profile_referrer(db, order_id, instagram, telegram)
             return dict(
                 availability=availability,
-                referrer=selected_person(db, referrer["user_id"])
+                referrer=selected_person(db, referrer["user_id"], context)
                 if referrer
                 else None,
             )

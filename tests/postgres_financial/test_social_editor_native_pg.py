@@ -43,7 +43,10 @@ def social_pg_evidence():
 
 
 @pytest_asyncio.fixture
-async def social_case(financial_pg_engine):
+async def social_case(financial_pg_engine, request, monkeypatch):
+    if hasattr(request, "param"):
+        monkeypatch.setenv("INSTAGRAM_IDENTITY_CONTEXT", "social-test")
+        monkeypatch.setenv("INSTAGRAM_DISCOVERY_METRICS_ENABLED", request.param)
     case = SocialEditorCase(financial_pg_engine)
     try:
         await case.seed()
@@ -723,6 +726,7 @@ async def test_actual_sql_editor_port_refuses_wrong_owner_or_uuid_only_proof(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("platform", ["telegram", "max"])
+@pytest.mark.parametrize("social_case", ["true", "false"], indirect=True)
 async def test_stored_canonical_instagram_provenance_and_stored_id_guard(
     social_case, platform
 ):
