@@ -133,7 +133,7 @@ def inventory():
 def protect_containers(containers, current):
     """Include stopped and foreign containers, plus pinned rollback configs."""
     pinned = set(current.values())
-    running = set()
+    verified = set()
     for c in containers:
         pinned.update((c["Image"], c["Config"]["Image"]))
         labels = c["Config"].get("Labels") or {}
@@ -141,15 +141,18 @@ def protect_containers(containers, current):
             continue
         if labels.get("com.docker.compose.oneoff", "").lower() == "true":
             continue
+        service = labels["com.docker.compose.service"]
         state = c["State"]
         if state["Running"]:
-            service = labels["com.docker.compose.service"]
             require(current[service] == c["Image"])
             require(state["Status"] == "running")
             require(
                 state.get("Health", {}).get("Status", "healthy") == "healthy"
             )
-            running.add(service)
+            verified.add(service)
+        elif release.is_paused_collector(service, c):
+            require(current.get(service) == c["Image"])
+            verified.add(service)
         for config in labels["com.docker.compose.project.config_files"].split(
             ","
         ):
@@ -157,7 +160,7 @@ def protect_containers(containers, current):
             if path.is_relative_to(release.RELEASE_ROOT):
                 pinned.update(images(path).values())
                 pinned.update(rollback_images(path.parent))
-    return pinned, running
+    return pinned, verified
 
 
 def rollback_images(path):
@@ -287,12 +290,12 @@ def plan(expected):
     history = verified_history()
     require(any(path == anchor and at for at, path, _ in history))
     containers, local = inventory()
-    pinned, running = protect_containers(containers, current)
+    pinned, verified = protect_containers(containers, current)
     manifest = read(anchor / "manifest.json")
     require(manifest["revision"] == anchor.parent.name)
-    require(manifest["services"] and set(manifest["services"]) <= running)
-    require(REQUIRED_RUNNING.intersection(current) <= running)
-    require(all(current[s] in local for s in running))
+    require(manifest["services"] and set(manifest["services"]) <= verified)
+    require(REQUIRED_RUNNING.intersection(current) <= verified)
+    require(all(current[s] in local for s in verified))
     pinned.update(images(anchor / "previous-compose.json").values())
     pinned.update(protect_history(history, current, local))
     for file in OPERATIONS.glob("*image-id"):

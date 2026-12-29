@@ -8,6 +8,7 @@ from ugc_bot.application.services.instagram_stats_collector_service import (
     InstagramStatsCollectorService,
     RunOnceResult,
 )
+from ugc_bot.config import InstagramConfig
 from ugc_bot.instagram_stats_collector_scheduler import run_loop, run_once
 
 
@@ -98,23 +99,45 @@ async def test_run_once_logs_updated_and_failed_users() -> None:
     )
 
 
-def test_main_exits_when_stats_collector_disabled() -> None:
-    """main() exits when INSTAGRAM_STATS_COLLECTOR_ENABLED is False."""
-    from ugc_bot.instagram_stats_collector_scheduler import main
+@pytest.mark.parametrize("legacy_enabled", [None, "true", "false"])
+def test_collector_stays_off_with_existing_credentials(
+    monkeypatch, tmp_path, legacy_enabled
+) -> None:
+    from ugc_bot import instagram_stats_collector_scheduler as scheduler
 
-    with patch(
-        "ugc_bot.instagram_stats_collector_scheduler.load_config"
-    ) as mock_load:
-        config = MagicMock()
-        config.log.log_level = "INFO"
-        config.log.log_format = "json"
-        config.instagram.instagram_stats_collector_enabled = False
-        config.db.database_url = "postgresql://localhost/db"
-        mock_load.return_value = config
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SCRAPECREATORS_COLLECTOR_ENABLED", raising=False)
+    monkeypatch.delenv("INSTAGRAM_STATS_COLLECTOR_ENABLED", raising=False)
+    if legacy_enabled is not None:
+        monkeypatch.setenv("INSTAGRAM_STATS_COLLECTOR_ENABLED", legacy_enabled)
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "synthetic")
+    monkeypatch.setenv("INSTAGRAM_STATS_UPDATE_ENABLED", "true")
+    monkeypatch.setenv("INSTAGRAM_DISCOVERY_METRICS_ENABLED", "true")
+    monkeypatch.setenv("INSTAGRAM_IDENTITY_CONTEXT", "test")
+    config = MagicMock()
+    config.instagram = InstagramConfig()
+    config.db.database_url = "postgresql://localhost/db"
+    with (
+        patch.object(scheduler, "load_config", return_value=config),
+        patch.object(scheduler, "configure_logging"),
+        patch.object(scheduler, "install_exception_hooks"),
+        patch.object(scheduler, "log_startup_info"),
+        patch.object(scheduler, "Container", autospec=True) as container,
+        patch.object(scheduler, "run_loop") as loop,
+    ):
+        scheduler.main()
 
-        main()
+    container.assert_not_called()
+    loop.assert_not_called()
+    assert config.instagram.instagram_stats_update_enabled
+    assert config.instagram.metrics_context == "test"
 
-    mock_load.assert_called_once()
+
+def test_scrapecreators_explicit_opt_in(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("INSTAGRAM_STATS_COLLECTOR_ENABLED", "false")
+    monkeypatch.setenv("SCRAPECREATORS_COLLECTOR_ENABLED", "true")
+    assert InstagramConfig().instagram_stats_collector_enabled
 
 
 def test_main_exits_when_no_database_url() -> None:

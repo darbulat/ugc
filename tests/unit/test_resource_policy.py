@@ -111,6 +111,102 @@ def test_preflight_prevents_unsafe_updates(policy_module, policy, failure):
         policy_module.plan(policy, containers, host_memory, samples)
 
 
+@pytest.mark.parametrize(
+    "mode,resumed",
+    [("plan", False), ("apply", False), ("rotate", False), ("apply", True)],
+)
+def test_paused_collector_skips_sampling_and_updates(
+    policy_module, policy, monkeypatch, tmp_path, mode, resumed
+):
+    module = policy_module
+    name = "instagram_stats_collector_scheduler"
+    containers = {s: container() for s in module.SERVICES}
+    for service, item in containers.items():
+        item["Id"] = service
+        limits = module.proposed_limits(item, policy["services"][service])
+        item["HostConfig"].update(limits)
+    worker = containers[name]
+    worker["Config"]["Env"] = ["SCRAPECREATORS_COLLECTOR_ENABLED=false"]
+    worker["State"].update(Status="exited", Running=False, Pid=0, ExitCode=0)
+    worker["HostConfig"]["Memory"] = 0
+    sampled = set()
+
+    def sample(current):
+        assert current["State"]["Pid"]
+        sampled.add(current["Id"])
+        return {"current": 0, "peak": 0, "pids": 1}
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("SwapTotal: 0 kB")
+    monkeypatch.setattr(module, "Path", lambda _: meminfo)
+    monkeypatch.setattr(module, "inventory", lambda: containers)
+    monkeypatch.setattr(module, "cgroup_sample", sample)
+    monkeypatch.setattr(
+        module.release,
+        "checked",
+        lambda _: json.dumps({"MemTotal": 16 * 1024**3, "NCPU": 4}),
+    )
+    snapshot = {"services": {s: {} for s in containers}}
+    monkeypatch.setattr(module.release, "public_smoke", lambda: None)
+    monkeypatch.setattr(module.release, "live_snapshot", lambda _: snapshot)
+    monkeypatch.setattr(module.release, "write_snapshot", lambda *_: None)
+    monkeypatch.setattr(module, "prepare_directory", lambda _: tmp_path)
+    published = []
+    monkeypatch.setattr(
+        module, "publish", lambda *args: published.extend(args[-1])
+    )
+    monkeypatch.setattr(module, "rotate_replicas", lambda *_: None)
+    updates = []
+
+    def apply_limits(_, desired, *args):
+        updates.extend(desired)
+        if resumed:
+            worker["State"].update(Status="running", Running=True, Pid=123)
+
+    monkeypatch.setattr(module, "apply_limits", apply_limits)
+    if resumed:
+        with pytest.raises(RuntimeError, match="Collector state changed"):
+            module.execute(mode, policy)
+        assert not published
+        return
+    module.execute(mode, policy)
+    assert sampled == module.SERVICES - {name}
+    assert set(updates) == (sampled if mode == "apply" else set())
+    assert set(published) == (set() if mode == "plan" else sampled)
+
+
+def test_paused_collector_keeps_restart_capacity(policy_module, policy):
+    containers = {s: container() for s in policy_module.SERVICES}
+    worker = containers["instagram_stats_collector_scheduler"]
+    worker["State"].update(Status="exited", Running=False, Pid=0, ExitCode=0)
+    samples = {s: {"current": 0, "peak": 0, "pids": 1} for s in containers}
+    required = policy["minimum_host_reserve_mib"] + sum(
+        limits["memory_mib"] for limits in policy["services"].values()
+    )
+    with pytest.raises(RuntimeError, match="host memory budget"):
+        policy_module.plan(policy, containers, required * 1024**2 - 1, samples)
+
+
+@pytest.mark.parametrize("problem", ["enabled", "oom", "failed", "meta"])
+def test_resource_plan_rejects_unexpected_stop(policy_module, policy, problem):
+    containers = {s: container() for s in policy_module.SERVICES}
+    worker = containers["instagram_stats_collector_scheduler"]
+    if problem == "meta":
+        worker = containers["instagram_stats_scheduler"]
+    if problem == "enabled":
+        worker["Config"]["Env"] = ["SCRAPECREATORS_COLLECTOR_ENABLED=YES"]
+    worker["State"].update(
+        Status="exited",
+        Running=False,
+        Pid=0,
+        ExitCode=int(problem == "failed"),
+        OOMKilled=problem == "oom",
+    )
+    samples = {s: {"current": 0, "peak": 0, "pids": 1} for s in containers}
+    with pytest.raises(RuntimeError, match="Service is not healthy"):
+        policy_module.plan(policy, containers, 16 * 1024**3, samples)
+
+
 def test_rollback_restores_full_host_capacity_for_unlimited(policy_module):
     result = policy_module.rollback_limits(container(), 16 * 1024**3, 4)
     assert result == {

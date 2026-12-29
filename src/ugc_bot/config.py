@@ -102,7 +102,7 @@ _FLAT_KEYS = {
         "INSTAGRAM_BUSINESS_ACCESS_TOKEN",
         "INSTAGRAM_WEB_PROFILE_ENABLED",
         "INSTAGRAM_WEB_PROFILE_APP_ID",
-        "INSTAGRAM_STATS_COLLECTOR_ENABLED",
+        "SCRAPECREATORS_COLLECTOR_ENABLED",
         "INSTAGRAM_STATS_COLLECTOR_INTERVAL_SECONDS",
         "INSTAGRAM_STATS_COLLECTOR_BATCH_SIZE",
         "INSTAGRAM_STATS_COLLECTOR_DELAY_SECONDS",
@@ -498,8 +498,10 @@ class InstagramConfig(BaseSettings):
     instagram_stats_delay_seconds: float = Field(
         default=1.0, alias="INSTAGRAM_STATS_DELAY_SECONDS"
     )
+    # Existing deployments may still set INSTAGRAM_STATS_COLLECTOR_ENABLED.
+    # Require a fresh opt-in before making any more paid requests.
     instagram_stats_collector_enabled: bool = Field(
-        default=True, alias="INSTAGRAM_STATS_COLLECTOR_ENABLED"
+        default=False, alias="SCRAPECREATORS_COLLECTOR_ENABLED"
     )
     instagram_stats_collector_interval_seconds: int = Field(
         default=86400, alias="INSTAGRAM_STATS_COLLECTOR_INTERVAL_SECONDS"

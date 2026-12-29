@@ -320,7 +320,8 @@ services:
       pgbouncer:
         condition: service_started
     command: ["python", "-m", "ugc_bot.instagram_stats_collector_scheduler"]
-    restart: unless-stopped
+    # A disabled collector exits successfully and must stay stopped.
+    restart: on-failure
 
   wal_archive_init:
     image: alpine:3.20
