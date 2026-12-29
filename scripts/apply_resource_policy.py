@@ -157,15 +157,19 @@ def check_headroom(service, desired, sample, percent):
 
 def plan(policy, containers, host_memory, samples):
     result = {}
+    reserve = policy["minimum_host_reserve_mib"] * MIB
     for service, limits in policy["services"].items():
         current = containers[service]
+        if release.is_paused_collector(service, current):
+            # Keep capacity for an explicit restart without touching the worker.
+            reserve += limits["memory_mib"] * MIB
+            continue
         healthy(current)
         desired = proposed_limits(current, limits)
         check_headroom(
             service, desired, samples[service], policy["peak_headroom_percent"]
         )
         result[service] = desired
-    reserve = policy["minimum_host_reserve_mib"] * MIB
     if sum(x["Memory"] for x in result.values()) + reserve > host_memory:
         raise RuntimeError("Policy exceeds host memory budget")
     return result
@@ -307,7 +311,7 @@ def rotate_replicas(directory, containers, snapshot, logging):
         )
 
 
-def publish(directory, snapshot, policy, mode):
+def publish(directory, snapshot, policy, mode, active_services=SERVICES):
     if not (directory / "compose.json").exists():
         release.write_snapshot(directory / "compose.json", snapshot)
     saved = release.normalized_services(
@@ -316,7 +320,7 @@ def publish(directory, snapshot, policy, mode):
     if saved != snapshot["services"]:
         raise RuntimeError("Verified settings differ from prepared snapshot")
     pending = copy.deepcopy(snapshot)
-    for service in SERVICES:
+    for service in active_services:
         pending["services"][service]["logging"] = policy["logging"]
     release.write_snapshot(directory / "pending-logging-compose.json", pending)
     release.private_json(
@@ -330,7 +334,7 @@ def publish(directory, snapshot, policy, mode):
             "policy": policy,
             "pending_logging": [
                 s
-                for s in sorted(SERVICES)
+                for s in sorted(active_services)
                 if snapshot["services"][s].get("logging") != policy["logging"]
             ],
         },
@@ -348,7 +352,11 @@ def execute(mode, policy):
     ):
         raise RuntimeError("Review swap policy on this host first")
     containers = inventory()
-    samples = {s: cgroup_sample(containers[s]) for s in SERVICES}
+    samples = {
+        s: cgroup_sample(containers[s])
+        for s in SERVICES
+        if containers[s]["State"]["Status"] == "running"
+    }
     desired = plan(policy, containers, info["MemTotal"], samples)
     for service, limits in desired.items():
         print(
@@ -383,14 +391,17 @@ def execute(mode, policy):
             policy["peak_headroom_percent"],
         )
     else:
-        for service in SERVICES:
+        for service in desired:
             actual = containers[service]["HostConfig"]
             if any(actual.get(k) != v for k, v in desired[service].items()):
                 raise RuntimeError("Apply resource stage before log rotation")
         rotate_replicas(directory, containers, snapshot, policy["logging"])
     current = inventory()
+    for service in SERVICES - desired.keys():
+        if not release.is_paused_collector(service, current[service]):
+            raise RuntimeError("Collector state changed during resource update")
     verified = release.live_snapshot(list(current.values()))
-    publish(directory, verified, policy, mode)
+    publish(directory, verified, policy, mode, desired.keys())
     print("Verified policy snapshot: " + str(directory), flush=True)
 
 

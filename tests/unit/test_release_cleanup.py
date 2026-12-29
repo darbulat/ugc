@@ -157,6 +157,57 @@ def test_stopped_or_external_container_holds_image(history):
     assert not history.mutations
 
 
+@pytest.fixture
+def paused_collector(history):
+    name = "instagram_stats_collector_scheduler"
+    path = history.anchor / "compose.json"
+    snapshot = json.loads(path.read_text())
+    snapshot["services"][name] = {"image": digest(5)}
+    save(path, snapshot)
+    history.local.add(digest(5))
+    worker = container(name, digest(5))
+    worker["Config"]["Env"] = ["INSTAGRAM_STATS_COLLECTOR_ENABLED=true"]
+    worker["State"].update(Running=False, Status="exited", ExitCode=0)
+    history.containers.append(worker)
+    return worker
+
+
+@pytest.mark.parametrize("in_manifest", [False, True])
+def test_cleanup_allows_paused_collector_and_pins_rollback(
+    history, paused_collector, in_manifest
+):
+    if in_manifest:
+        path = history.anchor / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["services"] = ["instagram_stats_collector_scheduler"]
+        save(path, manifest)
+    cleanup.run_locked(history.anchor, apply=True)
+    assert history.mutations == [
+        ["docker", "image", "rm", "--no-prune", digest(1)]
+    ]
+    assert paused_collector["Image"] in history.local
+    assert digest(3) in history.local
+
+
+@pytest.mark.parametrize("problem", ["failed", "enabled", "drift", "missing"])
+def test_cleanup_refuses_unexpected_collector_stop(
+    history, paused_collector, problem
+):
+    if problem == "failed":
+        paused_collector["State"]["ExitCode"] = 1
+    elif problem == "enabled":
+        paused_collector["Config"]["Env"] = [
+            "SCRAPECREATORS_COLLECTOR_ENABLED=true"
+        ]
+    elif problem == "drift":
+        paused_collector["Image"] = digest(2)
+    else:
+        history.containers.remove(paused_collector)
+    with pytest.raises(ValueError, match="Inconsistent release inventory"):
+        cleanup.run_locked(history.anchor, apply=True)
+    assert not history.mutations
+
+
 @pytest.mark.parametrize(
     "reason", ["alias", "revision", "different-id", "recent", "shared"]
 )
