@@ -772,7 +772,7 @@ def test_order_worklist_search_hide_and_restore(
     expect(page.get_by_role("link", name="Нет фото")).to_be_hidden()
     expect(copy_prompt).to_be_visible()
     page.once("dialog", lambda dialog: dialog.dismiss())
-    page.get_by_role("button", name="Активировать заказ").click()
+    page.get_by_role("button", name="Запустить рассылку").click()
     expect(page.get_by_label("Статус", exact=True)).to_have_value("new")
     geo = page.get_by_label("География", exact=True)
     geo.fill("любом")
@@ -1110,7 +1110,14 @@ def test_order_editor_can_save_brief_with_locked_terms(
                     advertiser_id=user_id,
                     status=OrderStatus.ACTIVE,
                     order_type=OrderType.UGC_PLUS_PLACEMENT,
-                    offer_text="Тестовый бриф",
+                    offer_text="Тестовый бриф " * 30,
+                    creator_offer_card={
+                        "title": "Съёмка",
+                        "task": "Снять видео",
+                        "deadline": "7 дней",
+                        "usage": "Публикация",
+                    },
+                    product_photo_file_id="saved_photo",
                     product_link="https://example.com",
                     price=1200,
                     bloggers_needed=4,
@@ -1122,7 +1129,37 @@ def test_order_editor_can_save_brief_with_locked_terms(
 
         _login(page, admin_server)
         edit = f"{admin_server}/admin/order-model/edit/{order_id}"
+        page.route(
+            f"**/admin/order-images/{order_id}",
+            lambda route: route.fulfill(status=404),
+        )
         page.goto(edit)
+        expect(page.locator(".chars-count-label")).to_have_count(0)
+        expect(page.locator("#offer_text-count")).to_contain_text("/ 4000")
+        expect(page.get_by_label("Пол креатора", exact=True)).to_be_visible()
+        expect(page.get_by_label("Возраст креатора от, лет")).to_be_visible()
+        expect(page.get_by_label("Возраст креатора до, лет")).to_be_visible()
+        expect(
+            page.get_by_label("Где и как используют контент")
+        ).to_be_visible()
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert page.locator(".order-editor h1").evaluate(
+                "el => el.offsetHeight <= 2 * "
+                "parseFloat(getComputedStyle(el).lineHeight) + 1"
+            )
+        page.get_by_role("link", name="Что увидит креатор").click()
+        expect(page.locator("#creator-offer-card-title")).to_be_in_viewport()
+        page.context.grant_permissions(
+            ["clipboard-read", "clipboard-write"], origin=admin_server
+        )
+        page.get_by_role("button", name="Скопировать команду").click()
+        expect(page.get_by_text("Команда скопирована.")).to_be_visible()
+        assert page.evaluate("navigator.clipboard.readText()") == (
+            f"/preview_offer {order_id}"
+        )
+        page.locator("#order-edit-files").scroll_into_view_if_needed()
+        expect(page.locator("#order-photo-unavailable")).to_be_visible()
         for name in ("order_type", "price", "bloggers_needed"):
             expect(page.locator(f"#{name}")).to_be_disabled()
         expect(page.locator("#order_type")).to_have_value(
@@ -1142,6 +1179,11 @@ def test_order_editor_can_save_brief_with_locked_terms(
         expect(page.locator("#offer_text")).to_have_value(
             "Обновлённый тестовый бриф"
         )
+        with Session(engine) as session:
+            saved = session.get(OrderModel, order_id)
+            assert saved.product_photo_file_id == "saved_photo"
+            assert saved.creator_offer_card["title"] == "Съёмка"
+            assert saved.status == OrderStatus.ACTIVE
     finally:
         engine.dispose()
 

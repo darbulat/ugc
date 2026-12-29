@@ -61,7 +61,7 @@ ORDER_GEOGRAPHY_HINT = (
 )
 ORDER_EDITOR_HINTS = {
     "price": "Вознаграждение креатора за заказ в указанной валюте.",
-    "status": "Для запуска рассылки нажмите «Активировать заказ».",
+    "status": "Для отправки предложений нажмите «Запустить рассылку».",
     "geography": ORDER_GEOGRAPHY_HINT,
     "filter_by_price": "Сравнивает цену в анкете креатора с ценой заказа.",
     "price_filter_delta": (
