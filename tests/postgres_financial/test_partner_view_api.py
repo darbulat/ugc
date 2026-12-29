@@ -439,14 +439,16 @@ async def test_own_network_identity_counts_and_pending_only_name_owned_members(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("observed", [None, 0])
+@pytest.mark.parametrize("discovery", ["true", "false"])
 async def test_partner_public_metrics_keep_latest_known_canonical_provenance(
-    collaboration_pg,
-    observed,
+    collaboration_pg, observed, discovery, monkeypatch
 ):
     from ugc_bot.domain.enums import WorkFormat
     from ugc_bot.infrastructure.db.models import InstagramStatsModel
     from ugc_bot.infrastructure.db.social_models import SocialAccountModel
 
+    monkeypatch.setenv("INSTAGRAM_IDENTITY_CONTEXT", "partner-test")
+    monkeypatch.setenv("INSTAGRAM_DISCOVERY_METRICS_ENABLED", discovery)
     container, config, body = await setup(
         collaboration_pg, "client", "telegram"
     )
@@ -512,6 +514,9 @@ async def test_partner_public_metrics_keep_latest_known_canonical_provenance(
             assert account["metrics_source"] == (
                 "observed-provider" if observed is None else "newer-observation"
             )
+            if discovery == "true" and observed is None:
+                # The old fetched_at can be a failed attempt.
+                assert account["metrics_fetched_at"] is None
             assert account["verification_source"] == "canonical_verification"
             assert "private_payload" not in result.text
             supplemental = result.json()["network"]["members"][0]["socials"][1]
@@ -520,6 +525,20 @@ async def test_partner_public_metrics_keep_latest_known_canonical_provenance(
                 supplemental["verified"] is False
                 and supplemental["followers_count"] is None
             )
+
+            # Neither the cached social row nor undated statistics from the
+            # old account may be attributed to a newly linked Instagram ID.
+            async with factory.begin() as db:
+                await db.execute(
+                    update(BloggerProfileModel)
+                    .where(BloggerProfileModel.user_id == data["creator"])
+                    .values(instagram_user_id="new-" + uuid4().hex)
+                )
+            changed = await client.post(PATH, json=body)
+            assert changed.status_code == 200
+            member = changed.json()["network"]["members"][0]
+            assert member["socials"][0]["followers_count"] is None
+            assert member["socials"][0]["metrics_source"] is None
     finally:
         await container.session_factory.kw["bind"].dispose()
 

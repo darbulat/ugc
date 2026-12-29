@@ -257,3 +257,68 @@ async def test_real_dispatch_filters_on_same_snapshot_and_relink(
         assert await candidates(True) == []
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("days,expected", [(1, 105), (20, 95), (21, 95)])
+async def test_matching_uses_latest_valid_measurement_per_metric(
+    financial_pg_engine, snapshot, days, expected
+):
+    owner, context = snapshot
+    observed = NOW - timedelta(days=days)
+    with financial_pg_engine.begin() as conn:
+        conn.execute(
+            H.update()
+            .where(H.c.user_id == owner)
+            .values(
+                identity_since=NOW - timedelta(days=30),
+                metrics_observed_at=observed,
+            )
+        )
+        conn.execute(
+            D.update()
+            .where(D.c.user_id == owner)
+            .values(
+                media_count=95,
+                media_observed_at=NOW - timedelta(days=20),
+                followers_count=95,
+                followers_observed_at=NOW - timedelta(days=20),
+            )
+        )
+        conn.execute(
+            P.__table__.update()
+            .where(P.user_id == owner)
+            .values(instagram_stats_fetched_at=NOW - timedelta(days=25))
+        )
+        conn.execute(
+            S.__table__.update()
+            .where(S.user_id == owner)
+            .values(media_count=105, followers_count=105, fetched_at=NOW)
+        )
+    engine, sessions = async_sessions(financial_pg_engine)
+    reader = build_repos(sessions, instagram_identity_context=context)[
+        "instagram_stats_repo"
+    ]
+    try:
+        counts = (await reader.get_audience_counts([owner]))[owner]
+        assert counts.media_count == counts.followers_count == expected
+        if expected == 105:
+            assert counts.followers_source == "scrapecreators"
+            assert counts.followers_observed_at == observed
+        else:
+            assert counts.followers_source == "meta_business_discovery"
+            assert counts.followers_observed_at == NOW - timedelta(days=20)
+        # A newer Graph reading must only replace the follower count.
+        with financial_pg_engine.begin() as conn:
+            conn.execute(
+                P.__table__.update()
+                .where(P.user_id == owner)
+                .values(
+                    instagram_stats_fetched_at=NOW, instagram_followers_count=0
+                )
+            )
+        counts = (await reader.get_audience_counts([owner]))[owner]
+        assert (counts.followers_count, counts.media_count) == (0, expected)
+        assert counts.followers_observed_at == NOW
+    finally:
+        await engine.dispose()

@@ -8,6 +8,7 @@ from ugc_bot.infrastructure.db.models import (
     BloggerProfileModel,
     InstagramStatsModel,
 )
+from ugc_bot.infrastructure.db.social_models import SocialAccountModel
 
 
 def instagram_metrics(context: str):
@@ -16,6 +17,7 @@ def instagram_metrics(context: str):
         raise ValueError("Instagram identity context required")
     p, s = BloggerProfileModel, InstagramStatsModel
     h, d = HEALTH.c, DISCOVERY.c
+    social = SocialAccountModel
     bound = sa.or_(
         h.user_id.is_(None),
         sa.and_(
@@ -38,49 +40,72 @@ def instagram_metrics(context: str):
             == sa.func.lower(p.instagram_username),
         ),
     )
+
+    def observation(count, at, valid):
+        return sa.case((sa.and_(valid, count >= 0), at))
+
+    graph_at = observation(
+        p.instagram_followers_count,
+        p.instagram_stats_fetched_at,
+        current(p.instagram_stats_fetched_at),
+    )
+    social_at = observation(
+        social.followers_count,
+        social.metrics_fetched_at,
+        current(social.metrics_fetched_at),
+    )
+    discovery_at = observation(
+        d.followers_count,
+        d.followers_observed_at,
+        current(d.followers_observed_at),
+    )
+    legacy_at = observation(s.followers_count, h.metrics_observed_at, legacy)
+    # PostgreSQL ignores NULLs in greatest(). A failed attempt can update
+    # s.fetched_at, so only the successful observation is eligible here.
+    latest = sa.func.greatest(social_at, graph_at, discovery_at, legacy_at)
+    historical = sa.and_(legacy, s.followers_count >= 0)
     graph = sa.and_(
         p.instagram_followers_count >= 0, current(p.instagram_stats_fetched_at)
     )
-    discovery = sa.and_(
-        d.followers_count >= 0, current(d.followers_observed_at)
-    )
-    use_discovery = sa.and_(
-        discovery,
-        sa.or_(
-            graph.is_not(True),
-            p.instagram_stats_fetched_at.is_(None),
-            d.followers_observed_at > p.instagram_stats_fetched_at,
-        ),
-    )
-    historical = sa.and_(legacy, s.followers_count >= 0)
 
-    def followers(discovered, primary, fallback):
+    def followers(stored, primary, discovered, fallback):
+        # The verified social row carries the original source for a profile
+        # snapshot. Prefer that row on ties, then Graph, then Discovery.
         return sa.case(
-            (use_discovery, discovered),
-            (graph, primary),
+            (social_at == latest, stored),
+            (graph_at == latest, primary),
+            (discovery_at == latest, discovered),
             (historical, fallback),
+            (graph, primary),
         )
 
+    media_at = observation(
+        d.media_count, d.media_observed_at, current(d.media_observed_at)
+    )
+    old_media_at = observation(s.media_count, h.metrics_observed_at, legacy)
     return (
         sa.select(
             p.user_id,
             p.instagram_user_id.label("meta_id"),
             followers(
-                d.followers_count,
+                social.followers_count,
                 p.instagram_followers_count,
+                d.followers_count,
                 s.followers_count,
             ).label("followers"),
+            latest.label("observed_at"),
             followers(
-                d.followers_observed_at,
-                p.instagram_stats_fetched_at,
-                h.metrics_observed_at,
-            ).label("observed_at"),
-            followers(
-                "meta_business_discovery", "instagram_graph_api", s.provider
+                social.metrics_source,
+                "instagram_graph_api",
+                "meta_business_discovery",
+                s.provider,
             ).label("source"),
+            sa.and_(historical, s.instagram_id == p.instagram_user_id).label(
+                "legacy_id_matches"
+            ),
             sa.case(
                 (
-                    sa.and_(d.media_count >= 0, current(d.media_observed_at)),
+                    media_at == sa.func.greatest(media_at, old_media_at),
                     d.media_count,
                 ),
                 (sa.and_(legacy, s.media_count >= 0), s.media_count),
@@ -104,6 +129,16 @@ def instagram_metrics(context: str):
         .select_from(p)
         .outerjoin(HEALTH, h.user_id == p.user_id)
         .outerjoin(s, s.user_id == p.user_id)
+        .outerjoin(
+            social,
+            sa.and_(
+                social.user_id == p.user_id,
+                social.platform == "instagram",
+                social.verified.is_(True),
+                p.confirmed.is_(True),
+                social.external_id == p.instagram_user_id,
+            ),
+        )
         .outerjoin(
             DISCOVERY,
             sa.and_(

@@ -116,6 +116,7 @@ async def _instagram_stats(db, ids, context):
                 metrics.followers.label("followers_count"),
                 metrics.source.label("provider"),
                 metrics.observed_at.label("fetched_at"),
+                metrics.legacy_id_matches,
             ).where(metrics.user_id.in_(ids))
         )
         stats = {r["user_id"]: r for r in result.mappings()}
@@ -166,7 +167,9 @@ async def _members(db, rows, context=""):
                 and metric["instagram_id"] == row["instagram_user_id"]
                 and metric["followers_count"] is not None
                 and metric["provider"]
-                and metric["fetched_at"]
+                # A matching historical ID can establish the count even
+                # when the actual observation date was never recorded.
+                and (metric["fetched_at"] or metric.get("legacy_id_matches"))
             )
             accounts.append(
                 {
