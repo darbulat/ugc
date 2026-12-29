@@ -45,6 +45,7 @@ async def test_previous_schema_setup_and_guarded_roundtrip(
     with isolated_financial_database(
         os.environ["FINANCIAL_TEST_DATABASE_URL"],
         target_revision="paid_selection_delivery_v1",
+        current_user_model=True,
     ) as engine:
         config = AppConfig.model_validate(
             {
