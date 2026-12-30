@@ -128,6 +128,6 @@ def test_synthetic_config_ignores_host_environment_and_dotenv(
     assert config.db.database_url == scoped
     assert config.bot.bot_token == "test-token"
     assert config.instagram.instagram_access_token == ""
-    assert config.instagram.scrapecreators_api_key == ""
+    assert "scrapecreators_api_key" not in config.instagram.model_dump()
     assert config.max_bot is None
     assert tmp_path == Path.cwd()

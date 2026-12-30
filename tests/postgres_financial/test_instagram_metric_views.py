@@ -78,6 +78,36 @@ def snapshot(financial_pg_engine):
 
 
 @pytest.mark.asyncio
+async def test_graph_followers_keep_archived_media_without_discovery(
+    financial_pg_engine, snapshot
+):
+    owner, context = snapshot
+    table = S.__table__
+    history = table.select().where(S.user_id == owner)
+    with financial_pg_engine.begin() as conn:
+        conn.execute(D.delete().where(D.c.user_id == owner))
+        conn.execute(
+            table.update()
+            .where(S.user_id == owner)
+            .values(raw_response={"data": {"media_count": 70}}, avg_likes=42)
+        )
+        before = conn.execute(history).mappings().one()
+
+    engine, sessions = async_sessions(financial_pg_engine)
+    reader = build_repos(sessions, instagram_identity_context=context)[
+        "instagram_stats_repo"
+    ]
+    try:
+        counts = (await reader.get_audience_counts([owner]))[owner]
+        assert counts.followers_source == "instagram_graph_api"
+        assert (counts.followers_count, counts.media_count) == (110, 70)
+        with financial_pg_engine.connect() as conn:
+            assert conn.execute(history).mappings().one() == before
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_same_meta_observation_across_matching_and_cabinets(
     financial_pg_engine, snapshot
 ):

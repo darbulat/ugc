@@ -54,29 +54,6 @@ def environment_of(container):
     return dict(item.split("=", 1) for item in container["Config"]["Env"])
 
 
-def is_paused_collector(service, container):
-    """Only the opted-out ScrapeCreators worker may exit successfully."""
-    if service != "instagram_stats_collector_scheduler":
-        return False
-    state = container["State"]
-    if (
-        state.get("Status") != "exited"
-        or state.get("Running") is not False
-        or state.get("ExitCode") != 0
-        or state.get("OOMKilled")
-        or state.get("Error")
-        or state.get("Restarting")
-    ):
-        return False
-    # Match the default and explicit false values accepted by InstagramConfig.
-    # The retired INSTAGRAM_STATS_COLLECTOR_ENABLED flag has no effect.
-    return all(
-        value.lower() in {"0", "false", "off", "no", "f", "n"}
-        for key, value in environment_of(container).items()
-        if key.upper() == "SCRAPECREATORS_COLLECTOR_ENABLED"
-    )
-
-
 def open_lock(path):
     """Use the existing lock inode even when it belongs to another operator."""
     try:

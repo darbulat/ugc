@@ -4,7 +4,6 @@
   "peak_headroom_percent": 140,
   "logging": {"driver": "json-file", "options": {"max-size": "20m", "max-file": "5"}},
   "services": {
-    "instagram_stats_collector_scheduler": {"memory_mib": 384, "cpus": 0.75, "pids": 256},
     "instagram_stats_scheduler": {"memory_mib": 384, "cpus": 0.75, "pids": 256},
     "certbot": {"memory_mib": 128, "cpus": 0.25, "pids": 64},
     "db_backup": {"memory_mib": 1024, "cpus": 1, "pids": 128},

@@ -53,7 +53,7 @@ def test_startup_redacts_real_config_external_api_keys(
     output, safe = emitted_config(config, json_mode, monkeypatch)
     assert "synthetic-scrape-credential" not in output
     assert "synthetic-dadata-credential" not in output
-    assert safe["instagram"]["scrapecreators_api_key"] == "***"
+    assert "scrapecreators_api_key" not in safe["instagram"]
     assert safe["geocoder"]["dadata_api_key"] == "***"
     assert safe["bot"]["bot_token"] == "***"
     assert safe["db"]["database_url"] == "***"
@@ -61,7 +61,7 @@ def test_startup_redacts_real_config_external_api_keys(
     assert safe["admin"]["admin_secret"] == "***"
     assert safe["kafka"]["kafka_enabled"] is False
     assert safe["log"]["log_level"] == config.log.log_level
-    assert safe["instagram"]["scrapecreators_base_url"].startswith("https://")
+    assert safe["instagram"]["instagram_api_base_url"].startswith("https://")
 
 
 @pytest.mark.parametrize("json_mode", [False, True])

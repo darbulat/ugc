@@ -34,7 +34,6 @@
 - ContactPricingService
 - ContentModerationService
 - ExchangeRateService
-- InstagramStatsCollectorService
 - InstagramStatsUpdateService
 - InstagramVerificationService
 - InteractionService

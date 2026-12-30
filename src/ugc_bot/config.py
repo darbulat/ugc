@@ -102,12 +102,6 @@ _FLAT_KEYS = {
         "INSTAGRAM_BUSINESS_ACCESS_TOKEN",
         "INSTAGRAM_WEB_PROFILE_ENABLED",
         "INSTAGRAM_WEB_PROFILE_APP_ID",
-        "SCRAPECREATORS_COLLECTOR_ENABLED",
-        "INSTAGRAM_STATS_COLLECTOR_INTERVAL_SECONDS",
-        "INSTAGRAM_STATS_COLLECTOR_BATCH_SIZE",
-        "INSTAGRAM_STATS_COLLECTOR_DELAY_SECONDS",
-        "SCRAPECREATORS_API_KEY",
-        "SCRAPECREATORS_BASE_URL",
     ],
     "geocoder": [
         "GEOCODER_PROVIDER",
@@ -498,45 +492,6 @@ class InstagramConfig(BaseSettings):
     instagram_stats_delay_seconds: float = Field(
         default=1.0, alias="INSTAGRAM_STATS_DELAY_SECONDS"
     )
-    # Existing deployments may still set INSTAGRAM_STATS_COLLECTOR_ENABLED.
-    # Require a fresh opt-in before making any more paid requests.
-    instagram_stats_collector_enabled: bool = Field(
-        default=False, alias="SCRAPECREATORS_COLLECTOR_ENABLED"
-    )
-    instagram_stats_collector_interval_seconds: int = Field(
-        default=86400, alias="INSTAGRAM_STATS_COLLECTOR_INTERVAL_SECONDS"
-    )
-    instagram_stats_collector_batch_size: int = Field(
-        default=50, alias="INSTAGRAM_STATS_COLLECTOR_BATCH_SIZE"
-    )
-    instagram_stats_collector_delay_seconds: float = Field(
-        default=3.0, alias="INSTAGRAM_STATS_COLLECTOR_DELAY_SECONDS"
-    )
-    instagram_stats_provider_fallback_delay_seconds: float = Field(
-        default=2.0,
-        alias="INSTAGRAM_STATS_PROVIDER_FALLBACK_DELAY_SECONDS",
-    )
-    scrapecreators_api_key: str = Field(
-        default="", alias="SCRAPECREATORS_API_KEY"
-    )
-    scrapecreators_base_url: str = Field(
-        default="https://api.scrapecreators.com",
-        alias="SCRAPECREATORS_BASE_URL",
-    )
-    instagram_stats_aiograpi_username: str = Field(
-        default="", alias="INSTAGRAM_STATS_AIOGRAPI_USERNAME"
-    )
-    instagram_stats_aiograpi_password: str = Field(
-        default="", alias="INSTAGRAM_STATS_AIOGRAPI_PASSWORD"
-    )
-    instagram_stats_aiograpi_session_path: str = Field(
-        default="", alias="INSTAGRAM_STATS_AIOGRAPI_SESSION_PATH"
-    )
-
-    @field_validator("scrapecreators_base_url")
-    @classmethod
-    def strip_scrapecreators_base_url_trailing_slash(cls, v: str) -> str:
-        return v.rstrip("/") if v else v
 
 
 class GeocoderConfig(BaseSettings):
