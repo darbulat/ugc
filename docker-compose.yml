@@ -306,23 +306,6 @@ services:
     command: ["python", "-m", "ugc_bot.instagram_stats_scheduler"]
     restart: unless-stopped
 
-  instagram_stats_collector_scheduler:
-    build: .
-    env_file: .env
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ugc}:${POSTGRES_PASSWORD:-ugc}@pgbouncer:6432/${POSTGRES_DB:-ugc}
-      INSTAGRAM_STATS_AIOGRAPI_SESSION_PATH: /app/instagram_session/.instagram_session.json
-    volumes:
-      - instagram_session_data:/app/instagram_session
-    depends_on:
-      db:
-        condition: service_healthy
-      pgbouncer:
-        condition: service_started
-    command: ["python", "-m", "ugc_bot.instagram_stats_collector_scheduler"]
-    # A disabled collector exits successfully and must stay stopped.
-    restart: on-failure
-
   wal_archive_init:
     image: alpine:3.20
     volumes:
@@ -669,7 +652,6 @@ volumes:
   loki_data:
   backup_data:
   wal_archive:
-  instagram_session_data:
 
 networks:
   default:

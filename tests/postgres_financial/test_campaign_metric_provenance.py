@@ -15,9 +15,6 @@ from tests.postgres_financial.test_campaign_drafts import (
     preview,
     save,
 )
-from ugc_bot.application.services.instagram_stats_collector_service import (
-    InstagramStatsCollectorService,
-)
 from ugc_bot.domain.entities import InstagramStats
 from ugc_bot.infrastructure.db.social_models import SocialAccountModel
 
@@ -47,24 +44,8 @@ async def test_failed_collection_touch_never_refreshes_campaign_measurement(
         )
     )
 
-    class ProfileScope:
-        # Limit this public collector run to its own real SQL-backed fixture.
-        async def list_confirmed_with_instagram_id(self, **kwargs):
-            return [await repos["blogger_repo"].get_by_user_id(creator)]
-
-    class OfflineFailure:
-        async def get_profile_stats_with_provider(self, username):
-            raise RuntimeError("synthetic offline collection failure")
-
-    collector = InstagramStatsCollectorService(
-        ProfileScope(),
-        stats,
-        OfflineFailure(),
-        env["container"].transaction_manager,
-        delay_seconds=0,
-    )
-    result = await collector.run_once()
-    assert result.errors == 1 and result.updated == 0
+    # Historical rows may have a recent attempt but no recent measurement.
+    await stats.touch_fetched_at(creator, datetime.now(timezone.utc))
     retained = await stats.get_by_user_id(creator)
     assert retained.followers_count == 1234 and retained.fetched_at > before
     assert retained.instagram_id == profile.instagram_user_id

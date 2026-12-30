@@ -59,7 +59,7 @@ read -rp "WARNING: This will stop ALL services and overwrite the database. Conti
 
 APP_SERVICES="app app_2 admin kafka_consumer outbox_processor scheduler \
     instagram_stats_scheduler \
-    instagram_stats_collector_scheduler instagram_webhook db_backup"
+    instagram_webhook db_backup"
 
 echo ""
 echo ">>> Stopping application services..."

@@ -65,20 +65,6 @@ class ManagerUserNotFoundError(ValueError):
         super().__init__(f"User with Telegram @{telegram_username} not found")
 
 
-class ScrapeCreatorsAPIError(RuntimeError):
-    """ScrapeCreators API error (e.g. 402 out of credits)."""
-
-    def __init__(
-        self,
-        message: str,
-        status_code: int,
-        response_text: str = "",
-    ) -> None:
-        super().__init__(message)
-        self.status_code = status_code
-        self.response_text = response_text
-
-
 class InstagramProfileUnavailableError(RuntimeError):
     """Meta 100/33 can mean missing object, scope or unavailable account."""
 

@@ -37,7 +37,6 @@ REQUIRED_RUNNING = set(release.PORTS) | {
     "kafka_consumer",
     "outbox_processor",
     "instagram_stats_scheduler",
-    "instagram_stats_collector_scheduler",
     "instagram_discovery_scheduler",
     "meta_token_monitor",
 }
@@ -149,9 +148,6 @@ def protect_containers(containers, current):
             require(
                 state.get("Health", {}).get("Status", "healthy") == "healthy"
             )
-            verified.add(service)
-        elif release.is_paused_collector(service, c):
-            require(current.get(service) == c["Image"])
             verified.add(service)
         for config in labels["com.docker.compose.project.config_files"].split(
             ","

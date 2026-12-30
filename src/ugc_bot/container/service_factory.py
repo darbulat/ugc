@@ -1,7 +1,6 @@
 """Factory for creating application services."""
 
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ugc_bot.application.cache_ports import CachePort
@@ -79,9 +78,6 @@ from ugc_bot.application.services.geocoder_rate_limit_store import (
 )
 from ugc_bot.application.services.geocoder_rate_limiter import (
     RateLimitedGeocoder,
-)
-from ugc_bot.application.services.instagram_stats_collector_service import (
-    InstagramStatsCollectorService,
 )
 from ugc_bot.application.services.instagram_stats_update_service import (
     InstagramStatsUpdateService,
@@ -445,58 +441,6 @@ def build_instagram_stats_scheduler_deps(
             ),
         ),
         "interval_seconds": ig_config.instagram_stats_update_interval_seconds,
-    }
-
-
-def _build_aiograpi_fetcher(config: AppConfig):
-    """Build AiograpiStatsFetcher when config and aiograpi are available."""
-    ig = config.instagram
-    username = (ig.instagram_stats_aiograpi_username or "").strip()
-    password = (ig.instagram_stats_aiograpi_password or "").strip()
-    if not username or not password:
-        return None
-    try:
-        from ugc_bot.infrastructure.instagram.aiograpi_stats_fetcher import (
-            AiograpiStatsFetcher,
-        )
-
-        session_path = (ig.instagram_stats_aiograpi_session_path or "").strip()
-        return AiograpiStatsFetcher(
-            instagram_username=username,
-            instagram_password=password,
-            session_path=Path(session_path) if session_path else None,
-        )
-    except ImportError:  # pragma: no cover
-        return None
-
-
-def build_instagram_stats_collector_scheduler_deps(
-    config: AppConfig,
-    repos,
-    transaction_manager,
-    stats_provider_client,
-):
-    """Build deps for Instagram stats collector scheduler."""
-    ig_config = config.instagram
-    aiograpi_fetcher = _build_aiograpi_fetcher(config)
-    return {
-        "instagram_stats_collector_service": (
-            InstagramStatsCollectorService(
-                blogger_repo=repos["blogger_repo"],
-                instagram_stats_repo=repos["instagram_stats_repo"],
-                stats_provider_client=stats_provider_client,
-                transaction_manager=transaction_manager,
-                batch_size=ig_config.instagram_stats_collector_batch_size,
-                delay_seconds=ig_config.instagram_stats_collector_delay_seconds,
-                stats_update_interval_seconds=(
-                    ig_config.instagram_stats_collector_interval_seconds
-                ),
-                aiograpi_fetcher=aiograpi_fetcher,
-            )
-        ),
-        "interval_seconds": (
-            ig_config.instagram_stats_collector_interval_seconds
-        ),
     }
 
 

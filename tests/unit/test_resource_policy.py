@@ -52,8 +52,24 @@ def container():
     }
 
 
+def test_only_meta_stats_worker_is_required(policy):
+    active = "instagram_stats_scheduler"
+    retired = "instagram_stats_collector_scheduler"
+    assert active in policy["services"]
+    assert retired not in policy["services"]
+    for path in (
+        "docker-compose.yml",
+        "docker-compose.runtime-db.yml",
+        "scripts/pitr_restore_docker.sh",
+        "config/monitoring/loki-alerts/fake/unhandled_errors.yml",
+    ):
+        content = (SCRIPTS.parent / path).read_text()
+        assert active in content, path
+        assert retired not in content, path
+
+
 def test_policy_fits_audited_host_and_excludes_alerts(policy_module, policy):
-    assert sum(x["memory_mib"] for x in policy["services"].values()) == 12288
+    assert sum(x["memory_mib"] for x in policy["services"].values()) == 11904
     assert not {"prometheus", "meta_token_monitor", "alertmanager"} & (
         policy_module.SERVICES
     )
@@ -111,12 +127,9 @@ def test_preflight_prevents_unsafe_updates(policy_module, policy, failure):
         policy_module.plan(policy, containers, host_memory, samples)
 
 
-@pytest.mark.parametrize(
-    "mode,resumed",
-    [("plan", False), ("apply", False), ("rotate", False), ("apply", True)],
-)
-def test_paused_collector_skips_sampling_and_updates(
-    policy_module, policy, monkeypatch, tmp_path, mode, resumed
+@pytest.mark.parametrize("mode", ["plan", "apply", "rotate"])
+def test_policy_excludes_retired_worker(
+    policy_module, policy, monkeypatch, tmp_path, mode
 ):
     module = policy_module
     name = "instagram_stats_collector_scheduler"
@@ -125,10 +138,10 @@ def test_paused_collector_skips_sampling_and_updates(
         item["Id"] = service
         limits = module.proposed_limits(item, policy["services"][service])
         item["HostConfig"].update(limits)
-    worker = containers[name]
-    worker["Config"]["Env"] = ["SCRAPECREATORS_COLLECTOR_ENABLED=false"]
-    worker["State"].update(Status="exited", Running=False, Pid=0, ExitCode=0)
-    worker["HostConfig"]["Memory"] = 0
+    assert name not in containers
+    # An old container may still exist until the server cleanup is approved.
+    containers[name] = container()
+    containers[name]["State"].update(Status="exited", Running=False, Pid=0)
     sampled = set()
 
     def sample(current):
@@ -158,27 +171,19 @@ def test_paused_collector_skips_sampling_and_updates(
     monkeypatch.setattr(module, "rotate_replicas", lambda *_: None)
     updates = []
 
-    def apply_limits(_, desired, *args):
-        updates.extend(desired)
-        if resumed:
-            worker["State"].update(Status="running", Running=True, Pid=123)
-
-    monkeypatch.setattr(module, "apply_limits", apply_limits)
-    if resumed:
-        with pytest.raises(RuntimeError, match="Collector state changed"):
-            module.execute(mode, policy)
-        assert not published
-        return
+    monkeypatch.setattr(
+        module,
+        "apply_limits",
+        lambda _, desired, *args: updates.extend(desired),
+    )
     module.execute(mode, policy)
-    assert sampled == module.SERVICES - {name}
+    assert sampled == module.SERVICES
     assert set(updates) == (sampled if mode == "apply" else set())
     assert set(published) == (set() if mode == "plan" else sampled)
 
 
-def test_paused_collector_keeps_restart_capacity(policy_module, policy):
+def test_policy_keeps_host_reserve(policy_module, policy):
     containers = {s: container() for s in policy_module.SERVICES}
-    worker = containers["instagram_stats_collector_scheduler"]
-    worker["State"].update(Status="exited", Running=False, Pid=0, ExitCode=0)
     samples = {s: {"current": 0, "peak": 0, "pids": 1} for s in containers}
     required = policy["minimum_host_reserve_mib"] + sum(
         limits["memory_mib"] for limits in policy["services"].values()
@@ -187,14 +192,10 @@ def test_paused_collector_keeps_restart_capacity(policy_module, policy):
         policy_module.plan(policy, containers, required * 1024**2 - 1, samples)
 
 
-@pytest.mark.parametrize("problem", ["enabled", "oom", "failed", "meta"])
+@pytest.mark.parametrize("problem", ["stopped", "oom", "failed"])
 def test_resource_plan_rejects_unexpected_stop(policy_module, policy, problem):
     containers = {s: container() for s in policy_module.SERVICES}
-    worker = containers["instagram_stats_collector_scheduler"]
-    if problem == "meta":
-        worker = containers["instagram_stats_scheduler"]
-    if problem == "enabled":
-        worker["Config"]["Env"] = ["SCRAPECREATORS_COLLECTOR_ENABLED=YES"]
+    worker = containers["instagram_stats_scheduler"]
     worker["State"].update(
         Status="exited",
         Running=False,

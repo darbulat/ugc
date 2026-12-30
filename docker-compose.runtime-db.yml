@@ -43,5 +43,4 @@ services:
   scheduler: *runtime-db
   outbox_processor: *runtime-db
   instagram_stats_scheduler: *runtime-db
-  instagram_stats_collector_scheduler: *runtime-db
   funnel_metrics: *runtime-db

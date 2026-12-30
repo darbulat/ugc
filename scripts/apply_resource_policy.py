@@ -26,7 +26,6 @@ SERVICES = frozenset(
         "db_backup",
         "kafka_consumer",
         "outbox_processor",
-        "instagram_stats_collector_scheduler",
         "instagram_stats_scheduler",
         "db",
         "redis",
@@ -160,10 +159,6 @@ def plan(policy, containers, host_memory, samples):
     reserve = policy["minimum_host_reserve_mib"] * MIB
     for service, limits in policy["services"].items():
         current = containers[service]
-        if release.is_paused_collector(service, current):
-            # Keep capacity for an explicit restart without touching the worker.
-            reserve += limits["memory_mib"] * MIB
-            continue
         healthy(current)
         desired = proposed_limits(current, limits)
         check_headroom(
@@ -397,9 +392,6 @@ def execute(mode, policy):
                 raise RuntimeError("Apply resource stage before log rotation")
         rotate_replicas(directory, containers, snapshot, policy["logging"])
     current = inventory()
-    for service in SERVICES - desired.keys():
-        if not release.is_paused_collector(service, current[service]):
-            raise RuntimeError("Collector state changed during resource update")
     verified = release.live_snapshot(list(current.values()))
     publish(directory, verified, policy, mode, desired.keys())
     print("Verified policy snapshot: " + str(directory), flush=True)

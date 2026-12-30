@@ -153,102 +153,40 @@ def test_container_build_instagram_api_client_without_token() -> None:
     assert client is None
 
 
-def test_container_build_instagram_stats_provider_client_single() -> None:
-    """build_instagram_stats_collector_scheduler_deps uses ScrapeCreators."""
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "SCRAPECREATORS_API_KEY": "sk",
-        }
-    )
-    container = Container(config)
-    deps = container.build_instagram_stats_collector_scheduler_deps()
-    assert deps.get("instagram_stats_collector_service") is not None
-    assert deps.get("interval_seconds") is not None
-
-
-def test_container_build_instagram_stats_provider_client_none() -> None:
-    """When no ScrapeCreators config, scheduler deps built with None client."""
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "SCRAPECREATORS_API_KEY": "",
-        }
-    )
-    container = Container(config)
-    deps = container.build_instagram_stats_collector_scheduler_deps()
-    assert "instagram_stats_collector_service" in deps
-    assert deps.get("interval_seconds") is not None
-
-
-def test_build_scrapecreators_client_none_when_key_empty() -> None:
-    """build_scrapecreators_profile_client returns None when API key empty."""
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "SCRAPECREATORS_API_KEY": "",
-        }
-    )
-    client = infrastructure_factory.build_scrapecreators_profile_client(config)
-    assert client is None
-
-
-def test_container_build_scrapecreators_profile_client_when_key_set() -> None:
-    """build_scrapecreators_profile_client returns client when API key set."""
-    from ugc_bot.infrastructure.instagram.scrapecreators_client import (
-        ScrapeCreatorsProfileClient,
-    )
-
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "SCRAPECREATORS_API_KEY": "sk_test",
-        }
-    )
-    client = infrastructure_factory.build_scrapecreators_profile_client(config)
-    assert client is not None
-    assert isinstance(client, ScrapeCreatorsProfileClient)
-
-
-def test_container_build_instagram_stats_provider_returns_scrapecreators() -> (
-    None
+@pytest.mark.parametrize("legacy_env", [False, True])
+def test_meta_scheduler_is_independent_of_retired_worker(
+    monkeypatch, legacy_env
 ):
-    """build_instagram_stats_provider_client returns ScrapeCreators client."""
-    from ugc_bot.infrastructure.instagram.scrapecreators_client import (
-        ScrapeCreatorsProfileClient,
-    )
+    from importlib.util import find_spec
 
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "SCRAPECREATORS_API_KEY": "sk",
-        }
-    )
-    client = infrastructure_factory.build_instagram_stats_provider_client(
-        config
-    )
-    assert client is not None
-    assert isinstance(client, ScrapeCreatorsProfileClient)
-
-
-def test_container_build_instagram_stats_collector_scheduler_deps() -> None:
-    """Stats collector scheduler deps include service and interval."""
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-        }
-    )
+    for key in (
+        "SCRAPECREATORS_API_KEY",
+        "SCRAPECREATORS_COLLECTOR_ENABLED",
+        "INSTAGRAM_STATS_COLLECTOR_ENABLED",
+        "INSTAGRAM_STATS_COLLECTOR_BATCH_SIZE",
+    ):
+        if legacy_env:
+            monkeypatch.setenv(key, "true")
+        else:
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("INSTAGRAM_STATS_UPDATE_ENABLED", "true")
+    monkeypatch.setenv("INSTAGRAM_ACCESS_TOKEN", "synthetic-graph")
+    config = _config("sqlite:///:memory:")
     container = Container(config)
-    deps = container.build_instagram_stats_collector_scheduler_deps()
-    assert "instagram_stats_collector_service" in deps
-    assert "interval_seconds" in deps
-    assert deps["interval_seconds"] == 86400
+    assert config.instagram.instagram_stats_update_enabled
+    assert container.build_instagram_api_client() is not None
+    assert not hasattr(
+        container, "build_instagram_stats_collector_scheduler_deps"
+    )
+    assert find_spec("ugc_bot.instagram_stats_collector_scheduler") is None
+    assert (
+        find_spec("ugc_bot.infrastructure.instagram.scrapecreators_client")
+        is None
+    )
+    assert not any(
+        "scrapecreators" in field or "stats_collector" in field
+        for field in config.instagram.model_dump()
+    )
 
 
 def test_container_build_bot_services() -> None:
@@ -349,35 +287,6 @@ def test_container_build_geocoder_returns_geocoder_port() -> None:
     geocoder = container.build_geocoder()
     assert geocoder is not None
     assert hasattr(geocoder, "geocode")
-
-
-def test_build_aiograpi_fetcher_returns_none_on_import_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """_build_aiograpi_fetcher returns None when aiograpi is not importable."""
-    import builtins
-
-    from ugc_bot.config import AppConfig
-    from ugc_bot.container import service_factory
-
-    config = AppConfig.model_validate(
-        {
-            "BOT_TOKEN": "test_token",
-            "DATABASE_URL": "sqlite:///:memory:",
-            "INSTAGRAM_STATS_AIOGRAPI_USERNAME": "user",
-            "INSTAGRAM_STATS_AIOGRAPI_PASSWORD": "pass",
-        }
-    )
-    original_import = builtins.__import__
-
-    def mock_import(name: str, *args: object, **kwargs: object) -> object:
-        if "aiograpi" in name:
-            raise ImportError(f"No module named '{name}'")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", mock_import)
-    result = service_factory._build_aiograpi_fetcher(config)
-    assert result is None
 
 
 def test_container_build_user_role_service() -> None:

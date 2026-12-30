@@ -865,7 +865,7 @@ class InstagramGraphApiClient(ABC):
 
 
 class InstagramStatsRepository(ABC):
-    """Port for Instagram stats persistence (Rapid API results)."""
+    """Port for historical Instagram statistics."""
 
     @abstractmethod
     async def get_by_user_id(
@@ -910,42 +910,7 @@ class InstagramStatsRepository(ABC):
     ) -> None:
         """Update only fetched_at for the user (insert minimal row if absent).
 
-        Used by collector to mark a failed fetch attempt so the profile is
-        not retried until the next interval cycle.
-        """
-
-
-class RapidApiRateLimitError(Exception):
-    """Raised when Rapid API returns 429 Too Many Requests."""
-
-
-class InstagramRapidApiClient(ABC):
-    """Port for Rapid API Instagram profile/stats by username."""
-
-    @abstractmethod
-    async def get_profile_stats_by_username(
-        self, username: str
-    ) -> Optional[dict]:
-        """Fetch full profile/stats response for username.
-
-        Returns:
-            Raw API response dict, or None on error / not found.
-        Raises:
-            RapidApiRateLimitError: When API returns 429 (caller may try next).
-        """
-
-
-class InstagramStatsProviderClient(ABC):
-    """Client that returns Instagram stats with provider id (fallback chain)."""
-
-    @abstractmethod
-    async def get_profile_stats_with_provider(
-        self, username: str
-    ) -> Tuple[Optional[dict], str]:
-        """Fetch profile/stats and the provider id that returned them.
-
-        Returns:
-            (raw_response_dict, provider_id) or (None, provider_id on last try).
+        Historical failed attempts do not establish metric freshness.
         """
 
 

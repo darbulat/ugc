@@ -6,7 +6,7 @@ re-runs the analytics extraction logic on the stored raw_response JSON,
 and writes the results back to the database.
 
 Usage:
-    uv run python scripts/backfill_instagram_analytics_fields.py [--dry-run] [--all]
+    python scripts/backfill_instagram_analytics_fields.py [--dry-run] [--all]
 """
 
 import argparse
@@ -16,8 +16,8 @@ import sys
 
 from sqlalchemy import select, update
 
-from ugc_bot.application.services.instagram_stats_collector_service import (
-    _extract_analytics_fields,
+from ugc_bot.application.services.instagram_history_analytics import (
+    extract_analytics_fields,
 )
 from ugc_bot.config import load_config
 from ugc_bot.infrastructure.db.models import InstagramStatsModel
@@ -67,7 +67,7 @@ async def run(dry_run: bool, all_records: bool) -> int:
 
     for model in rows:
         try:
-            analytics = _extract_analytics_fields(
+            analytics = extract_analytics_fields(
                 model.raw_response or {},
                 model.followers_count,
                 model.follows_count,
@@ -111,7 +111,8 @@ async def run(dry_run: bool, all_records: bool) -> int:
 
         if dry_run:
             logger.info(
-                "Would update user_id=%s: full_name=%r engagement_rate=%s avg_likes=%s",
+                "Would update user_id=%s: full_name=%r "
+                "engagement_rate=%s avg_likes=%s",
                 model.user_id,
                 analytics.full_name,
                 analytics.engagement_rate,
@@ -147,8 +148,8 @@ async def run(dry_run: bool, all_records: bool) -> int:
             logger.info("Updated user_id=%s", model.user_id)
 
     print(
-        f"Processed {len(rows)}: updated={updated}, skipped={skipped}, errors={errors} "
-        f"(dry_run={dry_run})"
+        f"Processed {len(rows)}: updated={updated}, skipped={skipped}, "
+        f"errors={errors} (dry_run={dry_run})"
     )
     if dry_run and updated > 0:
         print("Run without --dry-run to apply changes.")
@@ -172,7 +173,7 @@ def main() -> int:
         "--all",
         action="store_true",
         dest="all_records",
-        help="Re-process all records, even those with existing analytics fields.",
+        help="Re-process all records, including those with existing analytics.",
     )
     args = parser.parse_args()
     return asyncio.run(run(dry_run=args.dry_run, all_records=args.all_records))

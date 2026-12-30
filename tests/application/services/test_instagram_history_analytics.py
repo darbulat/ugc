@@ -1,15 +1,17 @@
-"""Extra tests for instagram_stats_collector_service — uncovered lines."""
+"""Analytics from saved Instagram responses, without a network client."""
+
+from copy import deepcopy
 
 import pytest
 
-from ugc_bot.application.services.instagram_stats_collector_service import (
-    _extract_analytics_fields,
+from ugc_bot.application.services.instagram_history_analytics import (
     _extract_post_metrics,
     _extract_posting_frequency,
     _extract_profile_fields,
     _get_posts_from_raw,
     _get_user_dict,
     _safe_bool,
+    extract_analytics_fields,
 )
 
 # ---------------------------------------------------------------------------
@@ -363,8 +365,29 @@ def test_get_user_dict_returns_raw_when_data_not_dict() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _extract_analytics_fields — engagement metrics
+# extract_analytics_fields — engagement metrics
 # ---------------------------------------------------------------------------
+
+
+def test_history_extraction_preserves_original_response() -> None:
+    raw = {
+        "data": {
+            "user": {
+                "full_name": "Archived",
+                "posts": [
+                    {"like_count": 0, "comment_count": 2, "timestamp": "n/a"}
+                ],
+                "extra": {"provider_only": [1, 2]},
+            }
+        }
+    }
+    original = deepcopy(raw)
+    fields = extract_analytics_fields(raw, followers_count=100, follows_count=0)
+    assert fields.full_name == "Archived"
+    assert fields.avg_likes == 0
+    assert fields.avg_comments == 2
+    assert fields.posting_frequency_days is None
+    assert raw == original
 
 
 def test_extract_analytics_fields_computes_engagement_rate() -> None:
@@ -380,7 +403,7 @@ def test_extract_analytics_fields_computes_engagement_rate() -> None:
             ],
         }
     }
-    fields = _extract_analytics_fields(
+    fields = extract_analytics_fields(
         raw, followers_count=1000, follows_count=100
     )
     # avg_likes=150, avg_comments=15, rate = 165/1000
@@ -398,7 +421,7 @@ def test_extract_analytics_fields_video_ratio() -> None:
             {"like_count": 10, "is_video": False},
         ]
     }
-    fields = _extract_analytics_fields(
+    fields = extract_analytics_fields(
         raw, followers_count=None, follows_count=None
     )
     assert fields.video_ratio == pytest.approx(1.0 / 3.0)
@@ -416,7 +439,7 @@ def test_extract_analytics_fields_posting_frequency() -> None:
             {"like_count": 10, "taken_at_timestamp": 1700000000},
         ]
     }
-    fields = _extract_analytics_fields(
+    fields = extract_analytics_fields(
         raw, followers_count=None, follows_count=None
     )
     assert fields.posting_frequency_days == pytest.approx(1.0)
@@ -425,7 +448,7 @@ def test_extract_analytics_fields_posting_frequency() -> None:
 def test_extract_analytics_fields_no_posts_all_none() -> None:
     """With no posts, engagement and video metrics are None."""
     raw = {"data": {"username": "alice"}}
-    fields = _extract_analytics_fields(
+    fields = extract_analytics_fields(
         raw, followers_count=None, follows_count=None
     )
     assert fields.avg_likes is None

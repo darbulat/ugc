@@ -66,9 +66,9 @@ An image removed from Docker for an exited historical job is recorded with unava
 Resource and log policy
 -----------------------
 
-`config/production-resource-policy.json` covers 18 application and data services.
-It excludes monitoring and alert delivery. Its memory ceilings total 12 GiB;
-preflight requires at least 3.5 GiB of additional physical memory for the host
+`config/production-resource-policy.json` covers 17 application and data services.
+It excludes monitoring and alert delivery. The memory ceilings total 11,904 MiB.
+Preflight requires at least 3.5 GiB of additional physical memory for the host
 and excluded services. CPU ceilings are per service and intentionally allow
 bursts shared across four host cores. These values came from the November 18
 host audit, including cgroup memory peaks, Kafka's 1 GiB JVM heap and
