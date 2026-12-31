@@ -215,7 +215,7 @@ def healthy_snapshot(now):
 
 
 @pytest.mark.parametrize(
-    "age,good", [(26 * 3600, True), (26 * 3600 + 1, False), (-3600, False)]
+    "age,good", [(7 * 3600, True), (7 * 3600 + 1, False), (-3600, False)]
 )
 def test_backup_age_uses_creation_time_not_upload_time(age, good):
     now = 1000000
