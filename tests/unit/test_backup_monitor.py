@@ -179,13 +179,31 @@ def test_s3_unknown_only_alerts_channel_after_sustained_failure(delivery):
     assert len(messages) == 2 and messages[-1][0] == CHANNEL
 
 
+@pytest.mark.parametrize("kind", ["logical", "physical"])
+def test_missed_db_backup_alert_and_recovery(kind, delivery):
+    poll, messages, _ = delivery
+    name = monitor.BACKUPS[kind][0]
+    d = healthy()
+    d[kind] = d["local"][kind] = NOW - 7 * 3600
+    assert by_name(d)[name].ok
+    # A cached sample still reflects the age at the last successful probe.
+    assert by_name(d, NOW + 1)[name].ok
+    d["checked_at"] = NOW + 1
+    assert not by_name(d, NOW + 1)[name].ok
+    poll(d, 1)
+    assert not messages
+    poll(d, 31)
+    poll(d, 61)
+    assert [chat for chat, _ in messages] == [CHANNEL, DIRECT]
+    assert all(name in text and "7 ч" in text for _, text in messages)
+
+    poll(healthy(NOW + 91), 91)
+    assert [chat for chat, _ in messages[2:]] == [CHANNEL, DIRECT]
+    assert all("ВОССТАНОВЛЕНО" in text for _, text in messages[2:])
+
+
 def test_creation_and_upload_deadlines():
     d = healthy()
-    d["logical"] = d["local"]["logical"] = NOW - 26 * 3600
-    assert by_name(d)["Логическая копия"].ok
-    assert by_name(d, NOW + 1)["Логическая копия"].ok
-    d["checked_at"] = NOW + 1
-    assert not by_name(d, NOW + 1)["Логическая копия"].ok
     # A previous copy is still < 7h old, but the 00:20 UTC job is missing.
     d["recovery"] = d["local"]["recovery"] = NOW - 6 * 3600
     assert "Плановая" in by_name(d)["Копия конфигурации"].detail

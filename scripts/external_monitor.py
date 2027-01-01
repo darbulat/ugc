@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 MAX_BODY = 131072
-MAX_BACKUP_AGE = 26 * 3600
+MAX_BACKUP_AGE = 7 * 3600
 MAX_RECOVERY_AGE = 7 * 3600
 UPLOAD_GRACE = 15 * 60
 S3_CAPACITY = 10_000_000_000  # Same limit as backup_recovery.py.

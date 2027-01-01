@@ -32,8 +32,8 @@ every ten minutes. Failed queries are retried after one minute.
 Only three distinct failed attempts
 make the S3 check unhealthy. Telegram sends an S3 check alert after 15 more
 minutes of failure. A successful check before that deadline clears the timer.
-Recovery is sent only after a delivered alert. The backup freshness alerts
-keep their existing timing. Repeated reads of the same cached failure do not
+Recovery is sent only after a delivered alert. The six-hour database backup
+cycle has one hour of grace. Repeated reads of the same cached failure do not
 increase the attempt count. The reporter parses the creation timestamp from
 the filename, rather than trusting the upload date: migrating an old archive
 does not make it fresh. It compares
@@ -48,7 +48,8 @@ fields and bucket usage. A failed S3 request leaves upload status unknown.
 
 | Condition | Server Alerts | Private chat with the monitoring bot |
 |---|---|---|
-| Backup worker stopped, failed dump, or missing DB archive within 26 h | Yes | Yes |
+| Backup worker stopped or dump failed | Yes | Yes |
+| Logical or physical database backup missing or older than 7 h | Yes | Yes |
 | Scheduled configuration archive missing after 15 min, or older than 7 h | Yes | Yes |
 | New archive unconfirmed in S3 after 15 min, including integrity mismatch | Yes | Yes |
 | Sustained inability to query S3 | Yes | No |
