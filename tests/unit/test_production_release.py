@@ -724,6 +724,94 @@ def test_readiness_uses_the_same_project_as_snapshot_discovery(
     wait("app", "verified")
 
 
+@pytest.fixture
+def probes(release_module, monkeypatch):
+    """Run the actual retry loop without waiting or making network calls."""
+    state = SimpleNamespace(now=0.0, calls=[], replies=[], default=b"200")
+
+    def advance(seconds):
+        state.now += seconds
+
+    def curl(command, *, timeout, stdout, stderr):
+        assert command[:2] == ["curl", "--disable"]
+        assert stdout == subprocess.PIPE and stderr == subprocess.DEVNULL
+        path = "/" + command[-1].split("/", 3)[-1]
+        state.calls.append((path, state.now, timeout))
+        reply = state.replies.pop(0) if state.replies else state.default
+        if reply is None:
+            advance(timeout)
+            raise subprocess.TimeoutExpired(command, timeout, b"private")
+        code = 0
+        if isinstance(reply, tuple):
+            code, reply = reply
+        return subprocess.CompletedProcess(command, code, reply, b"private")
+
+    monkeypatch.setitem(
+        release_module["public_smoke"].__globals__,
+        "time",
+        SimpleNamespace(monotonic=lambda: state.now, sleep=advance),
+    )
+    monkeypatch.setattr(subprocess, "run", curl)
+    return state
+
+
+def test_preflight_still_checks_once_and_fails_fast(release_module, probes):
+    smoke = release_module["public_smoke"]
+    smoke()
+    assert [c[0] for c in probes.calls] == ["/miniapp/app.html", "/admin/login"]
+    probes.replies = [b"200", b"502"]
+    with pytest.raises(RuntimeError, match="/admin/login"):
+        smoke()
+    assert len(probes.calls) == 4 and probes.now == 0
+
+
+@pytest.mark.parametrize("failure", [b"502", (56, b"200"), (7, b"private")])
+def test_reload_needs_two_complete_consecutive_passes(
+    release_module, probes, failure, capsys
+):
+    probes.replies = [b"200", b"200", b"200", failure]
+    release_module["public_smoke"](after_reload=True)
+    assert [c[0] for c in probes.calls] == [
+        "/miniapp/app.html",
+        "/admin/login",
+    ] * 4
+    assert probes.now == 6
+    output = capsys.readouterr().out
+    assert "private" not in output
+    assert "HTTPS probe 2 /admin/login" in output
+    assert "elapsed=" in output
+    if isinstance(failure, tuple):
+        assert f"curl={failure[0]}" in output
+    else:
+        assert "http=502" in output
+
+
+def test_slow_probes_share_one_deadline(release_module, probes, capsys):
+    probes.replies = [None, b"200", None]
+    with pytest.raises(RuntimeError, match="30 seconds"):
+        release_module["public_smoke"](after_reload=True)
+    assert probes.now == 30
+    assert probes.calls[-1] == ("/admin/login", 17, 13)
+    output = capsys.readouterr().out
+    assert "process-timeout http=000 elapsed=13.000s" in output
+    assert "private" not in output
+
+
+def test_late_second_success_cannot_extend_deadline(
+    release_module, probes, monkeypatch
+):
+    smoke = release_module["public_smoke"]
+
+    def delayed_probe(path, timeout, attempt):
+        if attempt == 2 and path == "/admin/login":
+            probes.now = 30.1
+        return True
+
+    monkeypatch.setitem(smoke.__globals__, "_public_probe", delayed_probe)
+    with pytest.raises(RuntimeError, match="30 seconds"):
+        smoke(after_reload=True)
+
+
 def fake_container(service, image="old"):
     return {
         "Id": "container-" + service,
@@ -733,6 +821,73 @@ def fake_container(service, image="old"):
         "Mounts": [],
         "NetworkSettings": {"Networks": {"ugc_default": {}}},
     }
+
+
+@pytest.mark.parametrize("recovery", ["transient", "rollback", "unavailable"])
+def test_admin_rollout_and_rollback_verify_https(
+    release_module, probes, tmp_path, monkeypatch, recovery
+):
+    deploy = release_module["deploy_services"]
+    current = fake_container("admin")
+    previous = {
+        "admin": {
+            "image_id": "old",
+            "container_id": current["Id"],
+            "signature": release_module["runtime_signature"](current),
+        }
+    }
+    events = []
+
+    def compose(command, **kwargs):
+        assert command[-1] == "admin"
+        rollback = str(tmp_path / "previous-compose.json") in command
+        current["Image"] = "old" if rollback else "new"
+        events.append(current["Image"])
+        if rollback and recovery == "rollback":
+            probes.default = b"200"
+            probes.replies = [(52, b"000")]
+
+    def ready(service, image):
+        assert service == "admin" and current["Image"] == image
+        events.append("ready")
+
+    scope = deploy.__globals__
+    monkeypatch.setitem(scope, "inspect", lambda name: current)
+    monkeypatch.setitem(scope, "checked", compose)
+    monkeypatch.setitem(scope, "wait_ready", ready)
+    monkeypatch.setitem(scope, "reload_nginx", lambda: events.append("reload"))
+    if recovery == "transient":
+        probes.replies = [(52, b"000")]
+        deploy(tmp_path, ["admin"], previous, "new")
+        assert events == ["new", "ready", "reload"]
+        assert probes.now == 4 and len(probes.calls) == 5
+        return
+
+    probes.default = b"502"
+    expected = "30 seconds" if recovery == "rollback" else "Rollback.*HTTPS"
+    with pytest.raises(RuntimeError, match=expected):
+        deploy(tmp_path, ["admin"], previous, "new")
+    assert events == ["new", "ready", "reload", "old", "ready", "reload"]
+    assert current["Image"] == "old"
+    assert probes.now == (34 if recovery == "rollback" else 60)
+
+
+def test_failed_https_does_not_hide_failed_container_restore(
+    release_module, probes, tmp_path, monkeypatch
+):
+    rollback = release_module["rollback_services"]
+
+    def unavailable(*args):
+        raise RuntimeError("Not ready")
+
+    scope = rollback.__globals__
+    monkeypatch.setitem(scope, "checked", lambda *args, **kwargs: None)
+    monkeypatch.setitem(scope, "wait_ready", unavailable)
+    monkeypatch.setitem(scope, "reload_nginx", lambda: None)
+    probes.default = b"503"
+    with pytest.raises(RuntimeError, match="Rollback.*admin, HTTPS"):
+        rollback(tmp_path, ["admin"], {"admin": {"image_id": "old"}})
+    assert probes.now == 30
 
 
 def test_partial_rollout_failure_restores_every_attempted_service(
@@ -767,7 +922,7 @@ def test_partial_rollout_failure_restores_every_attempted_service(
     monkeypatch.setitem(globals_, "wait_ready", wait_ready)
     monkeypatch.setitem(globals_, "webhook_on_peer", lambda service: None)
     monkeypatch.setitem(globals_, "reload_nginx", lambda: None)
-    monkeypatch.setitem(globals_, "public_smoke", lambda: None)
+    monkeypatch.setitem(globals_, "public_smoke", lambda **kwargs: None)
     with pytest.raises(RuntimeError, match="New replica"):
         deploy(tmp_path, ["app", "app_2"], previous, "new")
     assert commands == ["app", "app_2", "app_2", "app"]
