@@ -115,6 +115,10 @@ def test_order_cards_share_manager_and_status_layout(page, monkeypatch):
     page.goto(BASE + "/admin/dashboard?period=7d")
     delayed = page.locator(".attention-queue--delayed")
     moderation = page.locator(".attention-queue--moderation")
+    for section in (moderation, delayed):
+        expect(section.locator(".attention-list")).to_be_hidden()
+        section.locator("summary").click()
+        expect(section.locator(".attention-list")).to_be_visible()
     expect(delayed.locator(".order-manager")).to_have_count(1)
     expect(delayed.locator(".order-manager a")).to_have_count(1)
     expect(moderation.locator(".order-manager")).to_have_count(2)
@@ -151,8 +155,8 @@ def test_order_cards_share_manager_and_status_layout(page, monkeypatch):
         )
         if width == 1440:
             left, right = moderation.bounding_box(), delayed.bounding_box()
-            assert left["y"] == right["y"]
-            assert left["height"] == right["height"]
+            assert left["y"] + left["height"] <= right["y"]
+            assert left["width"] == right["width"]
             if directory := os.environ.get("UMC_UI_SCREENSHOTS"):
                 Path(directory).mkdir(parents=True, exist_ok=True)
                 page.get_by_role("region", name="Требует внимания").screenshot(
@@ -167,3 +171,103 @@ def test_order_cards_share_manager_and_status_layout(page, monkeypatch):
     expect(page.locator(".order-detail__stats .order-manager a")).to_have_count(
         1
     )
+
+
+@pytest.mark.parametrize(
+    ("length", "resolution", "buckets"),
+    [(7, "По дням", 7), (35, "По неделям", 6), (182, "По месяцам", 7)],
+)
+def test_chart_totals_and_daily_drilldown(
+    page, monkeypatch, length, resolution, buckets
+):
+    """The overview may group days, but the daily dialog stays exact."""
+    from datetime import date, timedelta
+
+    dates = [
+        (date(2026, 1, 1) + timedelta(days=n)).isoformat()
+        for n in range(length)
+    ]
+    charts = {
+        "dates": dates,
+        "registrations_creators": [{"date": dates[0], "count": 5}],
+        "registrations_advertisers": [],
+        "orders": [{"date": dates[-1], "count": 2}],
+        "turnover": [
+            {"date": d, "currency": c, "amount": a, "orders_paid": 1}
+            for d, c, a in (
+                (dates[0], "RUB", 0.1),
+                (dates[1], "RUB", 0.2),
+                (dates[-1], "USD", 20),
+            )
+        ],
+    }
+    client = _build_admin_client(
+        monkeypatch,
+        dashboard_payload={
+            "registrations": {
+                "creators": {"count": 5},
+                "advertisers": {"count": 0},
+            },
+            "problems": {"open_complaints": 0},
+        },
+        creators=[],
+        advertisers=[],
+        orders=[],
+        order_card={},
+    )
+    monkeypatch.setattr(
+        AdminDashboardService,
+        "get_worklist_attention_counts",
+        AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        AdminDashboardService,
+        "get_dashboard_charts",
+        AsyncMock(return_value=charts),
+    )
+
+    def bridge(route):
+        req = route.request
+        if req.url.startswith("https://cdn.jsdelivr.net/npm/chart.js"):
+            # Inspect chart input without network access or a vendored library.
+            route.fulfill(
+                content_type="application/javascript",
+                body="""window.Chart = class {
+                    constructor(canvas, options) {
+                      const lines = options.data.datasets.map(d => d.data);
+                      canvas.dataset.series = JSON.stringify(lines);
+                    }
+                    destroy() {}
+                }""",
+            )
+        elif req.url.startswith(BASE + "/"):
+            result = client.get(req.url, headers=req.headers)
+            route.fulfill(
+                status=result.status_code,
+                headers=dict(result.headers),
+                body=result.content,
+            )
+        else:
+            route.abort()
+
+    page.route("**/*", bridge)
+    page.goto(BASE + "/admin/dashboard?period=all")
+    expect(page.locator(".chart-resolution")).to_have_text(resolution)
+    for name, totals in (
+        ("Регистрации", [5, 0]),
+        ("Заказы", [2, 3]),
+        ("Оборот", [0.3, 20]),
+    ):
+        button = page.get_by_role("button", name=name, exact=True)
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+        plot = page.locator("#dashboard-charts canvas:visible")
+        expect(plot).to_have_count(1)
+        data = plot.evaluate("el => JSON.parse(el.dataset.series)")
+        assert all(len(row) == buckets for row in data)
+        assert [sum(row) for row in data] == pytest.approx(totals)
+    page.locator(".chart-expand:visible").click()
+    dialog = page.get_by_role("dialog")
+    dialog.locator(".chart-values summary").click()
+    expect(dialog.locator("tbody tr")).to_have_count(length)
+    expect(dialog.locator("tbody tr").first).to_contain_text("0,1")

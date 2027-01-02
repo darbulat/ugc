@@ -78,7 +78,37 @@ const dayValueLabels = {
   },
 };
 
-function renderChart(canvas, config, dates, large = false) {
+// Calendar days already use the dashboard timezone. UTC here avoids local DST shifts.
+function overview(config, days) {
+  if (days.length <= 31) return { config, days, resolution: "По дням" };
+  const monthly = days.length > 180;
+  const groups = new Map();
+  for (const day of days) {
+    const date = new Date(day + "T00:00:00Z");
+    if (monthly) date.setUTCDate(1);
+    else date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+    const key = date.toISOString().slice(0, 10);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(day);
+  }
+  const spans = [...groups.values()];
+  const series = config.series.map((item) => {
+    const scale = config.money ? 100 : 1;
+    const byDate = new Map(spans.map((span) => {
+      const total = span.reduce((sum, day) =>
+        sum + Math.round((item.byDate.get(day) ?? 0) * scale), 0);
+      return [span[0], total / scale];
+    }));
+    return { ...item, byDate };
+  });
+  return {
+    config: { ...config, series, monthly, spans },
+    days: spans.map((span) => span[0]),
+    resolution: monthly ? "По месяцам" : "По неделям",
+  };
+}
+
+function renderChart(canvas, config, dates) {
   if (!window.Chart) return undefined;
   const singleDay = dates.length === 1;
   const type = singleDay ? "bar" : config.type;
@@ -89,10 +119,10 @@ function renderChart(canvas, config, dates, large = false) {
       ticks: {
         callback(index) {
           const date = this.getLabelForValue(index);
-          return dates.length > 366 ? date.slice(0, 7) : shortDate(date);
+          return config.monthly || dates.length > 366 ? date.slice(5, 7) + "." + date.slice(2, 4) : shortDate(date);
         },
         maxRotation: 0,
-        maxTicksLimit: large ? 12 : 6,
+        maxTicksLimit: canvas.parentElement.clientWidth < 480 ? 5 : 12,
       },
       grid: { display: false },
       offset: singleDay || type === "bar",
@@ -106,7 +136,7 @@ function renderChart(canvas, config, dates, large = false) {
       grace: singleDay ? "15%" : 0,
       title: { display: multipleCurrencies, text: label },
       position: index % 2 ? "right" : "left",
-      grid: { drawOnChartArea: !multipleCurrencies || index === 0 },
+      grid: { drawOnChartArea: !multipleCurrencies || index === 0, color: "#e8edf5" },
       ticks: { ...(config.money ? {} : { precision: 0 }), maxTicksLimit: 6 },
     };
   });
@@ -120,7 +150,8 @@ function renderChart(canvas, config, dates, large = false) {
         data: dates.map((date) => byDate.get(date) ?? 0),
         backgroundColor: color,
         borderColor: color,
-        borderWidth: type === "line" ? 2 : 0,
+        borderWidth: type === "line" ? 3 : 0,
+        borderRadius: type === "bar" ? 4 : 0,
         dayLabel: singleDay ? format.format(byDate.get(dates[0]) ?? 0) : undefined,
         pointRadius: dates.length <= 31 ? 2 : 0,
         maxBarThickness: singleDay ? 60 : 34,
@@ -128,6 +159,7 @@ function renderChart(canvas, config, dates, large = false) {
       })),
     },
     options: {
+      locale: "ru-RU",
       responsive: true,
       maintainAspectRatio: false,
       animation: false,
@@ -135,10 +167,13 @@ function renderChart(canvas, config, dates, large = false) {
       interaction: { mode: "index", intersect: false },
       scales,
       plugins: {
-        legend: { labels: { usePointStyle: true, boxWidth: 9 } },
+        legend: { align: "start", labels: { color: "#334563", usePointStyle: true, pointStyleWidth: 10, boxWidth: 12, boxHeight: 8, padding: 14, font: { size: 13 } } },
         tooltip: {
           callbacks: {
-            title(items) { return longDate(items[0].label); },
+            title(items) {
+              const span = config.spans?.[items[0].dataIndex];
+              return span ? longDate(span[0]) + " — " + longDate(span.at(-1)) : longDate(items[0].label);
+            },
             label(item) { return item.dataset.label + " · " + format.format(item.parsed.y); },
           },
         },
@@ -184,7 +219,7 @@ function updateDetail() {
     ? longDate(dates[0])
     : longDate(dates[0]) + " — " + longDate(dates.at(-1));
   expandedChart?.destroy();
-  expandedChart = renderChart(detail.querySelector("canvas"), selected, dates, true);
+  expandedChart = renderChart(detail.querySelector("canvas"), selected, dates);
   if (values.open) renderValues(dates);
 }
 
@@ -258,26 +293,46 @@ async function loadDashboardCharts() {
   const data = await response.json();
   calendar = data.dates;
   const charts = chartData(data);
-  for (const [key, config] of Object.entries(charts)) {
+  const switches = dashboard.querySelectorAll("[data-view]");
+  const resolution = dashboard.querySelector(".chart-resolution");
+  let chart;
+  function show(key) {
+    chart?.destroy();
+    for (const button of switches) {
+      button.setAttribute("aria-pressed", String(button.dataset.view === key));
+    }
+    for (const panel of dashboard.querySelectorAll("[data-chart]")) {
+      panel.hidden = panel.dataset.chart !== key;
+    }
     const card = dashboard.querySelector(`[data-chart="${key}"]`);
     const status = card.querySelector(".chart-state");
+    const config = charts[key];
+    resolution.textContent = "";
     if (!calendar.length || !config.series.length) {
       status.textContent = "За этот период данных нет.";
-      continue;
+      return;
     }
     const button = card.querySelector(".chart-expand");
     button.disabled = false;
-    button.addEventListener("click", () => openDetail(card.querySelector("h3").textContent, config));
-    if (window.Chart) {
-      const plot = card.querySelector(".chart-plot");
-      plot.hidden = false;
-      renderChart(plot.querySelector("canvas"), config, calendar);
-      status.hidden = true;
-    } else {
+    button.onclick = () => openDetail(card.querySelector("h3").textContent, config);
+    if (!window.Chart) {
       status.textContent = "Значения доступны в таблице.";
       button.textContent = "Открыть таблицу";
+      button.setAttribute("aria-label", "Открыть таблицу значений");
+      return;
     }
+    status.hidden = true;
+    const plot = card.querySelector(".chart-plot");
+    plot.hidden = false;
+    const summary = overview(config, calendar);
+    resolution.textContent = summary.resolution;
+    chart = renderChart(plot.querySelector("canvas"), summary.config, summary.days);
   }
+  for (const button of switches) {
+    button.addEventListener("click", () => show(button.dataset.view));
+    button.disabled = false;
+  }
+  show("registrations");
   if (calendar.length > 1) renderPeaks(charts);
 }
 

@@ -273,6 +273,8 @@ async def test_dashboard_fragments_share_cold_goals(
     results = {first_fragment: first.result(), other: second.result()}
     assert results["1"].status_code == 200
     assert "data-dashboard-content" in results["1"].text
+    assert 'data-period="7d"' in results["1"].text
+    assert AdminDashboardService.get_dashboard.await_args.args == ("7d",)
     assert "<strong>37</strong>" in results["1"].text
     assert results["goals"].status_code == (503 if goals_fail else 200)
     goals_mock.assert_awaited_once()
@@ -520,6 +522,8 @@ def test_admin_dashboard_html(monkeypatch) -> None:
     assert "Срок подбора 7 дн." in response.text
     assert "Осталось 2 дн." in response.text
     assert "Просрочено на 1,2 дн." in response.text
+    assert response.text.count('class="card kpi') == 8
+    assert response.text.count('data-view="') == 3
     assert "Средний чек · RUB" in response.text
     assert "69 500,00" in response.text
     assert "Средний чек · USD" in response.text
@@ -531,9 +535,12 @@ def test_admin_dashboard_html(monkeypatch) -> None:
     assert 'href="/admin/orders?period=today"' in response.text
     assert "139 000,00" in response.text and "250,10" in response.text
     assert (
-        response.text.index('id="dashboard-goals"')
-        < response.text.index("Требует внимания")
+        response.text.index("Требует внимания")
+        < response.text.index("Показатели за период")
         < response.text.index("Динамика за период")
+        < response.text.index("Состояние базы")
+        < response.text.index("Дополнительная аналитика")
+        < response.text.index('id="dashboard-goals"')
     )
     attention = response.text.split('class="attention-queues"', 1)[1].split(
         "</section>", 1
@@ -541,16 +548,16 @@ def test_admin_dashboard_html(monkeypatch) -> None:
     labels = [
         "На модерации",
         "Проблемы с подбором",
-        "Без менеджера",
-        "Давно без активности",
         "Заявки на вывод",
         "Позиции на проверку",
         "Открытые жалобы",
+        "Без менеджера",
+        "Давно без активности",
         "Давно без оплаты",
     ]
     assert sorted(labels, key=attention.index) == labels
     for key in ("moderation", "delayed"):
-        assert f'attention-queue--{key}" open>' in attention
+        assert f'attention-queue--{key}">' in attention
     review_link = attention.split(
         'href="http://testserver/admin/order-review?include_unpicked=false">',
         1,

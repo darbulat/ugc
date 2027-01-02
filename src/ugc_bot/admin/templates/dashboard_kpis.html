@@ -1,0 +1,76 @@
+{% macro delta(value, suffix) -%}
+  {% if value is defined and value is not none %}
+    <span class="metric__delta {{ 'positive' if value >= 0 else 'negative' }}"
+          title="К предыдущему периоду">{{ ("%+.1f"|format(value))|replace('.', ',') }}{{ suffix }}</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro profile_delta(data) -%}
+  {% if data.previous_count is defined %}
+    <span class="metric__delta">было {{ data.previous_count }}</span>
+  {% endif %}
+  {{ delta(data.change_pct, '%') }}
+{%- endmacro %}
+
+{% macro money(amount) -%}
+  {{ "{:,.2f}".format(amount|float).replace(',', ' ').replace('.', ',') }}
+{%- endmacro %}
+
+{% macro indicators() %}
+  <div class="dashboard-kpis">
+    <article class="card kpi kpi--money">
+      <h3>Оборот</h3>
+      {% for payment in payload.get('payments_by_currency', []) %}
+        <strong>{{ money(payment.amount) }} {{ '₽' if payment.currency == 'RUB' else payment.currency }}</strong>
+        {% if payment.average_check is defined %}
+          <small>Средний чек · {{ payment.currency }} &nbsp;<span>{{ money(payment.average_check) }}</span></small>
+        {% endif %}
+      {% else %}
+        <strong>0</strong><small>За выбранный период оплат нет.</small>
+      {% endfor %}
+    </article>
+    <article class="card kpi">
+      <h3>Оплачено заказов</h3>
+      <strong>{{ payload.get('paid_orders', 0) }}</strong>
+      <a href="/admin/payment-model/list?paid_period={{ period }}">Платежи через сервисы</a>
+    </article>
+    <article class="card kpi">
+      <h3>Новые заявки</h3>
+      <strong>{{ conversion.get('created', 0) }}</strong>
+      <small>Из них оплачено <b>{{ conversion.get('paid', 0) }}</b></small>
+    </article>
+    <article class="card kpi">
+      <h3>Конверсия в оплату</h3>
+      {% set percent = conversion.get('percent') %}
+      <div>
+        <strong>{{ (percent|string|replace('.', ',') ~ '%') if percent is not none else '—' }}</strong>
+        {% if previous and previous.percent is not none and percent is not none %}
+          {{ delta(percent - previous.percent, ' п. п.') }}
+        {% endif %}
+      </div>
+      <details id="conversion-help">
+        <summary>Как считаем конверсию</summary>
+        Из новых заявок за период учитываем оплаченные в этом же периоде, включая ручные предоплаты. Исключаем служебные заказы и запуски без оплаты. В «Оплачено заказов» также входят оплаты более ранних заявок.
+      </details>
+    </article>
+    {% for role, name in roles %}
+      {% set data = payload.registrations[role] %}
+      <article class="card kpi">
+        <h3>Новые {{ name|lower }}</h3>
+        <strong>{{ data.count }}</strong>
+        {% if period != 'all' %}
+          <div>{{ profile_delta(data) }}</div>
+        {% else %}
+          {{ delta(data.change_pct, '%') }}
+        {% endif %}
+      </article>
+    {% endfor %}
+    {% for key, label in [('offered', 'Получили оффер'), ('responded', 'Откликнулись')] %}
+      <a class="card kpi" href="{{ request.url_for('admin_creators').include_query_params(base_segment=key, work_period=period) }}">
+        <h3>{{ label }}</h3>
+        <strong>{{ creator_base.get(key, 0) }}</strong>
+        <small>{{ 'Креаторы · все каналы' if key == 'offered' else 'Включая отказы · все каналы' }}</small>
+      </a>
+    {% endfor %}
+  </div>
+{% endmacro %}

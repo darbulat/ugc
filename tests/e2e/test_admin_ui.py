@@ -201,7 +201,9 @@ def test_dashboard_saved_snapshot_remains_visible_during_refresh(
         "<div data-dashboard-content "
         'data-calculated-at="2026-11-16T12:00:00+00:00" '
         'data-counts-at="2026-11-16T12:00:00+00:00">'
-        '<section id="dashboard-goals">Завершили заказ: 37</section></div>'
+        '<details id="dashboard-extra"><summary>Подробности</summary>'
+        '<section id="dashboard-goals">Завершили заказ: 37</section>'
+        "</details></div>"
     )
 
     def saved_page(route):
@@ -214,6 +216,7 @@ def test_dashboard_saved_snapshot_remains_visible_during_refresh(
     page.route("**/admin/dashboard?period=7d", saved_page)
     page.goto(f"{admin_server}/admin/dashboard?period=7d")
     expect(page.locator("#dashboard-goals")).to_have_text("Завершили заказ: 37")
+    page.locator("#dashboard-extra summary").click()
     expect(page.get_by_role("status")).to_contain_text("16.11.2026")
     assert len(requests) == 1
     requests[0].fulfill(status=503, body="Unavailable")
@@ -229,6 +232,7 @@ def test_dashboard_saved_snapshot_remains_visible_during_refresh(
         body=old.replace("37", "38").replace("16T12", "17T12"),
     )
     expect(page.locator("#dashboard-goals")).to_have_text("Завершили заказ: 38")
+    expect(page.locator("#dashboard-goals")).to_be_visible()
     expect(page.get_by_role("status")).to_contain_text("17.11.2026")
     expect(retry).to_be_hidden()
     assert errors == []
@@ -246,6 +250,10 @@ def test_custom_dashboard_with_kpi(admin_server: str, page) -> None:
     response = page.goto(f"{admin_server}/admin/dashboard?period=all")
     assert response is not None and response.ok
     assert page.get_by_role("heading", name="Дашборд", exact=True).is_visible()
+    extra = page.locator("#dashboard-extra")
+    expect(extra).to_be_visible()
+    expect(page.locator("#dashboard-goals")).to_be_hidden()
+    extra.locator(":scope > summary").click()
     expect(page.locator("#dashboard-goals")).to_be_visible()
     expect(
         page.get_by_text("Последние 7 дней к предыдущим 7 дням")
@@ -266,6 +274,7 @@ def test_custom_dashboard_with_kpi(admin_server: str, page) -> None:
     )
     week.click()
     expect(week).to_have_attribute("aria-current", "page")
+    extra.locator(":scope > summary").click()
     expect(cohorts.get_by_text("За всё время", exact=True)).to_be_visible()
     expect(cohorts.get_by_text("Первый заказ за 30 дней")).to_be_visible()
 
@@ -309,20 +318,21 @@ def test_dashboard_attention_layout(admin_server: str, page) -> None:
 
     for index in (0, 1):
         card = cards.nth(index)
-        assert card.get_attribute("open") is not None
-        card.locator("summary").click()
         assert card.get_attribute("open") is None
+        card.locator("summary").click()
+        assert card.get_attribute("open") is not None
     page.reload()
     expect(page.locator("#dashboard-panel")).to_have_attribute(
         "aria-busy", "false"
     )
     for index in (0, 1):
-        assert cards.nth(index).get_attribute("open") is not None
+        assert cards.nth(index).get_attribute("open") is None
 
     page.set_viewport_size({"width": 375, "height": 812})
     mobile = cards.evaluate_all(coordinates)
-    assert len({x for x, _ in mobile}) == 1
-    assert [y for _, y in mobile] == sorted({y for _, y in mobile})
+    assert len({x for x, _ in desktop}) == 4
+    assert len({x for x, _ in mobile}) == 2
+    assert len({y for _, y in mobile}) == 4
 
     attention.get_by_role("link", name="Позиции на проверку").click()
     assert page.get_by_role("heading", name="Позиции на проверку").is_visible()
@@ -344,6 +354,7 @@ def test_dashboard_chart_range_and_values(admin_server: str, page) -> None:
     _login(page, admin_server)
     response = page.goto(f"{admin_server}/admin/dashboard?period=30d")
     assert response is not None and response.ok
+    page.get_by_role("button", name="Заказы", exact=True).click()
     page.locator('[data-chart="orders"] .chart-expand').click()
     detail = page.get_by_role("dialog")
     expect(detail).to_be_visible()
