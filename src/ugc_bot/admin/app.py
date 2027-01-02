@@ -1825,9 +1825,7 @@ def _register_dashboard_html_routes(
             auth,
             dashboard_service,
             templates,
-            period
-            or ("30d" if work_period == "90d" else work_period)
-            or "today",
+            period or ("30d" if work_period == "90d" else work_period) or "7d",
             referrers_sort,
             referrers_order,
             referrers_filter,

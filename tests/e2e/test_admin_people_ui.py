@@ -754,23 +754,23 @@ def test_dashboard_social_summary_links_and_layout(
     page.set_viewport_size({"width": width, "height": 900})
     _login(page, admin_server)
     page.goto(f"{admin_server}/admin/dashboard?period=today")
+    page.locator("#dashboard-extra > summary").click()
     expect(page.locator("#creator-social-heading")).to_be_visible()
     section_ids = page.locator("main section[aria-labelledby]").evaluate_all(
         "(sections) => sections.map(section => "
         "section.getAttribute('aria-labelledby'))"
     )
-    assert section_ids[:6] == [
+    assert section_ids[:7] == [
         "attention-heading",
         "period-heading",
-        "creators-heading",
         "charts-heading",
+        "creators-heading",
+        "creator-details-heading",
         "cohorts-heading",
         "creator-social-heading",
     ]
     goal = page.get_by_role("region", name="Цели дашборда")
-    expect(goal.locator("xpath=following-sibling::*[1]")).to_have_attribute(
-        "aria-labelledby", "attention-heading"
-    )
+    expect(page.locator("#dashboard-extra #dashboard-goals")).to_be_visible()
     for name, target in (
         ("Завершили заказ", "1000"),
         ("Получили назначение", "1000"),
@@ -824,6 +824,7 @@ def test_dashboard_social_summary_links_and_layout(
     ).to_be_visible()
 
     page.go_back()
+    expect(summary).to_be_visible()
     dzen = summary.get_by_role("row").filter(has_text="Дзен")
     dzen.get_by_role("link", name="Дзен, подписчики не указаны: 2").click()
     expect(page.get_by_label("Есть ссылка на площадку")).to_have_value("dzen")
@@ -842,7 +843,16 @@ def test_creator_base_opens_filtered_directory(
 
     _login(page, admin_server)
     page.goto(f"{admin_server}/admin/dashboard?period=7d")
-    section = page.get_by_role("region", name="Состояние базы")
+
+    def show_extra():
+        expect(page.locator("#dashboard-panel")).to_have_attribute(
+            "aria-busy", "false", timeout=15000
+        )
+        if page.locator("#dashboard-extra").get_attribute("open") is None:
+            page.locator("#dashboard-extra > summary").click()
+
+    show_extra()
+    section = page.get_by_role("region", name="Регистрация и участие")
     expect(section).to_be_visible()
 
     def check_counts(links):
@@ -859,6 +869,7 @@ def test_creator_base_opens_filtered_directory(
                 re.compile(rf"^Найдено {formatted}$")
             )
             page.go_back(wait_until="domcontentloaded")
+            show_extra()
             expect(section).to_be_visible()
 
     overview = section.locator(
@@ -894,6 +905,7 @@ def test_creator_base_opens_filtered_directory(
     ):
         option = periods.get_by_role("link", name=label, exact=True)
         option.click()
+        show_extra()
         expect(option).to_have_attribute("aria-current", "page")
         expect(
             section.get_by_role("heading", name=f"Участие в заказах · {label}")
@@ -909,6 +921,7 @@ def test_creator_base_opens_filtered_directory(
         check_counts(telegram)
 
     periods.get_by_role("link", name="Вчера", exact=True).click()
+    show_extra()
     expect(
         section.get_by_role("link", name=re.compile("только в MAX за период"))
     ).to_have_count(0)
@@ -921,6 +934,7 @@ def test_creator_base_opens_filtered_directory(
     expect(page.locator(".people-count")).to_have_text(f"Найдено {count}")
     expect(page.locator('input[name="work_period"]')).to_have_value("yesterday")
     page.go_back(wait_until="domcontentloaded")
+    show_extra()
 
     section.get_by_role(
         "link", name=re.compile("^Получили предложение [0-9]")

@@ -7,6 +7,16 @@ const dates = new Intl.DateTimeFormat("ru-RU", {
 const retry = document.querySelector("#dashboard-retry");
 let goalsRequest;
 
+// Keep the user's place on Back, without changing defaults on a new visit.
+const extraId = "dashboard-extra";
+const savedExtra = panel.querySelector("#dashboard-extra");
+if (savedExtra && history.state?.dashboardExtra) savedExtra.open = true;
+panel.addEventListener("toggle", (event) => {
+  if (event.target.id === extraId && panel.contains(event.target)) {
+    history.replaceState({ ...history.state, dashboardExtra: event.target.open }, "");
+  }
+}, true);
+
 function loadScript(url, timeout = 10000) {
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
@@ -71,6 +81,13 @@ async function loadDashboard() {
     if (!template.content.querySelector("[data-dashboard-content]")) {
       throw new Error("Unexpected dashboard response");
     }
+    // A user may have opened a queue while the saved snapshot was visible.
+    for (const section of panel.querySelectorAll("details[open][id]")) {
+      const replacement = template.content.getElementById(section.id);
+      if (replacement instanceof HTMLDetailsElement) replacement.open = true;
+    }
+    const extra = template.content.getElementById(extraId);
+    if (!previous && extra && history.state?.dashboardExtra) extra.open = true;
     panel.replaceChildren(template.content);
     const current = panel.querySelector("[data-dashboard-content]");
     status.textContent = current.dataset.calculatedAt

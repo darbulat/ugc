@@ -5,10 +5,9 @@
     <strong class="metric__value">{{ creator_base.get(key, 0) }}</strong>
   </a>
 {% endmacro %}
-<section class="section creator-base" id="creator-base" aria-labelledby="creators-heading">
+<section class="section creator-base" aria-labelledby="creator-details-heading">
   <div class="page-heading">
-    <h2 id="creators-heading">Состояние базы</h2>
-    <a href="{{ request.url_for('admin_creators') }}">Открыть креаторов</a>
+    <h2 id="creator-details-heading">Регистрация и участие</h2>
   </div>
   <article class="card creator-funnel" aria-labelledby="creator-funnel-heading">
     <h3 id="creator-funnel-heading">Воронка регистрации · {{ period_labels[period] }}</h3>

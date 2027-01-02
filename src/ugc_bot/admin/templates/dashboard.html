@@ -1,15 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Дашборд{% endblock %}
-{% block head %}<link rel="stylesheet" href="{{ admin_asset(request, 'order-progress.css') }}">{% endblock %}
+{% block head %}
+  <link rel="stylesheet" href="{{ admin_asset(request, 'order-progress.css') }}">
+  <link rel="stylesheet" href="{{ admin_asset(request, 'dashboard.css') }}">
+{% endblock %}
 {% block content_class %} dashboard-content{% endblock %}
 {% block content %}
   <div class="section page-heading">
     <h1>Дашборд</h1>
     <a class="admin-button admin-button--primary" href="/admin/order-model/list">Открыть заказы</a>
-  </div>
-  <div class="section dashboard-state">
-    <span id="dashboard-loading-status" role="status">{% if snapshot %}Срез рассчитан {{ snapshot.calculated_at|admin_date }} · Проверяем обновления…{% else %}Загружаем показатели…{% endif %}</span>
-    <button id="dashboard-retry" class="admin-button" type="button" hidden>Повторить обновление</button>
+    <div class="dashboard-state">
+      <span id="dashboard-loading-status" role="status">{% if snapshot %}Срез рассчитан {{ snapshot.calculated_at|admin_date }} · Проверяем обновления…{% else %}Загружаем показатели…{% endif %}</span>
+      <button id="dashboard-retry" class="admin-button" type="button" hidden>Повторить обновление</button>
+    </div>
   </div>
   <div id="dashboard-panel" aria-busy="true"
        data-timezone="{{ dashboard_timezone }}"
@@ -19,7 +22,7 @@
     {% else %}
     <section class="section card" aria-label="Загрузка показателей">
       <div class="grid dashboard-metrics dashboard-loading" aria-hidden="true">
-        {% for label in ['Завершили заказ', 'Получили назначение', 'Откликнулись на оффер', 'Менеджеры'] %}
+        {% for label in ['Оборот', 'Оплачено заказов', 'Новые заявки', 'Конверсия в оплату'] %}
         <div class="card"><span class="muted">{{ label }}</span><span class="dashboard-loading__value"></span></div>
         {% endfor %}
       </div>

@@ -12,15 +12,12 @@
   {% set launches = payload.get('admin_launches', []) %}
   {% set weekly = payload.get('weekly_registrations') %}
   {% set roles = [('creators', 'Креаторы'), ('advertisers', 'Заказчики')] %}
-  {% set creators = payload.get('creator_metrics', {}) %}
-
-  {% include "dashboard_goals.html" %}
-
+  {% from "dashboard_kpis.html" import profile_delta, indicators with context %}
   {% include "dashboard_attention.html" %}
 
   <section class="section" aria-labelledby="period-heading">
     <div class="page-heading">
-      <h2 id="period-heading">За период</h2>
+      <h2 id="period-heading">Показатели за период</h2>
       <a href="/admin/orders?period={{ period }}">Аналитика заказов</a>
     </div>
     <nav class="periods" aria-label="Период аналитики">
@@ -30,121 +27,35 @@
            href="/admin/dashboard?period={{ p }}">{{ period_labels.get(p, p) }}</a>
       {% endfor %}
     </nav>
-    <div class="grid dashboard-metrics dashboard-summary">
-      <article class="card">
-        <h3>Новые профили</h3>
-        {% if period != '7d' or not weekly %}
-        {% for role, name in roles %}
-          {% set data = payload.registrations[role] %}
-          <div class="metric">
-            <span class="metric__label">{{ name }}</span>
-            <strong class="metric__value">{{ data.count }}</strong>
-            {% if data.change_pct is not none and data.change_pct is defined %}
-              <span class="metric__delta {{ 'positive' if data.change_pct >= 0 else 'negative' }}">{{ "%+.1f%%"|format(data.change_pct) }}</span>
-            {% endif %}
-          </div>
-        {% endfor %}
-        {% endif %}
-        {% if weekly %}
-        <p class="muted">Последние 7 дней к предыдущим 7 дням</p>
-        {% for role, name in roles %}
-          {% set data = weekly[role] %}
-          <div class="metric">
-            <span class="metric__label">{{ name }}</span>
-            <span class="metric__values">
-              <strong class="metric__value">{{ data.count }}</strong>
-              <span class="metric__delta">было {{ data.previous_count }}</span>
-              {% if data.change_pct is not none %}
-                <span class="metric__delta {{ 'positive' if data.change_pct >= 0 else 'negative' }}">{{ ("%+.1f%%"|format(data.change_pct))|replace('.', ',') }}</span>
-              {% endif %}
-            </span>
-          </div>
-        {% endfor %}
-        {% endif %}
-        {% set ratio = payload.get('imbalance', {}).get('ratio') %}
-        {% if ratio is not none %}<p class="muted">{{ ratio|string|replace('.', ',') }} профиля креатора на один профиль заказчика</p>{% endif %}
-      </article>
-      <article class="card">
-        <h3>Новые заявки</h3>
-        <div class="metric">
-          <span class="metric__label">Создано</span>
-          <strong class="metric__value">{{ conversion.get('created', 0) }}</strong>
-        </div>
-        <div class="metric">
-          <span class="metric__label">Из них оплачено</span>
-          <strong class="metric__value">{{ conversion.get('paid', 0) }}</strong>
-        </div>
-        <div class="metric">
-          <span class="metric__label">Конверсия в оплату</span>
-          {% set percent = conversion.get('percent') %}
-          <strong class="metric__value">{{ (percent|string|replace('.', ',') ~ '%') if percent is not none else '—' }}</strong>
-          {% if previous and previous.percent is not none and percent is not none %}
-            {% set delta = percent - previous.percent %}
-            <span class="metric__delta {{ 'positive' if delta >= 0 else 'negative' }}"
-                  title="К предыдущему периоду">{{ ("%+.1f"|format(delta))|replace('.', ',') }} п. п.</span>
-          {% endif %}
-        </div>
-        <p class="muted">Заказы созданы и оплачены в пределах выбранного периода. Учитываются подтверждённые оплаты, в том числе предоплаты, внесённые вручную. Служебные заказы и запуски без оплаты исключены.</p>
-      </article>
-      <article class="card">
-        <h3>Оплаты</h3>
-        <div class="metric">
-          <span class="metric__label">Оплачено заказов</span>
-          <strong class="metric__value">{{ payload.get('paid_orders', 0) }}</strong>
-          <a href="/admin/payment-model/list?paid_period={{ period }}">Платежи через сервисы</a>
-        </div>
-        {% for payment in payload.get('payments_by_currency', []) %}
-          <div class="metric">
-            <span class="metric__label">Оборот · {{ payment.currency }}</span>
-            <strong class="metric__value">{{ "{:,.2f}".format(payment.amount|float).replace(',', ' ').replace('.', ',') }}</strong>
-          </div>
-          {% if payment.average_check is defined %}
-          <div class="metric">
-            <span class="metric__label">Средний чек · {{ payment.currency }}</span>
-            <strong class="metric__value">{{ "{:,.2f}".format(payment.average_check|float).replace(',', ' ').replace('.', ',') }}</strong>
-          </div>
-          {% endif %}
-        {% else %}
-          <p class="muted">За выбранный период оплат нет.</p>
-        {% endfor %}
-      </article>
-      <article class="card">
-        <h3>Запуски админом без оплаты</h3>
-        <div class="metric">
-          <span class="metric__label">Запущено заказов</span>
-          <strong class="metric__value">{{ launches|sum(attribute=1) }}</strong>
-        </div>
-        {% for handle, count in launches %}
-          <div class="metric">
-            <span class="metric__label">{{ '@' ~ handle if handle else 'Другие заказчики' }}</span>
-            <strong class="metric__value">{{ count }}</strong>
-          </div>
-        {% endfor %}
-        <p class="muted">Оплата в боте · 0 ₽. Креаторы из этих заказов входят в подбор.</p>
-      </article>
-    </div>
+    {{ indicators() }}
   </section>
-
-  {% include "creator_base.html" %}
 
   <section class="section dashboard-charts-section" aria-labelledby="charts-heading">
     <div class="page-heading">
       <h2 id="charts-heading">Динамика за период</h2>
-      {% if payload.get('metrics_timezone') %}<span class="muted">{{ payload.metrics_timezone }}</span>{% endif %}
+      {% if payload.get('metrics_timezone') %}<span class="muted">{{ 'МСК' if payload.metrics_timezone == 'Europe/Moscow' else payload.metrics_timezone }}</span>{% endif %}
     </div>
-    <div id="dashboard-charts" data-period="{{ period }}" class="grid">
+    <div id="dashboard-charts" data-period="{{ period }}" class="card">
+      <div class="chart-toolbar">
+        <div class="chart-switch" role="group" aria-label="График">
+          {% for key, label in [('registrations', 'Регистрации'), ('orders', 'Заказы'), ('turnover', 'Оборот')] %}
+            <button type="button" disabled data-view="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}" aria-controls="plot-{{ key }}">{{ label }}</button>
+          {% endfor %}
+        </div>
+        <span class="chart-resolution muted"></span>
+      </div>
       {% for key, label in [('registrations', 'Новые профили'), ('orders', 'Создание и оплата заказов'), ('turnover', 'Суммы оплат')] %}
-      <article class="card chart-card" data-chart="{{ key }}">
+      <article class="chart-card" id="plot-{{ key }}" data-chart="{{ key }}"{% if not loop.first %} hidden{% endif %}>
         <div class="page-heading chart-heading">
           <h3>{{ label }}</h3>
           <button type="button" class="admin-button chart-expand" aria-label="Увеличить график «{{ label }}»" disabled>Увеличить</button>
         </div>
         <p class="muted chart-state" role="status">Загрузка…</p>
-        <div class="chart-plot" hidden><canvas role="img" aria-label="{{ label }} по дням"></canvas></div>
+        <div class="chart-plot" hidden><canvas role="img" aria-label="{{ label }}"></canvas></div>
       </article>
       {% endfor %}
     </div>
-    <details class="card chart-observations" hidden>
+    <details class="chart-observations" hidden>
       <summary>Дни с наибольшими показателями</summary>
       <p class="muted">Здесь отмечены дни с максимальным значением каждого показателя. Откройте график за этот день, чтобы сверить данные с датами кампаний или рассылок.</p>
       <ul class="chart-peaks"></ul>
@@ -173,6 +84,59 @@
     </dialog>
   </section>
 
+  <section class="section" id="creator-base" aria-labelledby="creators-heading">
+    <div class="page-heading">
+      <h2 id="creators-heading">Состояние базы</h2>
+      <a href="{{ request.url_for('admin_creators') }}">Открыть креаторов</a>
+    </div>
+    <div class="base-totals card">
+      {% for key, label in [('profiles', 'Всего профилей'), ('registered', 'Завершили регистрацию'), ('telegram_available', 'Telegram доступен'), ('telegram_unavailable', 'Telegram недоступен'), ('telegram_unknown', 'Нет данных о доступности')] %}
+        <a href="{{ request.url_for('admin_creators').include_query_params(base_segment=key, work_period=period) }}">
+          {{ label }}<strong>{{ creator_base.get(key, 0) }}</strong>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <details class="dashboard-extra" id="dashboard-extra">
+    <summary class="card">Дополнительная аналитика</summary>
+    {% include "dashboard_goals.html" %}
+    <div class="grid dashboard-metrics section">
+      {% set ratio = payload.get('imbalance', {}).get('ratio') %}
+      {% if ratio is not none or (weekly and period != '7d') %}
+      <article class="card">
+        <h3>Новые профили</h3>
+        {% if weekly and period != '7d' %}
+          <p class="muted">Последние 7 дней к предыдущим 7 дням</p>
+          {% for role, name in roles %}
+            <div class="metric">
+              <span>{{ name }}</span>
+              <strong class="metric__value">{{ weekly[role].count }}</strong>
+              {{ profile_delta(weekly[role]) }}
+            </div>
+          {% endfor %}
+        {% endif %}
+        {% if ratio is not none %}<p class="muted">{{ period_labels[period] }} · {{ ratio|string|replace('.', ',') }} профиля креатора на один профиль заказчика</p>{% endif %}
+      </article>
+      {% endif %}
+      <article class="card">
+        <h3>Запуски админом без оплаты</h3>
+        <div class="metric">
+          <span class="metric__label">Запущено заказов</span>
+          <strong class="metric__value">{{ launches|sum(attribute=1) }}</strong>
+        </div>
+        {% for handle, count in launches %}
+          <div class="metric">
+            <span class="metric__label">{{ '@' ~ handle if handle else 'Другие заказчики' }}</span>
+            <strong class="metric__value">{{ count }}</strong>
+          </div>
+        {% endfor %}
+        <p class="muted">Оплата в боте · 0 ₽. Креаторы из этих заказов входят в подбор.</p>
+      </article>
+    </div>
+
+  {% include "creator_base.html" %}
+
   {% set cohorts = payload.get('cohort_metrics') %}
   {% if cohorts %}
   <section class="section" aria-labelledby="cohorts-heading">
@@ -187,7 +151,7 @@
           <span class="metric__label">Первый заказ за 30 дней</span>
           {{ cohort_rate(cohorts.creator_activation) }}
         </div>
-        <p class="muted">Считаем первые 30 дней после регистрации и берём креаторов, у которых прошёл весь срок. Первый заказ засчитывается при принятии оффера в пределах лимита или старте платного сотрудничества. Даты старых откликов приблизительные.</p>
+        <details><summary>Условия расчёта</summary>Считаем первые 30 дней после регистрации и берём креаторов, у которых прошёл весь срок. Первый заказ засчитывается при принятии оффера в пределах лимита или старте платного сотрудничества. Даты старых откликов приблизительные.</details>
       </article>
       <article class="card">
         <h3>Заказчики</h3>
@@ -195,7 +159,7 @@
           <span class="metric__label">Первая оплата за 30 дней</span>
           {{ cohort_rate(cohorts.customer_activation) }}
         </div>
-        <p class="muted">Считаем первые 30 дней после регистрации и берём заказчиков, у которых прошёл весь срок.</p>
+        <details><summary>Условия расчёта</summary>Считаем первые 30 дней после регистрации и берём заказчиков, у которых прошёл весь срок.</details>
       </article>
       <article class="card">
         <h3>Повторные заказы</h3>
@@ -219,7 +183,7 @@
           <span class="metric__label">Оплатили второй за 90 дней</span>
           {{ cohort_rate(cohorts.customer_repeat_90d) }}
         </div>
-        <p class="muted">Создание второго заказа считаем после первой оплаты. Для доли за 90 дней берём заказчиков с полным сроком наблюдения.</p>
+        <details><summary>Условия расчёта</summary>Создание второго заказа считаем после первой оплаты. Для доли за 90 дней берём заказчиков с полным сроком наблюдения.</details>
       </article>
     </div>
   </section>
@@ -271,4 +235,5 @@
     </dl>
   </section>
   {% endif %}
+  </details>
 </div>

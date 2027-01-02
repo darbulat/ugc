@@ -5,8 +5,7 @@
 
 {% macro queue(key, label, rows) %}
   {% set count = payload.problems.open_complaints if key == 'complaints' else rows|length %}
-  {% set expanded = key in ('moderation', 'delayed') %}
-  <details class="card attention-queue{% if expanded and count %} attention-queue--{{ key }}{% endif %}"{% if expanded %} open{% endif %}>
+  <details id="attention-{{ key }}" class="card attention-queue{% if count %} attention-queue--{{ key }}{% endif %}">
     <summary><span>{{ label }}</span> <strong>{{ count }}</strong></summary>
     {% if rows %}
     <ul class="attention-list">
@@ -45,20 +44,13 @@
   <div class="attention-queues">
     {{ queue('moderation', 'На модерации', attention.get('moderation', [])) }}
     {{ queue('delayed', 'Проблемы с подбором', attention.get('delayed', [])) }}
-    {% for key, label in order_quick_filter_labels.items() %}
-      <a class="card attention-queue attention-queue--shortcut"
-         href="/admin/order-model/list?group=work&amp;{{ key }}=1">
-        <span>{{ label }}{% if key == 'inactive' %} <small>· от {{ order_inactivity_days }} дней</small>{% endif %}</span>
-        <strong>{{ order_attention_counts[key] }}</strong>
-      </a>
-    {% endfor %}
-    <details class="card attention-queue payout-queue" id="payout-requests"{% if payout_attention %} open{% endif %}>
+    <details class="card attention-queue payout-queue" id="payout-requests">
       <summary>
         <span>Заявки на вывод</span>
         {% if payout_attention %}
-          <strong class="badge payout-status payout-status--attention">К проверке · {{ payout_attention }}</strong>
+          <strong class="badge payout-status payout-status--attention">{{ payout_attention }}</strong>
         {% else %}
-          <small class="muted">Нет заявок к проверке</small>
+          <strong>0</strong>
         {% endif %}
       </summary>
       {% if payload.payout_requests %}
@@ -86,11 +78,18 @@
       {% endif %}
       <a class="attention-queue__link" href="/admin/payout-request-model/list">Реферальные выплаты</a>
     </details>
-    <a class="card attention-queue attention-queue--shortcut" href="{{ request.url_for('admin_order_review').include_query_params(include_unpicked='false') }}">
+    <a class="card attention-queue attention-queue--shortcut{% if order_attention_counts.position_review %} has-items{% endif %}" href="{{ request.url_for('admin_order_review').include_query_params(include_unpicked='false') }}">
       <span>Позиции на проверку</span>
-      <strong>{{ order_attention_counts.position_review }}</strong>
+      <strong>{{ order_attention_counts.position_review|default(0) }}</strong>
     </a>
     {{ queue('complaints', 'Открытые жалобы', payload.get('open_complaints_list', [])) }}
+    {% for key, label in order_quick_filter_labels.items() %}
+      <a class="card attention-queue attention-queue--shortcut{% if order_attention_counts[key] %} has-items{% endif %}"
+         href="/admin/order-model/list?group=work&amp;{{ key }}=1">
+        <span>{{ label }}{% if key == 'inactive' %} <small>· от {{ order_inactivity_days }} дней</small>{% endif %}</span>
+        <strong>{{ order_attention_counts[key]|default(0) }}</strong>
+      </a>
+    {% endfor %}
     {{ queue('unpaid', 'Давно без оплаты', attention.get('unpaid', [])) }}
   </div>
 </section>
