@@ -422,11 +422,15 @@ def reload_nginx():
     checked(["docker", "exec", "ugc-nginx-1", "nginx", "-s", "reload"])
 
 
-def public_smoke():
-    for path in ("/miniapp/app.html", "/admin/login"):
-        status = checked(
+def _public_probe(path: str, timeout: float, attempt: int) -> bool:
+    """Report only fixed paths, numeric results and elapsed time."""
+    started = time.monotonic()
+    status = "000"
+    try:
+        result = subprocess.run(
             [
                 "curl",
+                "--disable",
                 "--silent",
                 "--output",
                 "/dev/null",
@@ -440,10 +444,60 @@ def public_smoke():
                 "%{http_code}",
                 "https://bot.usemycontent.ru" + path,
             ],
-            timeout=15,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
         )
-        if status != "200":
-            raise RuntimeError(f"Public smoke failed for {path}")
+    except subprocess.TimeoutExpired:
+        reason = "process-timeout"
+        ok = False
+    else:
+        if re.fullmatch(rb"[0-9]{3}", result.stdout):
+            status = result.stdout.decode("ascii")
+        reason = f"curl={result.returncode}"
+        ok = result.returncode == 0 and status == "200"
+    elapsed = time.monotonic() - started
+    print(
+        f"HTTPS probe {attempt} {path} {reason} http={status} "
+        f"elapsed={elapsed:.3f}s",
+        flush=True,
+    )
+    return ok
+
+
+def _check_public_paths(attempt: int, deadline: float | None = None) -> bool:
+    for path in ("/miniapp/app.html", "/admin/login"):
+        timeout = 15.0
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                return False
+        if not _public_probe(path, timeout, attempt):
+            if deadline is None:
+                raise RuntimeError(f"Public smoke failed for {path}")
+            return False
+    return True
+
+
+def public_smoke(*, after_reload: bool = False) -> None:
+    """After reload require two complete passes within one shared deadline."""
+    if not after_reload:
+        _check_public_paths(1)
+        return
+
+    deadline = time.monotonic() + 30
+    consecutive = 0
+    attempt = 0
+    while True:
+        attempt += 1
+        passed = _check_public_paths(attempt, deadline)
+        consecutive = consecutive + 1 if passed else 0
+        remaining = deadline - time.monotonic()
+        if consecutive == 2 and remaining >= 0:
+            return
+        if remaining <= 0:
+            raise RuntimeError("HTTPS did not stabilize within 30 seconds")
+        time.sleep(min(2, remaining))
 
 
 def write_snapshot(path, snapshot):
@@ -582,7 +636,7 @@ def deploy_services(directory, services, previous, image_id):
             if runtime_signature(updated) != previous[service]["signature"]:
                 raise RuntimeError(f"Runtime configuration drift for {service}")
             reload_nginx()
-            public_smoke()
+            public_smoke(after_reload=True)
             print(f"Verified {service}", flush=True)
     except BaseException:
         if attempted:
@@ -610,6 +664,12 @@ def rollback_services(directory, services, previous):
     for peer in ("app", "app_2"):
         if peer in services:
             webhook_on_peer(peer)
+    try:
+        public_smoke(after_reload=True)
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "Rollback requires attention for " + ", ".join([*failures, "HTTPS"])
+        ) from exc
     if failures:
         raise RuntimeError(
             "Rollback requires attention for " + ", ".join(failures)
